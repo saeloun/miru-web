@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -187,6 +188,16 @@ func newClient() (*client, error) {
 }
 
 func login(args []string) error {
+	return loginWithIO(args, os.Stdin, os.Stdout)
+}
+
+func loginWithIO(args []string, input *os.File, output io.Writer) error {
+	// Validate names before parsing so malformed secret arguments are never echoed.
+	for index := 0; index < len(args); index += 2 {
+		if args[index] != "--email" && args[index] != "--base-url" {
+			return fmt.Errorf("login accepts only --email and --base-url; enter passwords and verification codes at the prompts")
+		}
+	}
 	flags, err := parseFlags(args)
 	if err != nil {
 		return err
@@ -197,11 +208,24 @@ func login(args []string) error {
 		return err
 	}
 	email := strings.TrimSpace(flags["email"])
-	if flags["password"] != "" {
-		return fmt.Errorf("--password is not supported because it exposes credentials in process arguments")
+	if email == "" {
+		return fmt.Errorf("usage: miru login [--base-url <url>] --email <email>")
 	}
-	fmt.Print("Password: ")
-	password, err := readPassword()
+	reader := bufio.NewReader(input)
+	readSecret := func(prompt string) (string, error) {
+		fmt.Fprint(output, prompt)
+		if term.IsTerminal(int(input.Fd())) {
+			value, err := term.ReadPassword(int(input.Fd()))
+			fmt.Fprintln(output)
+			return strings.TrimSpace(string(value)), err
+		}
+		value, err := reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		return strings.TrimSpace(value), nil
+	}
+	password, err := readSecret("Password: ")
 	if err != nil {
 		return fmt.Errorf("read password: %w", err)
 	}
@@ -218,13 +242,23 @@ func login(args []string) error {
 		"app": "miru-cli",
 	}
 
-	responseBody, err := unauthenticatedRequest(http.MethodPost, baseURL+"/api/v1/users/login", body)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return err
+	}
+	// Binding cookies live only for this login. Never forward credentials on redirects.
+	loginClient := &http.Client{Jar: jar, Timeout: 30 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	responseBody, err := unauthenticatedRequest(loginClient, http.MethodPost, baseURL+"/api/v1/users/login", body)
 	if err != nil {
 		return err
 	}
 
 	var payload struct {
-		User struct {
+		RequiresTotp    bool   `json:"requires_totp"`
+		RequiresPasskey bool   `json:"requires_passkey"`
+		PendingToken    string `json:"pending_token"`
+		User            struct {
 			Email string `json:"email"`
 		} `json:"user"`
 		CliSession struct {
@@ -233,7 +267,41 @@ func login(args []string) error {
 		} `json:"cli_session"`
 	}
 	if err := json.Unmarshal(responseBody, &payload); err != nil {
-		return err
+		return fmt.Errorf("invalid login response")
+	}
+	if payload.RequiresPasskey {
+		return fmt.Errorf("this account requires a passkey; sign in from the web app")
+	}
+	if payload.RequiresTotp {
+		if payload.PendingToken == "" {
+			return fmt.Errorf("invalid verification challenge")
+		}
+		code, err := readSecret("Authenticator or recovery code: ")
+		if err != nil {
+			return fmt.Errorf("read verification code: %w", err)
+		}
+		if code == "" {
+			return fmt.Errorf("a verification code is required; run login interactively or provide password and code on separate stdin lines")
+		}
+		field := "recovery_code"
+		if len(code) == 6 && strings.Trim(code, "0123456789") == "" {
+			field = "code"
+		}
+		responseBody, err = unauthenticatedRequest(loginClient, http.MethodPost, baseURL+"/api/v1/users/totp/authenticate",
+			map[string]any{"pending_token": payload.PendingToken, field: code})
+		if err != nil {
+			return err
+		}
+		// Discard the challenge response, including any premature token.
+		payload.CliSession.Token = ""
+		payload.RequiresTotp = false
+		payload.RequiresPasskey = false
+		if err := json.Unmarshal(responseBody, &payload); err != nil {
+			return fmt.Errorf("invalid verification response")
+		}
+		if payload.RequiresTotp || payload.RequiresPasskey {
+			return fmt.Errorf("verification did not complete; run login again")
+		}
 	}
 
 	if payload.CliSession.Token == "" {
@@ -247,8 +315,8 @@ func login(args []string) error {
 		return err
 	}
 
-	fmt.Printf("Logged in as %s\n", payload.User.Email)
-	fmt.Printf("Session expires at %s\n", payload.CliSession.ExpiresAt)
+	fmt.Fprintf(output, "Logged in as %s\n", payload.User.Email)
+	fmt.Fprintf(output, "Session expires at %s\n", payload.CliSession.ExpiresAt)
 	return nil
 }
 
@@ -1456,7 +1524,7 @@ func validateDateFlag(name, value string) error {
 	return nil
 }
 
-func unauthenticatedRequest(method, target string, body map[string]any) ([]byte, error) {
+func unauthenticatedRequest(loginClient *http.Client, method, target string, body map[string]any) ([]byte, error) {
 	var payload io.Reader
 
 	if body != nil {
@@ -1474,7 +1542,7 @@ func unauthenticatedRequest(method, target string, body map[string]any) ([]byte,
 
 	req.Header.Set("Content-Type", "application/json")
 
-	response, err := http.DefaultClient.Do(req)
+	response, err := loginClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -1485,8 +1553,15 @@ func unauthenticatedRequest(method, target string, body map[string]any) ([]byte,
 		return nil, err
 	}
 
-	if response.StatusCode >= http.StatusBadRequest {
-		return nil, parseError(response.StatusCode, responseBody)
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		// Authentication response bodies may contain secrets from upstream errors.
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(responseBody, &failure) == nil && failure.Error == "This account requires a passkey. Sign in from the web app to continue." {
+			return nil, fmt.Errorf("this account requires a passkey; sign in from the web app")
+		}
+		return nil, fmt.Errorf("login request failed (status %d); check credentials, verification code, and account sign-in requirements", response.StatusCode)
 	}
 
 	return responseBody, nil
@@ -1519,20 +1594,6 @@ func validateBaseURL(raw string) (string, error) {
 	}
 
 	return strings.TrimRight(parsed.String(), "/"), nil
-}
-
-func readPassword() (string, error) {
-	if term.IsTerminal(int(os.Stdin.Fd())) {
-		password, err := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Println()
-		return strings.TrimSpace(string(password)), err
-	}
-
-	password, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	return strings.TrimSpace(password), nil
 }
 
 func printHelp() {

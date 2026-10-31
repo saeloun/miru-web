@@ -17,7 +17,7 @@ module SecondFactorAuthentication
       user.totp_enabled? || (user.passkey_required_for_login? && user.passkeys.exists?)
     end
 
-    def second_factor_challenge_payload(user, company: nil, sso_authenticated: false)
+    def second_factor_challenge_payload(user, company: nil, sso_authenticated: false, app: nil)
       company ||= user.current_workspace || user.companies.with_kept_employments.first
       passkey_required = user.passkey_required_for_login? && user.passkeys.exists?
       options = if passkey_required
@@ -36,6 +36,7 @@ module SecondFactorAuthentication
           "type" => passkey_required ? "authentication" : "totp_authentication",
           "totp_allowed" => user.totp_enabled?,
           "challenge" => options&.challenge,
+          "app" => app.presence || "web",
           "sso_authenticated" => sso_authenticated)
       }
     end
@@ -77,6 +78,7 @@ module SecondFactorAuthentication
       user.reset_failed_attempts!
       reset_session
       sign_in(user)
+      return if payload["app"] == "miru-cli"
       return unless ActiveModel::Type::Boolean.new.cast(params[:trust_browser])
 
       expires_at = TRUST_DURATION.from_now

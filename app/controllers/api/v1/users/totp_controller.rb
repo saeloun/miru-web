@@ -88,7 +88,7 @@ class Api::V1::Users::TotpController < Api::V1::ApplicationController
 
     user = User.find(payload["user_id"])
     company = Company.find_by(id: payload["company_id"]) || user.current_workspace
-    unless user.active_for_authentication? && company && user.employed_at?(company.id)
+    unless user.confirmed? && user.active_for_authentication? && company && user.employed_at?(company.id)
       render json: { error: I18n.t("devise.failure.unauthenticated") }, status: 401
       return
     end
@@ -104,10 +104,11 @@ class Api::V1::Users::TotpController < Api::V1::ApplicationController
 
       return unless second_factor_sign_in_allowed?(user, payload)
       complete_second_factor_sign_in(user, payload)
+      @cli_payload = cli_signed_in_payload(user, company:) if payload["app"] == "miru-cli"
     end
     Rails.event.notify(Users::SignedIn.new(user, sign_in_method: :totp))
 
-    render json: signed_in_payload(
+    render json: @cli_payload || signed_in_payload(
       user,
       company:,
       notice: I18n.t("devise.sessions.signed_in"),
