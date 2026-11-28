@@ -17,7 +17,9 @@ upgraded to 8.1.0. Keep its warnings visible and fix actionable findings.
 The GitHub-hosted Linux CI document-tool installer bounds total HTTPS lookup time and APT execution.
 If an Ubuntu archive lookup fails, it resolves only the three fixed archive hosts
 through [Cloudflare's HTTPS resolver](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/),
-whose hostname must still resolve, and removes its temporary host mappings after installation.
+whose hostname must still resolve. A failed HTTPS lookup omits only that host's
+mapping and leaves APT to try its configured mirrors. Temporary mappings are
+removed after installation, before the local PDF and image-tool checks.
 The hosts lock coordinates only writers taking the same advisory lock; edits from
 noncooperating writers are not protected. Removal retries one recoverable I/O failure
 under a fresh lock, without retrying a changed owned block. Host-file edit failures

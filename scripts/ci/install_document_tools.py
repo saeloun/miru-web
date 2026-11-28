@@ -201,6 +201,7 @@ def cancellation_handlers():
         for sig in CANCEL_SIGNALS:
             signal.signal(sig, interrupted)
         yield
+        cancel_if_pending()
     finally:
         for sig, handler in handlers.items():
             signal.signal(sig, handler)
@@ -218,9 +219,10 @@ def defer_cancellation():
     finally:
         _cleanup_depth -= 1
         if not _cleanup_depth and _pending_cancel is not None:
-            signum, _pending_cancel = _pending_cancel, None
             if completed:
-                interrupted(signum, None)
+                cancel_if_pending()
+            else:
+                _pending_cancel = None
 
 
 def cancel_if_pending():
@@ -256,7 +258,17 @@ def lookup(host):
 
 
 def fallback_addresses():
-    return {host: resolve_https(host) for host in HOSTS if not lookup(host)}
+    addresses = {}
+    for host in HOSTS:
+        cancel_if_pending()
+        if lookup(host):
+            continue
+        cancel_if_pending()
+        try:
+            addresses[host] = resolve_https(host)
+        except ToolError as error:
+            report_error(error, "HTTPS fallback unavailable; trying configured APT mirrors")
+    return addresses
 
 
 @contextmanager
@@ -274,29 +286,37 @@ def temporary_hosts(addresses, path=Path("/etc/hosts")):
     block = (f"\n# BEGIN {marker}\n" + "".join(rows) + f"# END {marker}\n").encode()
     installed = False
     uncertain = False
+    append_input = written_block = None
 
     def edit_hosts(*, append):
-        nonlocal installed, uncertain
+        nonlocal installed, uncertain, append_input, written_block
         with defer_cancellation():
             with path.open("r+b", buffering=0) as output:
                 lock_hosts(output)
                 current = output.read()
                 if append:
+                    append_input = current
                     updated = current + block
                 else:
-                    if uncertain and block not in current and marker.encode() not in current:
+                    if uncertain and written_block and current == append_input + written_block:
+                        updated = append_input
+                    elif uncertain and block not in current and marker.encode() not in current:
                         uncertain = False
                         return
-                    if current.count(block) != 1:
-                        raise ValueError("Owned hosts block changed; refusing replacement")
-                    before, after = current.split(block, 1)
-                    separator = b"\n" if before and after and not before.endswith(b"\n") and not after.startswith(b"\n") else b""
-                    updated = before + separator + after
+                    else:
+                        if current.count(block) != 1:
+                            raise ValueError("Owned hosts block changed; refusing replacement")
+                        before, after = current.split(block, 1)
+                        separator = b"\n" if before and after and not before.endswith(b"\n") and not after.startswith(b"\n") else b""
+                        updated = before + separator + after
                 output.seek(0)
                 if append:
                     uncertain = True
                 try:
-                    if output.write(updated) != len(updated):
+                    written = output.write(updated)
+                    if append and written is not None and written > len(current):
+                        written_block = block[:written - len(current)]
+                    if written != len(updated):
                         raise OSError("Short hosts write")
                     output.truncate()
                     output.flush()
@@ -445,7 +465,8 @@ def interrupted(signum, _frame):
     global _pending_cancel, _cancelling
     if _cancelling:
         return
-    if _cleanup_depth:
+    # Preserve an error already unwinding; successful body/exit checkpoints deliver deferred cancellation.
+    if _cleanup_depth or sys.exception() is not None:
         _pending_cancel = _pending_cancel or signum
         return
     _cancelling = True
@@ -463,12 +484,12 @@ def main():
         with temporary_hosts(addresses):
             apt(["update"], 120)
             apt(["install", "--no-install-recommends", "-y", "poppler-utils", "qpdf", "libvips42t64"], 300)
-            cancel_if_pending()
-            subprocess.run(["pdftotext", "-v"], check=True, timeout=10, env=TOOL_ENV)
-            cancel_if_pending()
-            subprocess.run(["qpdf", "--version"], check=True, timeout=10, env=TOOL_ENV)
-            cancel_if_pending()
-            ctypes.CDLL("libvips.so.42")
+        cancel_if_pending()
+        subprocess.run(["pdftotext", "-v"], check=True, timeout=10, env=TOOL_ENV)
+        cancel_if_pending()
+        subprocess.run(["qpdf", "--version"], check=True, timeout=10, env=TOOL_ENV)
+        cancel_if_pending()
+        ctypes.CDLL("libvips.so.42")
     print("Document tools verified; temporary DNS mappings removed")
 
 
@@ -895,7 +916,7 @@ def self_check_process_group(cancel_before_cleanup=False):
             leader.stdout.close()
 
 
-def self_check_hosts_rollback(operations=("write", "truncate", "flush", "short_write", "rollback_flush", "cancel_rollback", "rollback_write")):
+def self_check_hosts_rollback(operations=("write", "truncate", "flush", "short_write", "rollback_flush", "cancel_rollback", "rollback_write", "short_write_rollback", "short_write_changed")):
     from unittest.mock import patch
 
     real_open = Path.open
@@ -921,7 +942,7 @@ def self_check_hosts_rollback(operations=("write", "truncate", "flush", "short_w
                     return getattr(real, key)
 
                 def write(self, data):
-                    if operation == "short_write" and not self.calls.get("write"):
+                    if operation in ("short_write", "short_write_rollback", "short_write_changed") and not self.calls.get("write"):
                         self.calls["write"] = 1
                         return real.write(data[:-1])
                     return self.perform("write", data)
@@ -934,7 +955,10 @@ def self_check_hosts_rollback(operations=("write", "truncate", "flush", "short_w
 
                 def perform(self, name, *args):
                     self.calls[name] = self.calls.get(name, 0) + 1
-                    if operation == "rollback_write" and name == "write" and self.calls[name] == 2:
+                    if operation in ("rollback_write", "short_write_rollback", "short_write_changed") and name == "write" and self.calls[name] == 2:
+                        if operation == "short_write_changed":
+                            real.seek(0, os.SEEK_END)
+                            real.write(b"# unrelated edit\n")
                         raise OSError("synthetic failed rollback write")
                     result = getattr(real, name)(*args)
                     if operation == "cancel_rollback" and name == "write" and self.calls[name] == 2:
@@ -959,13 +983,17 @@ def self_check_hosts_rollback(operations=("write", "truncate", "flush", "short_w
                     with temporary_hosts({HOSTS[0]: ["1.1.1.1"]}, path):
                         raise AssertionError("Failed hosts edit must not yield")
             except OSError as error:
-                if operation == "short_write":
+                if operation in ("short_write", "short_write_rollback", "short_write_changed"):
                     assert str(error) == "Short hosts write"
                 else:
                     assert error is failure, "Rollback replaced the original error"
             else:
                 raise AssertionError("Hosts edit failure was not propagated")
-            assert path.read_bytes() == original, "Failed edit retained owned hosts bytes"
+            if operation == "short_write_changed":
+                assert path.read_bytes().endswith(b"# unrelated edit\n"), "Ambiguous cleanup changed unrelated bytes"
+                assert b"miru-document-tools-" in path.read_bytes(), "Ambiguous partial block was overwritten"
+            else:
+                assert path.read_bytes() == original, "Failed edit retained owned hosts bytes"
 
 
 def self_check_deferred_failure():
@@ -996,6 +1024,79 @@ def self_check_deferred_failure():
                 assert error.code == 143
             else:
                 raise AssertionError("Successful protected work discarded deferred cancellation")
+
+
+def self_check_review_edges():
+    from contextlib import redirect_stderr
+    import inspect
+    import io
+    from unittest.mock import patch
+
+    def fallback(host):
+        if host == HOSTS[0]:
+            raise ToolError("DNS_DEADLINE")
+        return ["1.1.1.1"]
+
+    stderr = io.StringIO()
+    with redirect_stderr(stderr), patch.dict(globals(), lookup=lambda _: False, resolve_https=fallback):
+        assert fallback_addresses() == {host: ["1.1.1.1"] for host in HOSTS[1:]}
+    assert "DNS_DEADLINE" in stderr.getvalue()
+
+    function = defer_cancellation.__wrapped__
+    lines, first = inspect.getsourcelines(function)
+    target = first + next(i for i, line in enumerate(lines) if line.strip().startswith("if not _cleanup_depth"))
+    delivered = []
+
+    def at_exit(frame, event, _value):
+        if frame.f_code is function.__code__ and event == "line" and frame.f_lineno == target and not delivered:
+            delivered.append(True)
+            signal.raise_signal(signal.SIGTERM)
+        return at_exit
+
+    previous = sys.gettrace()
+    failure = RuntimeError("synthetic original failure")
+    try:
+        sys.settrace(at_exit)
+        with cancellation_handlers():
+            try:
+                with defer_cancellation():
+                    raise failure
+            except BaseException as error:
+                assert error is failure, "Exit transition replaced the original failure"
+    finally:
+        sys.settrace(previous)
+    assert delivered
+
+    active, checks = False, []
+
+    @contextmanager
+    def hosts(_addresses):
+        nonlocal active
+        active = True
+        try:
+            yield
+        finally:
+            active = False
+
+    def install(arguments, _timeout):
+        assert active
+        checks.append(arguments[0])
+
+    def verify(command, **kwargs):
+        assert not active, "Local tool check retained archive mappings"
+        assert kwargs == {"check": True, "timeout": 10, "env": TOOL_ENV}
+        checks.append(command[0])
+
+    def load(name):
+        assert not active and name == "libvips.so.42"
+        checks.append(name)
+
+    with patch.object(sys, "platform", "linux"), patch.object(os, "geteuid", return_value=0), \
+            patch.dict(os.environ, {"RUNNER_OS": "Linux", "RUNNER_ENVIRONMENT": "github-hosted", "CI": "true", "GITHUB_ACTIONS": "true"}, clear=True), \
+            patch.dict(globals(), temporary_hosts=hosts, fallback_addresses=lambda: {}, apt=install), \
+            patch.object(subprocess, "run", side_effect=verify), patch.object(ctypes, "CDLL", side_effect=load):
+        main()
+    assert checks == ["update", "install", "pdftotext", "qpdf", "libvips.so.42"]
 
 
 def self_check_lookup():
@@ -1237,6 +1338,7 @@ def self_check():
     self_check_process_group(cancel_before_cleanup=True)
     self_check_hosts_rollback()
     self_check_deferred_failure()
+    self_check_review_edges()
     self_check_lookup()
     self_check_hosts_removal()
     print("Offline document-tools self-check passed")
