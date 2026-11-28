@@ -27,6 +27,12 @@ and the downstream test stages remain enforced. Its offline parser, deadline and
 cleanup checks run with `python3 scripts/ci/install_document_tools.py --self-check`;
 a complete Ubuntu CI run is required in addition to these checks.
 
+Both CI jobs replace the step shell with `sudo` so cancellation reaches the installer.
+TERM, INT, HUP and QUIT are deferred through resource cleanup; APT checks for pending
+cancellation every 100 ms against its original deadline. A verifier already running
+can take its existing 10-second timeout. After KILL, cleanup checks for live group
+members and reports incomplete shutdown without replacing the original APT failure.
+
 ## Runtimes and package compatibility
 
 The Debian trixie image explicitly installs `libopenexr-3-1-30`. Its final runtime
