@@ -46,11 +46,16 @@ EOF
     test \"\$(sha256sum \"\$signer\" | cut -d ' ' -f 1)\" = \"\$MIRU_EXPECTED_SIGNER_SHA256\"
     cd '$work/$target'
     abuild -q -P '$work/packages/$target' rootpkg
+    abuild -q -P '$work/packages/$target' index
   "
   built_package=$(ruby -e 'files = Dir[ARGV[0] + "/**/*.apk"]; abort "Expected one fixture APK" unless files.length == 1; puts files.first' "$work/packages/$target")
 }
 build_fixture 0.8.1-r0 '' vendor
 vendor=$built_package
+index=$(dirname "$vendor")/APKINDEX.tar.gz
+tar -tzf "$index" | grep -Fx '.SIGN.RSA256.miru-rav1e.rsa.pub'
+apk --no-network --repositories-file /dev/null --keys-dir "$work/keys" verify "$index"
+if apk --no-network --repositories-file /dev/null --keys-dir "$work/wrong" verify "$index"; then exit 1; fi
 apk --no-network --repositories-file /dev/null --keys-dir "$work/keys" --no-cache add "$vendor"
 apk --no-network --repositories-file /dev/null info -v > "$work/original"
 build_fixture 0.8.1_p20261129-r0 '' local

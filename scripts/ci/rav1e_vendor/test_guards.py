@@ -145,6 +145,27 @@ class Guards(unittest.TestCase):
         return {"Results": [{"Target": "usr/lib/librav1e.so.0.8.1", "Type": "rustbinary",
                              "Packages": [{"Name": "rand", "Version": version}]}]}
 
+    def test_abuild_apk_scopes_trust_to_index_and_preserves_other_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            apk = temporary / "apk"
+            apk.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            apk.chmod(0o700)
+            adapter = temporary / "adapter"
+            source = (ROOT / "abuild-apk-index").read_text()
+            self.assertEqual(2, source.count("/sbin/apk"))
+            adapter.write_text(source.replace("/sbin/apk", str(apk)))
+            for arguments in [["info", "--installed", "rav1e-libs=0.8.1-r0"],
+                              ["--root", "/fixture", "info"],
+                              ["index", "--output", "APKINDEX.tar.gz.123", "fixture.apk"]]:
+                result = subprocess.run(["sh", str(adapter), *arguments], capture_output=True,
+                                        text=True, timeout=5, check=True)
+                expected = arguments
+                if arguments[0] == "index":
+                    expected = ["--no-network", "--repositories-file", "/dev/null", "--keys-dir",
+                                "/run/miru-rav1e-keys/index-keys", *arguments]
+                self.assertEqual(expected, result.stdout.splitlines())
+
     def test_positive_rand_inventory(self):
         scan.verify(self.report())
 
