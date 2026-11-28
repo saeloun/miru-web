@@ -1,0 +1,81 @@
+name: Alpine runtime evaluation
+
+on:
+  push:
+    branches: [spike/vendor-native-runtime-20261128]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alpine-runtime-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-runtime:
+    if: ${{ github.repository == 'saeloun/miru-web' && !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      IMAGE: miru-alpine-evaluation:${{ github.sha }}
+      CONTAINER: miru-alpine-evaluation-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Verify exact public source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(uname -m)" = x86_64
+          git rev-parse HEAD HEAD^{tree}
+          sha256sum Dockerfile.alpine Gemfile.lock scripts/ci/verify_runtime_image.rb
+          df -h .
+          free -h
+
+      - name: Build candidate without publishing or persistent cache
+        timeout-minutes: 35
+        run: docker build --pull --progress=plain --platform linux/amd64 --file Dockerfile.alpine --target production --tag "$IMAGE" .
+
+      - name: Inventory installed native runtime
+        run: |
+          set -eu
+          test "$(docker image inspect --format '{{.Config.User}}' "$IMAGE")" = 1000:1000
+          docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$IMAGE"
+          docker run --rm --network none --read-only --entrypoint /bin/sh "$IMAGE" -ec '
+            test "$(id -u)" = 1000
+            ! command -v node
+            test ! -e /rails/node_modules
+            apk info -v
+            ldd /usr/local/bin/ruby
+          '
+          docker run --rm --interactive --network none --read-only --entrypoint bundle "$IMAGE" \
+            exec ruby -rjson -rnokogiri -rpg -rffi -ropenssl -rpsych -rzlib - <<'RUBY'
+          puts "Ruby: #{RUBY_DESCRIPTION}"
+          puts "Nokogiri: #{Nokogiri::VERSION_INFO.to_json}"
+          puts "PG: #{PG.library_version}"
+          puts "OpenSSL: #{OpenSSL::OPENSSL_LIBRARY_VERSION}"
+          puts "FFI: #{FFI::VERSION}"
+          puts Gem::Specification.sort_by(&:full_name).map { |spec|
+            [spec.name, spec.version.to_s, spec.platform.to_s, spec.default_gem?]
+          }.to_json
+          RUBY
+
+      - name: Verify nonroot offline PDF and image contracts again
+        timeout-minutes: 5
+        run: |
+          docker run --name "$CONTAINER" --rm --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges --shm-size 256m \
+            --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
+            --tmpfs /rails/tmp:rw,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700 \
+            --entrypoint bundle "$IMAGE" exec ruby scripts/ci/verify_runtime_image.rb
+
+      - name: Remove evaluation container
+        if: always()
+        run: |
+          if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+            docker container rm --force "$CONTAINER"
+          fi
