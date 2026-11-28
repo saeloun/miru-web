@@ -13,3 +13,12 @@
  dependencies = [
   "rand_chacha",
   "rand_core 0.9.3",
+@@ -1554,7 +1554,7 @@
+  "pretty_assertions",
+  "profiling",
+  "quickcheck",
+- "rand 0.9.1",
++ "rand 0.9.3",
+  "rand_chacha",
+  "scan_fmt",
+  "semver",

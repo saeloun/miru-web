@@ -1,9 +1,10 @@
 # Experimental local rav1e package
 
 This is an unqualified local rebuild proposal, not an official Alpine update.
-The upstream source remains rav1e 0.8.1; only rand 0.9.1's locked version and
-checksum change to 0.9.3. All other locked crates and upstream build/test flags
-remain unchanged. `inputs.json` binds the official archive, recipe and lock.
+The upstream source remains rav1e 0.8.1. The lock update advances rand 0.9.1 to
+0.9.3 and updates rav1e's matching dependency reference. The 271 other package
+records and all transitive dependency versions remain unchanged, as do upstream
+build/test flags. `inputs.json` binds the official archive, recipe and lock.
 
 `Dockerfile.fixture` builds tools only; its CMD runs a small future protocol
 test in a separate network-disabled, resource-bounded container, not a Rust build.
