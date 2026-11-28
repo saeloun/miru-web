@@ -23,7 +23,7 @@ DNS_TIMEOUT = 10
 HOSTS_LOCK_TIMEOUT = 5
 APT_CLEANUP_TIMEOUT = 5
 APT_REAP_TIMEOUT = 5
-CANCEL_SIGNALS = {signal.SIGTERM, signal.SIGINT}
+CANCEL_SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT}
 _cleanup_depth = 0
 _pending_cancel = None
 _cancelling = False
@@ -53,6 +53,7 @@ KNOWN_FAILURES = {
 FAILURE_CODES = set(KNOWN_FAILURES.values()) | {
     "DNS_DEADLINE", "DNS_CHILD_FAILED", "DNS_CHILD_OUTPUT", "DNS_CHILD_MODE_REFUSED",
     "HOSTS_LOCK_DEADLINE", "ARGUMENTS_REFUSED", "PROCESS_FAILED", "PROCESS_DEADLINE",
+    "APT_GROUP_CLEANUP_DEADLINE",
 }
 
 
@@ -222,6 +223,14 @@ def defer_cancellation():
                 interrupted(signum, None)
 
 
+def cancel_if_pending():
+    global _pending_cancel, _cancelling
+    if _pending_cancel is not None:
+        signum, _pending_cancel = _pending_cancel, None
+        _cancelling = True
+        raise SystemExit(128 + signum)
+
+
 def lock_hosts(output):
     deadline = time.monotonic() + HOSTS_LOCK_TIMEOUT
     while True:
@@ -264,9 +273,10 @@ def temporary_hosts(addresses, path=Path("/etc/hosts")):
         rows.extend(f"{public_ipv4(value)} {host}\n" for value in values)
     block = (f"\n# BEGIN {marker}\n" + "".join(rows) + f"# END {marker}\n").encode()
     installed = False
+    uncertain = False
 
     def edit_hosts(*, append):
-        nonlocal installed
+        nonlocal installed, uncertain
         with defer_cancellation():
             with path.open("r+b", buffering=0) as output:
                 lock_hosts(output)
@@ -274,10 +284,17 @@ def temporary_hosts(addresses, path=Path("/etc/hosts")):
                 if append:
                     updated = current + block
                 else:
+                    if uncertain and block not in current and marker.encode() not in current:
+                        uncertain = False
+                        return
                     if current.count(block) != 1:
                         raise ValueError("Owned hosts block changed; refusing replacement")
-                    updated = current.replace(block, b"", 1)
+                    before, after = current.split(block, 1)
+                    separator = b"\n" if before and after and not before.endswith(b"\n") and not after.startswith(b"\n") else b""
+                    updated = before + separator + after
                 output.seek(0)
+                if append:
+                    uncertain = True
                 try:
                     if output.write(updated) != len(updated):
                         raise OSError("Short hosts write")
@@ -291,35 +308,62 @@ def temporary_hosts(addresses, path=Path("/etc/hosts")):
                             raise OSError("Short hosts rollback")
                         output.truncate()
                         output.flush()
+                        if append:
+                            uncertain = False
                     except BaseException:
                         pass  # Preserve the original failure even if the filesystem cannot recover.
                     raise
                 installed = append
+                uncertain = False
 
-    body_error = None
-    try:
-        edit_hosts(append=True)
-        yield
-    except BaseException as error:
-        body_error = error
-        raise
-    finally:
-        # Read again under the advisory lock to retain cooperating writers' edits.
-        if installed:
+    # Keep cleanup protected through unwind; bounded callers check cancellation between commands.
+    with defer_cancellation():
+        body_error = None
+        try:
+            cancel_if_pending()
+            edit_hosts(append=True)
+            cancel_if_pending()
+            yield
+            cancel_if_pending()
+        except BaseException as error:
+            body_error = error
+            raise
+        finally:
+            # Read again under the advisory lock to retain cooperating writers' edits.
+            if installed or uncertain:
+                try:
+                    edit_hosts(append=False)
+                except BaseException as error:
+                    if (installed or uncertain) and (isinstance(error, OSError) or isinstance(error, SystemExit) and _cancelling):
+                        if isinstance(error, OSError):
+                            report_error(error, "hosts cleanup retry")
+                        try:
+                            edit_hosts(append=False)
+                        except BaseException as cleanup_error:
+                            report_error(cleanup_error, "hosts cleanup failed")
+                    elif installed or uncertain or not isinstance(error, SystemExit):
+                        report_error(error, "hosts cleanup failed")
+                    if body_error is None:
+                        raise
+
+
+def process_group_alive(pgid):
+    if sys.platform == "linux":
+        for path in Path("/proc").glob("[0-9]*/stat"):
             try:
-                edit_hosts(append=False)
-            except BaseException as error:
-                if installed and (isinstance(error, OSError) or isinstance(error, SystemExit) and _cancelling):
-                    if isinstance(error, OSError):
-                        report_error(error, "hosts cleanup retry")
-                    try:
-                        edit_hosts(append=False)
-                    except BaseException as cleanup_error:
-                        report_error(cleanup_error, "hosts cleanup failed")
-                elif installed or not isinstance(error, SystemExit):
-                    report_error(error, "hosts cleanup failed")
-                if body_error is None:
-                    raise
+                fields = path.read_text().rsplit(")", 1)[1].split()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            if int(fields[2]) == pgid and fields[0] not in ("Z", "X"):
+                return True
+        return False
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 def apt(arguments, timeout):
@@ -354,29 +398,47 @@ def apt(arguments, timeout):
                             os.killpg(process.pid, signal.SIGKILL)
                         except ProcessLookupError:
                             pass
+                        process.wait(timeout=APT_REAP_TIMEOUT)
+                        deadline = time.monotonic() + APT_REAP_TIMEOUT
+                        while process_group_alive(process.pid):
+                            if time.monotonic() >= deadline:
+                                raise ToolError("APT_GROUP_CLEANUP_DEADLINE")
+                            time.sleep(0.05)
                         break
                     time.sleep(min(0.05, remaining))
                 process.wait(timeout=APT_REAP_TIMEOUT)
             cleaned = True
 
-    try:
-        with defer_cancellation():
-            process = subprocess.Popen(command, start_new_session=True, env=TOOL_ENV)
-        code = process.wait(timeout=timeout)
-        if code:
-            raise subprocess.CalledProcessError(code, command)
-    except BaseException:
+    with defer_cancellation():
         try:
-            cleanup_group()
-        except BaseException as error:
-            if not cleaned and isinstance(error, SystemExit) and _cancelling:
+            cancel_if_pending()
+            process = subprocess.Popen(command, start_new_session=True, env=TOOL_ENV)
+            deadline = time.monotonic() + timeout
+            while True:
+                cancel_if_pending()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
                 try:
-                    cleanup_group()
-                except BaseException as cleanup_error:
-                    report_error(cleanup_error, "APT cleanup failed")
-            elif not cleaned or not isinstance(error, SystemExit):
-                report_error(error, "APT cleanup failed")
-        raise
+                    code = process.wait(timeout=min(0.1, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+            cancel_if_pending()
+            if code:
+                raise subprocess.CalledProcessError(code, command)
+        except BaseException:
+            try:
+                cleanup_group()
+            except BaseException as error:
+                if not cleaned and isinstance(error, SystemExit) and _cancelling:
+                    try:
+                        cleanup_group()
+                    except BaseException as cleanup_error:
+                        report_error(cleanup_error, "APT cleanup failed")
+                elif not cleaned or not isinstance(error, SystemExit):
+                    report_error(error, "APT cleanup failed")
+            raise
 
 
 def interrupted(signum, _frame):
@@ -401,8 +463,11 @@ def main():
         with temporary_hosts(addresses):
             apt(["update"], 120)
             apt(["install", "--no-install-recommends", "-y", "poppler-utils", "qpdf", "libvips42t64"], 300)
+            cancel_if_pending()
             subprocess.run(["pdftotext", "-v"], check=True, timeout=10, env=TOOL_ENV)
+            cancel_if_pending()
             subprocess.run(["qpdf", "--version"], check=True, timeout=10, env=TOOL_ENV)
+            cancel_if_pending()
             ctypes.CDLL("libvips.so.42")
     print("Document tools verified; temporary DNS mappings removed")
 
@@ -495,7 +560,7 @@ def self_check_cancellation():
             def enter_cleanup():
                 nonlocal defers
                 defers += 1
-                if defers == 2 and point.startswith("pre_defer"):
+                if defers == 3 and point.startswith("pre_defer"):
                     signal.raise_signal(signal.SIGTERM)
                 return real_defer()
 
@@ -550,31 +615,18 @@ def self_check_cancellation():
         assert "DNS_ANSWERS_MISSING" in stderr.getvalue() and "UNEXPECTED_OSError" in stderr.getvalue()
         assert "SYNTHETIC_SECRET" not in stderr.getvalue()
         path.write_bytes(original)
-        defers, original_cancel = 0, None
-
-        def failed_retry():
-            nonlocal defers, original_cancel
-            defers += 1
-            if defers == 2:
-                try:
-                    signal.raise_signal(signal.SIGINT)
-                except SystemExit as error:
-                    original_cancel = error
-                    raise
-            if defers == 3:
-                raise OSError("SYNTHETIC_SECRET")
-            return real_defer()
-
+        opens = 0
         stderr = io.StringIO()
-        with cancellation_handlers(), redirect_stderr(stderr), patch.dict(globals(), defer_cancellation=failed_retry):
+        with cancellation_handlers(), redirect_stderr(stderr), patch.object(Path, "open", new=failed_removal):
             try:
                 with temporary_hosts({HOSTS[0]: ["1.1.1.1"]}, path):
-                    pass
+                    signal.raise_signal(signal.SIGINT)
+                    cancel_if_pending()
             except SystemExit as error:
-                assert error is original_cancel
+                assert error.code == 130
             else:
                 raise AssertionError("Retry failure replaced cancellation")
-        assert defers == 3 and "UNEXPECTED_OSError" in stderr.getvalue()
+        assert path.read_bytes() == original and "UNEXPECTED_OSError" in stderr.getvalue()
         assert "SYNTHETIC_SECRET" not in stderr.getvalue()
     for phase in ("spawn", "wait"):
         child = subprocess.Popen([sys.executable, "-I", "-c",
@@ -620,6 +672,101 @@ def self_check_cancellation():
             child.stdout.close()
     assert {sig: signal.getsignal(sig) for sig in CANCEL_SIGNALS} == original_handlers
     assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == original_mask
+
+
+def self_check_cleanup_handoffs():
+    from contextlib import redirect_stderr
+    import inspect
+    import io
+    from unittest.mock import Mock, patch
+
+    # Inject before the cleanup callee has entered its own defer scope.
+    for function, boundary in ((apt, "except BaseException:"), (temporary_hosts.__wrapped__, "finally:")):
+        lines, first = inspect.getsourcelines(function)
+        target = first + next(i for i, line in enumerate(lines) if line.strip() == boundary)
+        if boundary == "finally:":
+            target += 2  # Skip the explanatory comment before the first cleanup condition.
+        delivered, original_error = [], []
+
+        def trace_boundary(frame, event, value):
+            if frame.f_code is function.__code__:
+                if event == "exception" and isinstance(value[1], subprocess.CalledProcessError):
+                    original_error.append(value[1])
+                if event == "line" and frame.f_lineno == target and not delivered:
+                    delivered.append(True)
+                    signal.raise_signal(signal.SIGTERM)
+            return trace_boundary
+
+        previous = sys.gettrace()
+        try:
+            sys.settrace(trace_boundary)
+            with cancellation_handlers():
+                if function is apt:
+                    process = Mock(pid=12345)
+                    process.wait.return_value = 7
+                    with patch.object(subprocess, "Popen", return_value=process), \
+                            patch.object(os, "killpg", side_effect=ProcessLookupError):
+                        try:
+                            apt(["update"], 1)
+                        except subprocess.CalledProcessError as error:
+                            assert error is original_error[0] and error.returncode == 7
+                        else:
+                            raise AssertionError("Cancellation replaced the original APT error")
+                        assert process.wait.call_count >= 2
+                else:
+                    with tempfile.TemporaryDirectory() as directory:
+                        path = Path(directory, "hosts")
+                        before = b"127.0.0.1 localhost\n"
+                        path.write_bytes(before)
+                        failure = RuntimeError("synthetic body failure")
+                        try:
+                            with temporary_hosts({HOSTS[0]: ["1.1.1.1"]}, path):
+                                raise failure
+                        except RuntimeError as error:
+                            assert error is failure
+                        assert path.read_bytes() == before
+        finally:
+            sys.settrace(previous)
+        assert delivered and _pending_cancel is None
+
+    for signum in CANCEL_SIGNALS:
+        with cancellation_handlers(), tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "hosts")
+            before = b"127.0.0.1 localhost\n"
+            path.write_bytes(before)
+            try:
+                try:
+                    raise ValueError("unrelated handled caller error")
+                except ValueError:
+                    with temporary_hosts({HOSTS[0]: ["1.1.1.1"]}, path):
+                        signal.raise_signal(signum)
+            except SystemExit as error:
+                assert error.code == 128 + signum
+            else:
+                raise AssertionError("Handled caller error swallowed cancellation")
+            assert path.read_bytes() == before
+
+    process = Mock(pid=12345)
+    process.wait.return_value = 7
+    stderr = io.StringIO()
+    with cancellation_handlers(), redirect_stderr(stderr), \
+            patch.object(subprocess, "Popen", return_value=process), patch.object(os, "killpg"), \
+            patch.dict(globals(), APT_CLEANUP_TIMEOUT=0, APT_REAP_TIMEOUT=0, process_group_alive=lambda _: True):
+        try:
+            apt(["update"], 1)
+        except subprocess.CalledProcessError as error:
+            assert error.returncode == 7
+        else:
+            raise AssertionError("Incomplete group cleanup replaced the original failure")
+    assert "APT_GROUP_CLEANUP_DEADLINE" in stderr.getvalue()
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory, "stat")
+        with patch.object(sys, "platform", "linux"), patch.object(Path, "glob", return_value=[path]):
+            for state in ("S", "R", "Z", "X"):
+                path.write_text(f"123 (fixture (name)) {state} 1 12345 0")
+                assert process_group_alive(12345) == (state in ("S", "R"))
+                assert not process_group_alive(54321)
 
 
 def self_check_spawn_signals():
@@ -714,7 +861,7 @@ def self_check_process_group(cancel_before_cleanup=False):
 
             def trace_error(frame, event, argument):
                 if frame.f_code is watched_code and event == "exception" and \
-                        isinstance(argument[1], expected_errors) and not initial_errors:
+                        isinstance(argument[1], expected_errors):
                     initial_errors.append(argument[1])
                 return trace_error
 
@@ -726,16 +873,16 @@ def self_check_process_group(cancel_before_cleanup=False):
                     try:
                         apt(["update"], 0.05)
                     except subprocess.TimeoutExpired as error:
-                        assert phase == "timeout" and error is observed.failure and error is initial_errors[0]
+                        assert phase == "timeout" and error.timeout == 0.05 and error is initial_errors[-1]
                     except subprocess.CalledProcessError as error:
-                        assert phase == "exited" and error.returncode == 7 and error is initial_errors[0]
+                        assert phase == "exited" and error.returncode == 7 and error is initial_errors[-1]
                     else:
                         raise AssertionError("Fixture failure was swallowed")
             finally:
                 sys.settrace(previous_trace)
-            assert defers == (3 if cancel_before_cleanup else 2)
+            assert defers == 2
             # The TERM-ignoring child keeps this pipe open while alive, even after its leader exits.
-            assert select.select([leader.stdout], [], [], 2)[0] and leader.stdout.read(1) == b""
+            assert select.select([leader.stdout], [], [], 0)[0] and leader.stdout.read(1) == b""
             assert leader.poll() == (7 if phase == "exited" else -signal.SIGTERM)
             stopped = True
         finally:
@@ -748,7 +895,7 @@ def self_check_process_group(cancel_before_cleanup=False):
             leader.stdout.close()
 
 
-def self_check_hosts_rollback(operations=("write", "truncate", "flush", "short_write", "rollback_flush", "cancel_rollback")):
+def self_check_hosts_rollback(operations=("write", "truncate", "flush", "short_write", "rollback_flush", "cancel_rollback", "rollback_write")):
     from unittest.mock import patch
 
     real_open = Path.open
@@ -787,10 +934,12 @@ def self_check_hosts_rollback(operations=("write", "truncate", "flush", "short_w
 
                 def perform(self, name, *args):
                     self.calls[name] = self.calls.get(name, 0) + 1
+                    if operation == "rollback_write" and name == "write" and self.calls[name] == 2:
+                        raise OSError("synthetic failed rollback write")
                     result = getattr(real, name)(*args)
                     if operation == "cancel_rollback" and name == "write" and self.calls[name] == 2:
                         signal.raise_signal(signal.SIGTERM)
-                    if self.calls[name] == 1 and (operation == name or operation in ("rollback_flush", "cancel_rollback") and name == "truncate"):
+                    if self.calls[name] == 1 and (operation == name or operation in ("rollback_flush", "cancel_rollback", "rollback_write") and name == "truncate"):
                         raise failure
                     if operation == "rollback_flush" and name == "flush":
                         raise rollback_failure
@@ -996,6 +1145,16 @@ def self_check():
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory, "hosts")
         original = b"127.0.0.1 localhost\n# existing\n"
+        for ending in (b"", b"\n"):
+            for appended in (b"", b"192.0.2.1 unrelated.example\n"):
+                before = b"127.0.0.1 localhost" + ending
+                path.write_bytes(before)
+                with temporary_hosts({host: ["1.1.1.1"]}, path):
+                    with path.open("ab") as output:
+                        lock_hosts(output)
+                        output.write(appended)
+                separator = b"\n" if appended and not ending else b""
+                assert path.read_bytes() == before + separator + appended, "Hosts records were joined"
         path.write_bytes(original)
         with temporary_hosts({host: ["1.1.1.1"]}, path):
             with path.open("ab") as output:
@@ -1072,6 +1231,7 @@ def self_check():
                     raise AssertionError("Persistent self-hosted runner accepted")
     self_check_resolver_child()
     self_check_cancellation()
+    self_check_cleanup_handoffs()
     self_check_spawn_signals()
     self_check_process_group()
     self_check_process_group(cancel_before_cleanup=True)
