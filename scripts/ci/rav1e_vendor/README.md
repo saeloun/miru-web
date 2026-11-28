@@ -15,13 +15,13 @@ The fake-package protocol passed in an isolated pinned AMD64 container after
 retained failures exposed an APK metadata query error and Docker's default
 noexec tmpfs. Its scoped mount requires explicit `exec`; the shared setup now
 checks actual mount flags and directly executes the adapter before packaging.
-Private keys existed only in that removed container's tmpfs. No real rav1e
-package rebuild or Rust compilation has run.
+Private keys existed only in that removed container's tmpfs. This protocol
+fixture does not rebuild rav1e or compile Rust.
 
-The next source-only preparation now wires Dockerfile.alpine's `rav1e-tools`
-stage to the existing evaluation workflow. It runs `bash /opt/rav1e/build.sh
-/out RUN_ID-RUN_ATTEMPT` in a disposable 2CPU/6GiB/256PID container with a
-1500-second deadline. Its executable key tmpfs is at `/run/miru-rav1e-keys`;
+Dockerfile.alpine's `rav1e-tools` stage runs through the evaluation workflow.
+It runs `bash /opt/rav1e/build.sh /out RUN_ID-RUN_ATTEMPT` in a disposable
+2CPU/6GiB/256PID container with a 1500-second deadline.
+Its executable key tmpfs is at `/run/miru-rav1e-keys`;
 no private key is copied to `/out`. Only the signed libs APK, public key,
 provenance and qualification receipt enter a named read-only build context.
 The final installer checks those receipts, matching runtime package closure,
@@ -29,7 +29,12 @@ normal signature/dependency resolution, package freeze and qualified .so bytes.
 The workflow retains only those four public files and available sanitized
 scan/ELF JSON evidence for one day, including when a later scan fails. An evidence
 artifact is not a statement that the image passed its remaining gates.
-No real-package build or complete image evaluation has run for this preparation.
+At revision `695e50f`, the real Rust build, upstream workspace tests, five APKs
+and signed repository index completed. Evaluation then stopped while resolving
+the vendor header package. The direct-download correction at `85d6f72` passed
+a bounded control with the exact pinned package and its official signature.
+Neither result qualifies a complete image; check the current revision's
+workflow artifacts for its full real-package and image evaluation.
 
 Every evaluation must use `docker build --no-cache` and a new numeric run nonce;
 `fresh_vendor.sh` refreshes official indexes and rejects any offer except r0.
@@ -45,9 +50,11 @@ unchanged upstream workspace tests and actual libavcodec AV1 encode/decode. Thes
 surface checks do not prove complete ABI or dlopen behavior. Then run
 all native/PDF/EXR and ELF controls and the full unsuppressed Trivy scan.
 `check_scan.py` additionally requires positive embedded rand 0.9.3 inventory;
-absence of the old finding alone is insufficient. None of these native gates
-has run for this proposal. Final-rootfs scanning also does not prove old lower
-image layers contain no vulnerable bytes. No release or deployment is approved.
+absence of the old finding alone is insufficient. The header/export/SONAME,
+AV1, image, native/PDF/EXR, ELF and full-scan gates were not reached in the
+`695e50f` evaluation. Final-rootfs scanning also does not prove old lower image
+layers contain no vulnerable bytes. This recipe alone approves no release or
+deployment.
 
 Offline source checks: `python3 -m unittest discover -s scripts/ci/rav1e_vendor
 -p 'test_*.py' -v` (requires Ruby on PATH). These use fake metadata and a stub
