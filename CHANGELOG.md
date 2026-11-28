@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.10.1] - 2026-11-28
+
+### Added
+
+- Offer the signing provider's corresponding source across public, authenticated and embedded pages, including error pages and configured base paths.
+
+### Fixed
+
+- Keep signing-provider build caches separate when the configured base path changes.
+
 ## [3.10.0] - 2026-11-28
 
 ### Added
