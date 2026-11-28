@@ -6,6 +6,43 @@
 
 - Recover CI document-tool installation after DNS failures, bound cancellation cleanup, and preserve unrelated host-file edits.
 
+## [3.10.1] - 2026-11-28
+
+### Added
+
+- Offer the signing provider's corresponding source across public, authenticated and embedded pages, including error pages and configured base paths.
+
+### Fixed
+
+- Keep signing-provider build caches separate when the configured base path changes.
+
+## [3.10.0] - 2026-11-28
+
+### Added
+
+- Review uncertain salary history as an administrator, retaining valid terms or marking abandoned raises without deleting their original amounts and dates.
+- See a review warning and administrator recovery links when legacy salary history needs confirmation before salary and financial costs can be shown.
+
+### Fixed
+
+- Show effective salary consistently in employee profiles, exports and profitability reports, excluding replaced pending raises and preserving reviewed decisions through later edits.
+- Preserve existing salary settings for review when adding the first report-history entry.
+- Keep salary review controls readable on mobile, preserve profile drafts before review navigation and distinguish employment links in combined reports.
+
+## [3.9.0] - 2026-11-28
+
+### Added
+
+- Prepare paid consultant invoices from reviewed settlement facts or preserve an existing original, with private history and tracked email delivery.
+- Retain private bank-issued remittance documents, correction history and payment/invoice links, with missing-document follow-up separate from confirmed credit.
+
+### Fixed
+
+- Keep invoice preparation private until payroll approval, preserve exact PDF amounts and prevent conflicting issuer-number reservations.
+- Show an approval wait as a neutral status while retaining alerts for permission errors.
+- Keep leave review controls stable while payroll loads, retain the selected report date and wrap long consultant names on mobile.
+- Use a neutral PDF title when a document has none, keeping rendered content out of PDF metadata.
+
 ## [3.8.1] - 2026-11-28
 
 ### Fixed
