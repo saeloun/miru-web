@@ -2,6 +2,7 @@
 import importlib.util
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -140,6 +141,49 @@ class Guards(unittest.TestCase):
                 result = subprocess.run(["sh", str(adapter), *arguments], capture_output=True, timeout=5)
                 self.assertEqual(2, result.returncode)
                 self.assertEqual(b"", result.stdout)
+
+    def test_vendor_header_download_requires_bounded_https_hash_and_signature(self):
+        qualification = (ROOT / "qualify.sh").read_text()
+        verification = 'apk --no-network --repositories-file /dev/null verify "$vendor_dev"'
+        self.assertLess(qualification.index(verification), qualification.index('tar -xOf "$vendor_dev"'))
+        download = qualification[qualification.index("vendor_dev="):qualification.index("cp /usr/lib/librav1e")]
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            payload = temporary / "payload"
+            payload.write_bytes(b"synthetic public package bytes")
+            (temporary / "curl").write_text('#!/bin/sh\nset -eu\nprintf "%s\\n" "$@" > "$CURL_ARGS"\n'
+                'while test "$#" -gt 0; do if test "$1" = --output; then shift; target=$1; fi; shift; done\n'
+                'cp "$PAYLOAD" "$target"\n')
+            (temporary / "apk").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$APK_ARGS"\nexit "$APK_EXIT"\n')
+            for name in ["curl", "apk"]:
+                (temporary / name).chmod(0o700)
+            marker = temporary / "header-consumer"
+            apk_args = temporary / "apk-args"
+            env = {"PATH": str(temporary) + ":" + os.environ["PATH"], "HOME": directory,
+                   "scratch": directory, "recipe": directory, "PAYLOAD": str(payload),
+                   "CURL_ARGS": str(temporary / "curl-args"), "APK_ARGS": str(apk_args), "MARKER": str(marker)}
+            for valid_hash, signature_exit in [(True, "0"), (False, "0"), (True, "3")]:
+                with self.subTest(valid_hash=valid_hash, signature_exit=signature_exit):
+                    for path in [marker, apk_args, temporary / "curl-args", temporary / "rav1e-dev-0.8.1-r0.apk"]:
+                        path.unlink(missing_ok=True)
+                    (temporary / "inputs.json").write_text(json.dumps({"vendor_dev_sha256":
+                        hashlib.sha256(payload.read_bytes()).hexdigest() if valid_hash else "0" * 64}))
+                    result = subprocess.run(["bash", "-c", 'set -euo pipefail\n' + download + '\nprintf verified > "$MARKER"\n'],
+                        env={**env, "APK_EXIT": signature_exit}, capture_output=True, text=True, timeout=5)
+                    passed = valid_hash and signature_exit == "0"
+                    self.assertEqual(passed, result.returncode == 0)
+                    self.assertEqual(passed, marker.exists())
+                    self.assertEqual(valid_hash, apk_args.exists())
+                    if valid_hash:
+                        self.assertEqual(["--no-network", "--repositories-file", "/dev/null", "verify",
+                            str(temporary / "rav1e-dev-0.8.1-r0.apk")], apk_args.read_text().splitlines())
+                    arguments = (temporary / "curl-args").read_text().splitlines()
+                    self.assertEqual("https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/rav1e-dev-0.8.1-r0.apk", arguments[-1])
+                    for flag, value in {"--proto": "=https", "--proto-redir": "=https",
+                                        "--connect-timeout": "10", "--max-time": "30"}.items():
+                        self.assertEqual(value, arguments[arguments.index(flag) + 1])
+                    self.assertIn("--fail", arguments)
+                    self.assertIn("--location", arguments)
 
     def report(self, version="0.9.3"):
         return {"Results": [{"Target": "usr/lib/librav1e.so.0.8.1", "Type": "rustbinary",

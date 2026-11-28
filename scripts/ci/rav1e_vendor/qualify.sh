@@ -9,8 +9,10 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/keys"
 cp "$output/miru-rav1e.rsa.pub" "$scratch/keys/miru-rav1e.rsa.pub"
-apk fetch --no-cache --output "$scratch" rav1e-dev=0.8.1-r0
 vendor_dev=$scratch/rav1e-dev-0.8.1-r0.apk
+curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+  --connect-timeout 10 --max-time 30 --output "$vendor_dev" \
+  https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/rav1e-dev-0.8.1-r0.apk
 ruby -rjson -rdigest -e 'pins = JSON.parse(File.read(ARGV[0])); abort "Vendor header package changed" unless Digest::SHA256.file(ARGV[1]).hexdigest == pins.fetch("vendor_dev_sha256")' "$recipe/inputs.json" "$vendor_dev"
 apk --no-network --repositories-file /dev/null verify "$vendor_dev"
 cp /usr/lib/librav1e.so.0.8.1 "$scratch/vendor.so"
