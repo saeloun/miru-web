@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.10.2] - 2026-11-28
+
+### Fixed
+
+- Recover CI document-tool installation after DNS failures, bound cancellation cleanup, and preserve unrelated host-file edits.
+- Keep email preference changes from being lost during an outstanding save.
+
 ## [3.10.1] - 2026-11-28
 
 ### Added

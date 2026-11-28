@@ -147,7 +147,7 @@ const PreferencesSettingsPage: React.FC = () => {
   };
 
   const handleToggle = (preferenceId: string) => {
-    if (unsubscribedAll) return; // Don't allow toggling if unsubscribed from all
+    if (unsubscribedAll || isSaving) return;
 
     const updatedPreferences = preferences.map(pref =>
       pref.id === preferenceId ? { ...pref, enabled: !pref.enabled } : pref
@@ -161,6 +161,8 @@ const PreferencesSettingsPage: React.FC = () => {
   };
 
   const handleSave = async () => {
+    if (isSaving || !hasChanges) return;
+
     setIsSaving(true);
     try {
       const payload: any = {
@@ -185,6 +187,8 @@ const PreferencesSettingsPage: React.FC = () => {
   };
 
   const handleCancel = () => {
+    if (isSaving) return;
+
     setPreferences(clonePreferences(savedPreferences));
     setHasChanges(false);
     setUnsubscribedAll(false);
@@ -192,10 +196,14 @@ const PreferencesSettingsPage: React.FC = () => {
   };
 
   const handleUnsubscribeAll = () => {
+    if (isSaving) return;
+
     setShowUnsubscribeConfirm(true);
   };
 
   const confirmUnsubscribeAll = () => {
+    if (isSaving) return;
+
     setUnsubscribedAll(true);
     setPreferences(preferences.map(p => ({ ...p, enabled: false })));
     setHasChanges(true);
@@ -203,6 +211,8 @@ const PreferencesSettingsPage: React.FC = () => {
   };
 
   const handleResubscribe = () => {
+    if (isSaving) return;
+
     setUnsubscribedAll(false);
     setPreferences(
       preferences.map(p => ({
@@ -343,6 +353,7 @@ const PreferencesSettingsPage: React.FC = () => {
                     size="sm"
                     variant="destructive"
                     onClick={confirmUnsubscribeAll}
+                    disabled={isSaving}
                   >
                     {i18n.t("preferencesSettings.confirmUnsubscribeAction")}
                   </Button>
@@ -350,6 +361,7 @@ const PreferencesSettingsPage: React.FC = () => {
                     size="sm"
                     variant="outline"
                     onClick={() => setShowUnsubscribeConfirm(false)}
+                    disabled={isSaving}
                   >
                     {i18n.t("cancel")}
                   </Button>
@@ -373,6 +385,7 @@ const PreferencesSettingsPage: React.FC = () => {
                   size="sm"
                   variant="outline"
                   onClick={handleResubscribe}
+                  disabled={isSaving}
                   className="border-border text-foreground hover:bg-accent"
                 >
                   <Mail className="h-4 w-4 mr-2" />
@@ -481,7 +494,7 @@ const PreferencesSettingsPage: React.FC = () => {
                       id={preference.id}
                       checked={preference.enabled}
                       onCheckedChange={() => handleToggle(preference.id)}
-                      disabled={unsubscribedAll}
+                      disabled={unsubscribedAll || isSaving}
                       className="mt-0.5 shrink-0 data-[state=checked]:bg-primary"
                     />
                   </div>
@@ -534,6 +547,7 @@ const PreferencesSettingsPage: React.FC = () => {
                   <Button
                     variant="outline"
                     onClick={handleUnsubscribeAll}
+                    disabled={isSaving}
                     className="border-destructive/30 text-destructive hover:bg-destructive/10"
                   >
                     <X className="h-4 w-4 mr-2" />

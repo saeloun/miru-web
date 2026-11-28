@@ -14,6 +14,27 @@ rtk mise exec -- pnpm --dir apps/mobile audit
 CI runs these checks in the security-audit job. Brakeman was already present; it is
 upgraded to 8.1.0. Keep its warnings visible and fix actionable findings.
 
+The GitHub-hosted Linux CI document-tool installer bounds total HTTPS lookup time and APT execution.
+If an Ubuntu archive lookup fails, it resolves only the three fixed archive hosts
+through [Cloudflare's HTTPS resolver](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/),
+whose hostname must still resolve. A failed HTTPS lookup omits only that host's
+mapping and leaves APT to try its configured mirrors. Temporary mappings are
+removed after installation, before the local PDF and image-tool checks.
+The hosts lock coordinates only writers taking the same advisory lock; edits from
+noncooperating writers are not protected. Removal retries one recoverable I/O failure
+under a fresh lock, without retrying a changed owned block. Host-file edit failures
+attempt to restore the prior bytes and fail the job; persistent I/O failures or an
+uncatchable termination can prevent restoration. APT signature checks, all required tools
+and the downstream test stages remain enforced. Its offline parser, deadline and
+cleanup checks run with `python3 scripts/ci/install_document_tools.py --self-check`;
+a complete Ubuntu CI run is required in addition to these checks.
+
+Both CI jobs replace the step shell with `sudo` so cancellation reaches the installer.
+TERM, INT, HUP and QUIT are deferred through resource cleanup; APT checks for pending
+cancellation every 100 ms against its original deadline. A verifier already running
+can take its existing 10-second timeout. After KILL, cleanup checks for live group
+members and reports incomplete shutdown without replacing the original APT failure.
+
 ## Runtimes and package compatibility
 
 The Debian trixie image explicitly installs `libopenexr-3-1-30`. Its final runtime
