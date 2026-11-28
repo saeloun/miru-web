@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.10.2] - 2026-11-28
+
+### Fixed
+
+- Recover CI document-tool installation after DNS failures, bound cancellation cleanup, and preserve unrelated host-file edits.
+
+## [3.8.1] - 2026-11-28
+
+### Fixed
+
+- Save both company address lines without losing typed text or other unsaved settings.
+
 ## [3.7.3] - 2026-11-26
 
 ### Fixed
