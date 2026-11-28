@@ -17,7 +17,18 @@ cp "$PACKAGER_PUBKEY" "$work/keys/miru-rav1e.rsa.pub"
 # A different public key is only for the required wrong-key rejection.
 openssl genrsa -out /run/miru-rav1e-keys/wrong.rsa 2048 >/dev/null 2>&1
 openssl rsa -in /run/miru-rav1e-keys/wrong.rsa -pubout -out "$work/wrong/miru-rav1e.rsa.pub" >/dev/null 2>&1
-chown -R builder:abuild "$work" /run/miru-rav1e-keys
+chown -R builder:abuild "$work"
+su -p builder -s /bin/sh -c '
+  set -eu
+  for target in /run/miru-rav1e-keys/bin/abuild-sign /run/miru-rav1e-keys/bin/abuild-apk-index \
+    /run/miru-rav1e-keys/bin/grep /run/miru-rav1e-keys/bin/apk \
+    /run/miru-rav1e-keys/index-keys/miru-rav1e.rsa.pub /run/miru-rav1e-keys/miru-rav1e.rsa.pub; do
+    if (printf poison > "$target") 2>/dev/null; then exit 1; fi
+  done
+  test -r "$PACKAGER_PRIVKEY"
+  test -w "$ABUILD_USERDIR"
+'
+printf 'Builder command poisoning rejected; signing access retained\n'
 build_fixture() {
   version=$1
   dependency=$2
@@ -39,6 +50,7 @@ EOF
   chown builder:abuild "$work/packages/$target"
   su -p builder -s /bin/sh -c "
     set -eu
+    export PATH=\"\$MIRU_BUILDER_PATH\"
     signer=\$(command -v abuild-sign)
     printf 'Builder PATH=%s\\n' \"\$PATH\"
     printf 'Scoped signer=%s\\n' \"\$signer\"

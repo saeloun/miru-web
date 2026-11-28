@@ -210,6 +210,22 @@ class Guards(unittest.TestCase):
                                 "/run/miru-rav1e-keys/index-keys", *arguments]
                 self.assertEqual(expected, result.stdout.splitlines())
 
+    def test_root_command_lookup_rejects_builder_path_poisoning(self):
+        setup = (ROOT / "signing_setup.sh").read_text().split("key_root=", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            for name in ["grep", "apk"]:
+                command = temporary / name
+                command.write_text("#!/bin/sh\nprintf 'BUILDER_POISON_EXECUTED\\n'\n")
+                command.chmod(0o700)
+            result = subprocess.run(["/bin/sh", "-c", setup +
+                "printf 'trusted\\n' | grep -x trusted\nif command -v apk >/dev/null; then apk --version; fi\n"],
+                env={"PATH": directory + ":" + os.environ["PATH"], "HOME": directory, "LANG": "C"},
+                capture_output=True, text=True, timeout=5)
+            self.assertEqual(0, result.returncode)
+            self.assertIn("trusted", result.stdout)
+            self.assertNotIn("BUILDER_POISON_EXECUTED", result.stdout + result.stderr)
+
     def test_positive_rand_inventory(self):
         scan.verify(self.report())
 

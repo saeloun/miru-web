@@ -77,6 +77,7 @@ jobs:
           for file in rav1e-libs-0.8.1_p20261129-r0.apk miru-rav1e.rsa.pub provenance.json qualification.json; do
             docker cp "$cid:/out/$file" "$RUNNER_TEMP/rav1e-artifacts/$file"
           done
+          python3 scripts/ci/validate_runtime_artifacts.py "$RUNNER_TEMP/rav1e-artifacts"
           sha256sum "$RUNNER_TEMP/rav1e-artifacts/"*
           cat "$RUNNER_TEMP/rav1e-artifacts/provenance.json" "$RUNNER_TEMP/rav1e-artifacts/qualification.json"
 

@@ -10,11 +10,11 @@ apk --no-network --repositories-file /dev/null info --installed apk-tools=3.0.9-
 . "$recipe/signing_setup.sh"
 mkdir -p /work/rav1e "$output"
 cp "$recipe"/APKBUILD "$recipe"/*.patch "$recipe"/guard.rb "$recipe"/inputs.json /work/rav1e/
-chown -R builder:abuild /work /run/miru-rav1e-keys
+chown -R builder:abuild /work
 # Only path references are inherited; no key bytes enter arguments or layers.
 # Dependencies are preinstalled; normal checking fails on missing inputs without
 # requiring abuild's setuid dependency installer under no-new-privileges.
-su -p builder -s /bin/sh -c 'cd /work/rav1e && abuild -P /work/packages' 2>&1 | tee /work/rav1e-build.log
+su -p builder -s /bin/sh -c 'cd /work/rav1e && PATH="$MIRU_BUILDER_PATH" abuild -P /work/packages' 2>&1 | tee /work/rav1e-build.log
 grep -Fx RAV1E_UPSTREAM_WORKSPACE_TESTS_PASSED /work/rav1e-build.log
 cp /work/packages/*/x86_64/rav1e-libs-0.8.1_p20261129-r0.apk "$output/"
 cp "$PACKAGER_PUBKEY" "$output/miru-rav1e.rsa.pub"

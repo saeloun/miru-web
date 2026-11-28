@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.10.3] - 2026-11-28
+
+### Added
+
+- Add an isolated Alpine runtime evaluation with signed native packages, PDF and image checks, and retained vulnerability evidence; production runtime selection is unchanged.
+
+### Fixed
+
+- Protect build-signing adapters from build-user writes and reject unsafe exported native artifacts.
+
 ## [3.10.2] - 2026-11-28
 
 ### Fixed
