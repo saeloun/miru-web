@@ -1,5 +1,35 @@
 # Changelog
 
+## [3.10.2] - 2026-11-28
+
+### Fixed
+
+- Recover CI document-tool installation after DNS failures, bound cancellation cleanup, and preserve unrelated host-file edits.
+- Keep email preference changes from being lost during an outstanding save.
+
+## [3.10.1] - 2026-11-28
+
+### Added
+
+- Offer the signing provider's corresponding source across public, authenticated and embedded pages, including error pages and configured base paths.
+
+### Fixed
+
+- Keep signing-provider build caches separate when the configured base path changes.
+
+## [3.10.0] - 2026-11-28
+
+### Added
+
+- Review uncertain salary history as an administrator, retaining valid terms or marking abandoned raises without deleting their original amounts and dates.
+- See a review warning and administrator recovery links when legacy salary history needs confirmation before salary and financial costs can be shown.
+
+### Fixed
+
+- Show effective salary consistently in employee profiles, exports and profitability reports, excluding replaced pending raises and preserving reviewed decisions through later edits.
+- Preserve existing salary settings for review when adding the first report-history entry.
+- Keep salary review controls readable on mobile, preserve profile drafts before review navigation and distinguish employment links in combined reports.
+
 ## [3.9.0] - 2026-11-28
 
 ### Added

@@ -102,7 +102,10 @@ jobs:
         run: bundle exec rubocop
 
       - name: Install document PDF and image tools
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y poppler-utils qpdf libvips42t64
+        timeout-minutes: 10
+        run: |
+          python3 -I scripts/ci/install_document_tools.py --self-check
+          exec sudo --preserve-env=CI,GITHUB_ACTIONS,RUNNER_OS,RUNNER_ENVIRONMENT python3 -I scripts/ci/install_document_tools.py
 
       - name: Run ESLint
         run: pnpm lint
@@ -203,7 +206,10 @@ jobs:
         run: PUPPETEER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile
 
       - name: Install document PDF and image tools
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y poppler-utils qpdf libvips42t64
+        timeout-minutes: 10
+        run: |
+          python3 -I scripts/ci/install_document_tools.py --self-check
+          exec sudo --preserve-env=CI,GITHUB_ACTIONS,RUNNER_OS,RUNNER_ENVIRONMENT python3 -I scripts/ci/install_document_tools.py
 
       - name: Install mobile packages
         working-directory: apps/mobile
@@ -237,6 +243,14 @@ jobs:
           bundle exec rspec spec/system/responsive spec/system/expenses/crud_spec.rb
           spec/system/auth/two_factor_spec.rb spec/system/invoices spec/system/time_tracking/add_entry_spec.rb
           spec/system/profile/settings_spec.rb spec/system/settings/organization_spec.rb
+
+      - name: Preserve employee salary display screenshot
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: employee-salary-display
+          path: tmp/capybara/employee-records-scheduled-salary.png
+          if-no-files-found: warn
 
       - name: Upload browser failure screenshots
         if: failure()
