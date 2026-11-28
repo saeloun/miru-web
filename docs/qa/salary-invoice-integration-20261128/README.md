@@ -3,8 +3,8 @@
 These four images contain synthetic local fixtures, including bank and phone
 values. They were captured from tested source
 `da25d8715bf4569161a3c2d47cc484efb1dda0d5`, tree
-`ad927fd43399a3cc1a3f000c15b896dbb6aa7fb6`, after normally merging the released
-invoice source into the salary 3.10.0 candidate.
+`ad927fd43399a3cc1a3f000c15b896dbb6aa7fb6`, after normally merging the invoice
+source from develop into the salary 3.10.0 candidate.
 
 | Capture | View |
 | --- | --- |
@@ -36,7 +36,7 @@ bytes; this is not a new real-renderer qualification. No real transfer, customer
 email, official receipt or tax filing occurred.
 
 This evidence-only commit adds four PNGs copied byte-for-byte from the run and this
-README. Runtime/test
-sources, dependencies and compiled assets remain identical to tested `da25d8715`;
+README. Runtime/test sources, dependencies and compiled assets remain identical
+to tested `da25d8715`;
 the 297/43 results are carried from that exact source, not rerun on the image commit.
 Earlier screenshots remain historical evidence at their original immutable URLs.
