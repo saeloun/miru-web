@@ -77,7 +77,10 @@ RSpec.describe "Approved payroll PTO decisions", type: :system, js: true do
               "Approved paid leave hours" => paid, "Confirmed unpaid hours" => unpaid }.each do |label, expected|
               expect_pto_fact(label, expected)
             end
-            expect(page).to have_text("An owner or admin must record an explicit leave treatment before payroll approval.") if name == "unexplained"
+            if name == "unexplained"
+              expect(page.document).to have_css("[role='dialog'] [aria-label='Approved PTO facts']",
+                text: "An owner or admin must record an explicit leave treatment before payroll approval.")
+            end
           end
           if name == "unexplained"
             page.save_screenshot("/tmp/miru-pto-unexplained-blocked-20261108.png")

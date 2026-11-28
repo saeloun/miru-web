@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "timeout"
 
 RSpec.describe "Profile Settings", type: :system, js: true do
   let(:company) { create(:company, name: "TestCorp", date_format: "DD-MM-YYYY") }
@@ -179,6 +180,15 @@ RSpec.describe "Profile Settings", type: :system, js: true do
   end
 
   it "re-enables the monthly digest when resubscribing to emails" do
+    save_entered = Queue.new
+    release_save = Queue.new
+    allow_any_instance_of(Api::V1::TeamMembers::NotificationPreferencesController).to receive(:update).and_wrap_original do |action|
+      result = action.call
+      save_entered << true
+      Timeout.timeout(10) { release_save.pop }
+      result
+    end
+
     with_forgery_protection do
       visit "/settings/preferences"
 
@@ -187,6 +197,10 @@ RSpec.describe "Profile Settings", type: :system, js: true do
       click_button "Yes, Unsubscribe from All"
       click_button "Save Changes"
 
+      Timeout.timeout(10) { save_entered.pop }
+      expect(page).to have_button("Re-enable Email Notifications", disabled: true)
+      page.save_screenshot(Rails.root.join("tmp/capybara/preferences-save-pending.png"))
+      release_save << true
       expect(page).to have_button("Re-enable Email Notifications", wait: 10)
       click_button "Re-enable Email Notifications"
 
@@ -196,8 +210,16 @@ RSpec.describe "Profile Settings", type: :system, js: true do
       expect(monthly_switch["aria-checked"]).to eq("true")
 
       click_button "Save Changes"
+      Timeout.timeout(10) { save_entered.pop }
+      expect(page).to have_css('button[role="switch"][disabled]', count: 5)
+      expect(page).to have_button("Unsubscribe from All Emails", disabled: true)
+      release_save << true
+      expect(page).not_to have_button("Save Changes")
       expect(page).to have_button("Unsubscribe from All Emails", wait: 10)
+      expect(NotificationPreference.find_by!(user:, company:).monthly_report_digest_enabled).to be(true)
     end
+  ensure
+    release_save << true if release_save
   end
 
   it "lets an employee access personal settings pages" do
