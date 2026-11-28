@@ -8,6 +8,9 @@ manifest digests. Node/npm/pnpm exist only in the build stage. The candidate use
 Alpine packages throughout, including `openexr-libopenexr>=3.4.15-r0` and
 `libxml2>=2.13.9-r5`, with no GNU ELF compatibility layer or private libxml2 patch.
 The existing gem versions/platforms remain; the lockfile adds the musl platform.
+The candidate excludes `development`, `test` and `ci` gem groups. Excluding only
+the first two leaves shared CI tooling installed; the hosted inventory rejects
+representative CI-only gems.
 
 The runtime verifier retains its Debian OpenEXR check and adds fail-closed APK
 package/version checks with lower/equal/greater comparator controls. Its existing
@@ -31,6 +34,10 @@ public Ubuntu runner and repeats the nonroot, offline verifier with a read-only
 filesystem. It records installed APK/gem versions and bundled-library diagnostics,
 without publishing images, uploading artifacts or retaining build caches. Build
 success alone does not qualify an image for production.
+The next evaluation also scans the exact local image with checksum-pinned Trivy,
+a fresh official vulnerability database, all severities and unfixed findings.
+It preserves full findings without image environment/history. A separate readelf
+inventory records native objects and rejects an unexpected GNU interpreter.
 
 Record the actual hosted result before claiming APK/native/PDF/browser checks
 passed. Exact ELF closure, unsuppressed vulnerability scans and application,

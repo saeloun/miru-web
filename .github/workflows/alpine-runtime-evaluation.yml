@@ -19,6 +19,7 @@ jobs:
     env:
       IMAGE: miru-alpine-evaluation:${{ github.sha }}
       CONTAINER: miru-alpine-evaluation-${{ github.run_id }}-${{ github.run_attempt }}
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -36,7 +37,11 @@ jobs:
           df -h .
           free -h
 
+      - name: Check scanner and ELF evidence guards
+        run: python3 -m unittest discover --start-directory scripts/ci --pattern 'test_*runtime*.py'
+
       - name: Build candidate without publishing or persistent cache
+        id: build
         timeout-minutes: 35
         run: docker build --pull --progress=plain --platform linux/amd64 --file Dockerfile.alpine --target production --tag "$IMAGE" .
 
@@ -59,6 +64,11 @@ jobs:
           puts "PG: #{PG.library_version}"
           puts "OpenSSL: #{OpenSSL::OPENSSL_LIBRARY_VERSION}"
           puts "FFI: #{FFI::VERSION}"
+          # Gems shared with :ci remain installable when only development/test are excluded.
+          unexpected = %w[rspec-core rubocop sorbet-static webmock capybara].select { |name|
+            Gem::Specification.find_all_by_name(name).any?
+          }
+          abort "CI-only gems remain: #{unexpected.join(', ')}" unless unexpected.empty?
           puts Gem::Specification.sort_by(&:full_name).map { |spec|
             [spec.name, spec.version.to_s, spec.platform.to_s, spec.default_gem?]
           }.to_json
@@ -72,6 +82,48 @@ jobs:
             --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
             --tmpfs /rails/tmp:rw,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700 \
             --entrypoint bundle "$IMAGE" exec ruby scripts/ci/verify_runtime_image.rb
+
+      - name: Install checksum-pinned official vulnerability scanner
+        id: scanner
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz \
+            --output "$RUNNER_TEMP/trivy.tar.gz"
+          test "$(stat -c %s "$RUNNER_TEMP/trivy.tar.gz")" = 52714130
+          printf '%s  %s\n' bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf \
+            "$RUNNER_TEMP/trivy.tar.gz" | sha256sum --check -
+          python3 - "$RUNNER_TEMP/trivy.tar.gz" "$RUNNER_TEMP/trivy" <<'PY'
+          import pathlib, sys, tarfile
+          with tarfile.open(sys.argv[1], 'r:gz') as archive:
+              assert len([m for m in archive.getmembers() if m.name == 'trivy']) == 1
+              member = archive.getmember('trivy')
+              assert member.isfile() and 0 < member.size < 256 * 1024**2
+              destination = pathlib.Path(sys.argv[2])
+              with destination.open('xb') as output:
+                  output.write(archive.extractfile(member).read())
+              destination.chmod(0o700)
+          PY
+
+      - name: Scan the exact image without vulnerability suppressions
+        if: ${{ !cancelled() && steps.scanner.outcome == 'success' }}
+        timeout-minutes: 18
+        run: |
+          python3 scripts/ci/scan_runtime_image.py "$RUNNER_TEMP/trivy" \
+            "$(docker image inspect --format '{{.Id}}' "$IMAGE")"
+
+      - name: Inventory exact native ELF objects
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/native-rootfs"
+          docker create --name "$CONTAINER" --entrypoint /bin/true "$IMAGE"
+          docker export "$CONTAINER" | tar --extract --directory "$RUNNER_TEMP/native-rootfs" \
+            --no-same-owner --exclude='dev/*'
+          python3 scripts/ci/inventory_runtime_elf.py "$RUNNER_TEMP/native-rootfs"
 
       - name: Remove evaluation container
         if: always()
