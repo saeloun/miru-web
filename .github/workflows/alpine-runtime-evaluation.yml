@@ -61,6 +61,11 @@ jobs:
             exec ruby -rjson -rnokogiri -rpg -rffi -ropenssl -rpsych -rzlib - <<'RUBY'
           puts "Ruby: #{RUBY_DESCRIPTION}"
           puts "Nokogiri: #{Nokogiri::VERSION_INFO.to_json}"
+          abort "Nokogiri source build is required" unless Gem.loaded_specs.fetch('nokogiri').platform.to_s == 'ruby'
+          %w[libxml libxslt].each do |library|
+            info = Nokogiri::VERSION_INFO.fetch(library)
+            abort "Nokogiri must use matching system #{library}" unless info['source'] == 'system' && info['compiled'] == info['loaded']
+          end
           puts "PG: #{PG.library_version}"
           puts "OpenSSL: #{OpenSSL::OPENSSL_LIBRARY_VERSION}"
           puts "FFI: #{FFI::VERSION}"

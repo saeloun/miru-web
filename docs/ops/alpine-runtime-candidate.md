@@ -11,6 +11,8 @@ The existing gem versions/platforms remain; the lockfile adds the musl platform.
 The candidate excludes `development`, `test` and `ci` gem groups. Excluding only
 the first two leaves shared CI tooling installed; the hosted inventory rejects
 representative CI-only gems.
+Ruby4 no longer includes `benchmark` by default; it is declared explicitly for
+MiniMagick, and the runtime checks require the Rails framework engines to load.
 
 The runtime verifier retains its Debian OpenEXR check and adds fail-closed APK
 package/version checks with lower/equal/greater comparator controls. Its existing
@@ -43,6 +45,10 @@ Record the actual hosted result before claiming APK/native/PDF/browser checks
 passed. Exact ELF closure, unsuppressed vulnerability scans and application,
 worker and entrypoint integration remain required before selecting any image.
 Vendor versions alone do not prove ABI, parser safety or application compatibility.
-Nokogiri's musl gem also bundles libxml2; inventory and scan that separate copy
-as well as the system APK. The system package floor does not qualify bundled code.
+On musl only, Nokogiri1.19.7 selects its Ruby source gem and builds against Alpine's
+libxml2 and libxslt packages. Other platforms retain their existing selection.
+The runtime must report matching system-library versions and the ELF inventory
+must show libxml2/libxslt dependencies. This avoids relying on the precompiled
+gem's separate bundled-library patch status. Actual compilation, linkage and
+scan results must qualify this changed build before it can be selected.
 Existing Debian/native, sanitizer, documentation and production holds remain.

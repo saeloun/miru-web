@@ -23,6 +23,19 @@ abort "Obsolete default JSON remains" if Gem::Specification.find_all_by_name("js
   spec.default_gem? && spec.version < Gem::Version.new("2.19.9")
 end
 
+capture!(Gem.ruby, "-rbundler/setup", "-e", <<~RUBY)
+  require "rails/all"
+  abort "Production framework dependencies are incomplete" unless defined?(Benchmark) &&
+    defined?(ActiveStorage::Engine) && defined?(ActionMailbox::Engine) && defined?(ActionText::Engine)
+  require "nokogiri"
+  document = Nokogiri::XML("<invoice/>") { |options| options.strict.nonet }
+  schema = Nokogiri::XML::RelaxNG('<element xmlns="http://relaxng.org/ns/structure/1.0" name="invoice"><empty/></element>')
+  abort "RelaxNG validation failed" unless schema.validate(document).empty? &&
+    schema.validate(Nokogiri::XML("<invalid/>")).any?
+  stylesheet = Nokogiri::XSLT('<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><result>ok</result></xsl:template></xsl:stylesheet>')
+  abort "XSLT transformation failed" unless stylesheet.transform(document).at_xpath("/result")&.text == "ok"
+RUBY
+
 if File.exist?("/etc/alpine-release")
   {
     "openexr-libopenexr" => ["3.4.15-r0", "3.4.14-r0", "3.4.16-r0"],

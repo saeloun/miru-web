@@ -62,6 +62,9 @@ def inventory(root):
     required = {'ruby': 'usr/local/bin/ruby' in paths,
                 'chromium': any(path.startswith('usr/lib/') and Path(path).name == 'chromium' for path in paths),
                 'nokogiri': 'nokogiri.so' in gems, 'pg': 'pg_ext.so' in gems, 'ffi': 'ffi_c.so' in gems,
+                'nokogiri_system_libraries': any(
+                    record['path'].startswith('usr/local/bundle/') and Path(record['path']).name == 'nokogiri.so'
+                    and {'libxml2.so.2', 'libxslt.so.1'} <= set(record['needed']) for record in records),
                 'system_libxml2': any(name.startswith('libxml2.so') for name in system),
                 'openexr': any(name.startswith('libOpenEXR') for name in system)}
     for record in records:

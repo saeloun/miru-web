@@ -46,7 +46,7 @@ RUN ruby -ropenssl -rpsych -rzlib -e 'abort "Unexpected Ruby" unless RUBY_VERSIO
 
 # Same-distribution native runtime; no GNU ELF or private libxml2 backport.
 RUN apk add --no-cache bash ca-certificates jemalloc libffi libpq \
-    'openexr-libopenexr>=3.4.15-r0' 'libxml2>=2.13.9-r5' \
+    'openexr-libopenexr>=3.4.15-r0' 'libxml2>=2.13.9-r5' 'libxslt>=1.1.43-r4' \
     vips vips-magick vips-poppler imagemagick chromium \
     postgresql-client poppler-utils qpdf fontconfig font-noto font-noto-devanagari && \
     fc-list :charset=0906 | grep -q .
@@ -59,7 +59,9 @@ ENV BUNDLE_DEPLOYMENT=1 \
     RAILS_ENV=production
 
 FROM base AS build
-RUN apk add --no-cache build-base git libffi-dev libpq-dev openssl-dev yaml-dev pkgconf python3 linux-headers libstdc++
+RUN apk add --no-cache build-base git libffi-dev libpq-dev openssl-dev yaml-dev pkgconf python3 linux-headers libstdc++ \
+    'libxml2-dev>=2.13.9-r5' 'libxslt-dev>=1.1.43-r4'
+ENV BUNDLE_BUILD__NOKOGIRI=--use-system-libraries
 # Copy only the Node/npm installation from the same Alpine release into this stage.
 COPY --from=node-build /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-build /usr/local/lib/node_modules /usr/local/lib/node_modules

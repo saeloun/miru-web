@@ -67,7 +67,9 @@ class ElfInventoryTest(unittest.TestCase):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
-        return patch('inventory_runtime_elf.inspect_elf', side_effect=lambda path, base: {'path': str(path.relative_to(base))})
+        return patch('inventory_runtime_elf.inspect_elf', side_effect=lambda path, base: {
+            'path': str(path.relative_to(base)),
+            'needed': ['libxml2.so.2', 'libxslt.so.1'] if path.name == 'nokogiri.so' else []})
 
     def test_complete_coverage(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as output:
@@ -81,6 +83,14 @@ class ElfInventoryTest(unittest.TestCase):
             root = Path(directory)
             with self.fixture_inventory(root, 'usr/local/bundle/cache/libxml2.so.2'), self.assertRaises(ValueError):
                 inventory(root)
+
+    def test_nokogiri_must_link_the_system_libraries(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            with self.fixture_inventory(root, 'usr/lib/libxml2.so.2') as inspect:
+                inspect.side_effect = lambda path, base: {'path': str(path.relative_to(base)), 'needed': []}
+                with self.assertRaises(ValueError):
+                    inventory(root)
 
 
 if __name__ == '__main__':
