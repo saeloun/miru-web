@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.10.1] - 2026-11-28
 
 ### Added
 
@@ -9,6 +9,12 @@
 ### Fixed
 
 - Keep signing-provider build caches separate when the configured base path changes.
+
+## [3.8.1] - 2026-11-28
+
+### Fixed
+
+- Save both company address lines without losing typed text or other unsaved settings.
 
 ## [3.7.3] - 2026-11-26
 
