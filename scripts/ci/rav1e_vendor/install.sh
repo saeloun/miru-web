@@ -11,8 +11,8 @@ require File.join(directory, "guard")
 manifest = JSON.parse(File.read(File.join(distribution, "provenance.json")))
 abort "Provenance inputs changed" unless inputs.all? { |key, value| manifest[key] == value }
 abort "Unexpected provenance" unless manifest["kind"] == "miru-local-rav1e-rebuild" && manifest["signing_type"] == "RSA256" && manifest["package"] == "rav1e-libs-#{inputs.fetch('local_version')}.apk"
-key = File.join(distribution, "miru-rav1e.rsa.pub")
-abort "Public key changed" unless File.file?(key) && !File.symlink?(key) && Digest::SHA256.file(key).hexdigest == manifest.fetch("public_key_sha256")
+public_key_path = File.join(distribution, "miru-rav1e.rsa.pub")
+abort "Public key changed" unless File.file?(public_key_path) && !File.symlink?(public_key_path) && Digest::SHA256.file(public_key_path).hexdigest == manifest.fetch("public_key_sha256")
 qualification = File.join(distribution, "qualification.json")
 abort "Unsafe qualification receipt" unless File.file?(qualification) && !File.symlink?(qualification) && File.size(qualification) <= 65536
 inventory = IO.popen(["apk", "--no-network", "--repositories-file", "/dev/null", "info", "-v"], &:read)
