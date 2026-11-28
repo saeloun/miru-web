@@ -1,0 +1,16 @@
+#!/bin/sh
+# Only the exact calls made by pinned abuild 3.17 are allowed.
+set -eu
+case "$#:${1-}" in
+  1:--installed) printf 'RSA256 adapter: installed check\n' >&2 ;;
+  2:-q)
+    case "$2" in
+      control.tar.gz) printf 'RSA256 adapter: sign control\n' >&2 ;;
+      APKINDEX.tar.gz.*)
+        case "${2#APKINDEX.tar.gz.}" in ''|*[!0-9]*) exit 2;; esac
+        printf 'RSA256 adapter: sign index\n' >&2 ;;
+      *) exit 2 ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+exec /usr/bin/abuild-sign --type RSA256 "$@"

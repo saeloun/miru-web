@@ -58,7 +58,26 @@ ENV BUNDLE_DEPLOYMENT=1 \
     BUNDLE_WITHOUT=development:test:ci \
     RAILS_ENV=production
 
-FROM base AS build
+# Tools only: the reviewed docker-run step supplies executable, scoped key tmpfs.
+FROM base AS rav1e-tools
+RUN apk --no-network --repositories-file /dev/null info -v | sort > /vendor-runtime-apk.txt && \
+    test -s /vendor-runtime-apk.txt && \
+    apk add --no-cache abuild=3.17.0-r0 build-base cargo cargo-c cargo-auditable nasm git binutils diffutils ffmpeg=8.1.3-r0 && \
+    adduser -D -G abuild builder
+COPY scripts/ci/rav1e_vendor /opt/rav1e
+
+# A named local context contains only the signed package, public key and receipts.
+FROM base AS patched-base
+ARG RAV1E_VENDOR_REFRESH
+RUN --mount=type=bind,source=scripts/ci/rav1e_vendor,target=/opt/rav1e \
+    sh /opt/rav1e/fresh_vendor.sh "$RAV1E_VENDOR_REFRESH"
+RUN --network=none \
+    --mount=type=bind,source=scripts/ci/rav1e_vendor,target=/opt/rav1e \
+    --mount=type=bind,from=rav1e-artifacts,target=/rav1e-artifacts \
+    --mount=type=tmpfs,target=/run/rav1e-public-keys,size=16777216 \
+    sh /opt/rav1e/install.sh /rav1e-artifacts /run/rav1e-public-keys
+
+FROM patched-base AS build
 RUN apk add --no-cache build-base git libffi-dev libpq-dev openssl-dev yaml-dev pkgconf python3 linux-headers libstdc++ \
     'libxml2-dev>=2.13.9-r5' 'libxslt-dev>=1.1.43-r4'
 ENV BUNDLE_BUILD__NOKOGIRI=--use-system-libraries
@@ -85,7 +104,7 @@ RUN SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile && \
     if [ -f "bin/vite" ]; then SECRET_KEY_BASE=DUMMY bin/vite build; fi && \
     rm -rf tmp/cache tmp/pids node_modules
 
-FROM base AS production
+FROM patched-base AS production
 COPY --from=build "${BUNDLE_PATH}" "${BUNDLE_PATH}"
 COPY --from=build /rails /rails
 RUN test ! -e node_modules && test ! -e /usr/local/bin/node && test ! -e /usr/local/lib/node_modules && \
