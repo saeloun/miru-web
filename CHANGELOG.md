@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.8.0] - 2026-11-27
+## [3.10.0] - 2026-11-28
 
 ### Added
 
@@ -12,6 +12,12 @@
 - Show effective salary consistently in employee profiles, exports and profitability reports, excluding replaced pending raises and preserving reviewed decisions through later edits.
 - Preserve existing salary settings for review when adding the first report-history entry.
 - Keep salary review controls readable on mobile, preserve profile drafts before review navigation and distinguish employment links in combined reports.
+
+## [3.8.1] - 2026-11-28
+
+### Fixed
+
+- Save both company address lines without losing typed text or other unsaved settings.
 
 ## [3.7.3] - 2026-11-26
 
