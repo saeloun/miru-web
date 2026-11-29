@@ -47,29 +47,31 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import hashlib, json, os, pathlib, re, shutil, subprocess
-          def require(value):
+          def require(value, reason):
               if not value:
-                  raise RuntimeError("Documenso build input refused")
-          require(re.fullmatch(r"[0-9a-f]{40}", os.environ["GITHUB_SHA"]))
-          require(re.fullmatch(r"[0-9a-f]{40}", os.environ["PR_HEAD_SHA"]))
-          require(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == os.environ["GITHUB_SHA"])
-          require(shutil.disk_usage(os.environ["RUNNER_TEMP"]).free >= 12 * 1024**3)
+                  raise RuntimeError(reason + " Retry the clean workflow once after correction; the vendor checkout may be modified, but no image was built. See .github/workflows/documenso-build.yml: Check resources and prepare exact source.")
+          require(re.fullmatch(r"[0-9a-f]{40}", os.environ["GITHUB_SHA"]), "DOCUMENSO_CHECKOUT_SHA: GITHUB_SHA must be a full lowercase SHA. Fix: use a GitHub checkout event with a valid revision.")
+          require(re.fullmatch(r"[0-9a-f]{40}", os.environ["PR_HEAD_SHA"]), "DOCUMENSO_PR_SHA: PR_HEAD_SHA must be a full lowercase SHA. Fix: use an event identifying the reviewed PR head.")
+          require(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == os.environ["GITHUB_SHA"], "DOCUMENSO_CHECKOUT_REVISION: checkout differs from GITHUB_SHA. Fix: restore the event checkout before preparing sources.")
+          require(shutil.disk_usage(os.environ["RUNNER_TEMP"]).free >= 12 * 1024**3, "DOCUMENSO_DISK: RUNNER_TEMP needs at least 12 GiB free. Fix: use a runner with sufficient free disk; do not delete unrelated files.")
           memory = int(next(line.split()[1] for line in pathlib.Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemTotal:")))
-          require(memory >= 12 * 1024**2)
+          require(memory >= 12 * 1024**2, "DOCUMENSO_MEMORY: the runner needs at least 12 GiB RAM. Fix: use a sufficiently provisioned runner without lowering the resource floor.")
           source = pathlib.Path("vendor-documenso")
-          require(subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip() == os.environ["UPSTREAM_SHA"])
+          require(subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip() == os.environ["UPSTREAM_SHA"], "DOCUMENSO_UPSTREAM_REVISION: vendor checkout differs from UPSTREAM_SHA. Fix: restore the pinned upstream checkout.")
           patches = {
-              "documenso-security-hardening.patch": "b7a6450dae468e76708a45479e1660e1d1a0c9e6bc6d6b45a6c97dddeae89d3f",
+              "documenso-security-hardening.patch": "f825da6315a9924913f70abe8ca00fdd92360126c40e4b07fbba5f95f9ce8813",
               "documenso-signing-compatibility.patch": "3c1154411b0e0196e962932253f018700ad71fc3642e0bd4535f302def1cdd6f",
           }
           paths = [pathlib.Path("docs/qa/generic-document-signing-2462", name).resolve() for name in patches]
           for path in paths:
-              require(hashlib.sha256(path.read_bytes()).hexdigest() == patches[path.name])
+              require(hashlib.sha256(path.read_bytes()).hexdigest() == patches[path.name], "DOCUMENSO_PATCH_SHA: a provider patch differs from its reviewed digest. Fix: compare both patches with the reviewed source; restore the approved bytes or review the intended source/hash update, never accept unreviewed bytes.")
           subprocess.run(["git", "-C", str(source), "apply", "--check", *map(str, paths)], check=True)
           subprocess.run(["git", "-C", str(source), "apply", *map(str, paths)], check=True)
           patched_versions = {
               "follow-redirects": (1, 16, 2), "systeminformation": (5, 33, 16), "qs": (6, 16, 1),
-              "@hono/node-server": (2, 1, 3), "glob": (14, 0, 2), "minimatch": (11, 0, 1), "satori": (0, 33, 5), "fflate": (0, 8, 3),
+              "@hono/node-server": (2, 1, 6), "hono": (4, 13, 16), "effect": (3, 22, 1),
+              "@opentelemetry/instrumentation-http": (0, 222, 0), "fast-xml-parser": (5, 12, 0),
+              "glob": (14, 0, 2), "minimatch": (11, 0, 1), "satori": (0, 33, 5), "fflate": (0, 8, 3),
           }
           seen = set()
           for package_path, metadata in json.loads((source / "package-lock.json").read_text())["packages"].items():
@@ -81,15 +83,15 @@ jobs:
                       continue
                   if name == "fflate" and version[0] == 0 and 4 <= version[1] < 8:
                       minimum = (0, version[1], {4: 9, 5: 4, 6: 11, 7: 5}[version[1]])
-                  require(version >= minimum)
+                  require(version >= minimum, "DOCUMENSO_DEPENDENCY_VERSION: an installed lockfile entry is below its required patched version. Fix: restore or review the dependency refresh while preserving every minimum version.")
                   seen.add(name)
-          require(seen == set(patched_versions))
+          require(seen == set(patched_versions), "DOCUMENSO_DEPENDENCY_MISSING: the lockfile lacks a required guarded dependency. Fix: restore the reviewed dependency closure; do not remove the guard.")
           dockerfile = source / "docker/Dockerfile"
           original = dockerfile.read_text()
-          require(original.count("FROM node:24-alpine3.23 AS base") == 1)
+          require(original.count("FROM node:24-alpine3.23 AS base") == 1, "DOCUMENSO_DOCKER_BASE: the Dockerfile must contain exactly one expected base line. Fix: restore or review the pinned upstream Dockerfile before base substitution.")
           dockerfile.write_text(original.replace("FROM node:24-alpine3.23 AS base", "FROM " + os.environ["NODE_BASE"] + " AS base"))
-          require(hashlib.sha256(dockerfile.read_bytes()).hexdigest() == "2d8ecf2fe6650ab8ba639d7d47752e8bdf9f890be3712f4e31cd4cf169998388")
-          require(hashlib.sha256((source / "LICENSE").read_bytes()).hexdigest() == "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef")
+          require(hashlib.sha256(dockerfile.read_bytes()).hexdigest() == "7c13cd4914c8a04496051e916a2cd8e7f43ac0e9118e11a6e0ea9349505e0e9b", "DOCUMENSO_DOCKERFILE_SHA: the prepared Dockerfile differs from its reviewed digest. Fix: compare the upstream, patches and NODE_BASE with the reviewed recipe before approving any hash update.")
+          require(hashlib.sha256((source / "LICENSE").read_bytes()).hexdigest() == "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef", "DOCUMENSO_LICENSE_SHA: the upstream license differs from its reviewed digest. Fix: restore the pinned license or obtain review of the intended license change.")
           subprocess.run(["git", "-C", str(source), "diff", "--check"], check=True)
           print("Pinned upstream, both patches, AMD64 base and license verified; resource admission passed.")
           PY
@@ -130,7 +132,7 @@ jobs:
           docker run --rm --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --log-driver none --memory 512m --memory-swap 512m \
             --pids-limit 64 --entrypoint node "$IMAGE_REF" \
-            -e 'if(process.arch!=="x64"||process.platform!=="linux"||process.getuid()!==1001)process.exit(1);console.log(JSON.stringify({node:process.version,architecture:process.arch,uid:process.getuid()}))'
+            -e 'if(process.arch!=="x64"||process.platform!=="linux"||process.getuid()!==1001){console.error("DOCUMENSO_RUNTIME_IDENTITY: expected linux/x64 with uid 1001. Fix: rebuild the reviewed linux/amd64 candidate, then retry the clean workflow once; the image is local and no application was started. See .github/workflows/documenso-build.yml: Check final runtime without network or application startup.");process.exit(1);}console.log(JSON.stringify({node:process.version,architecture:process.arch,uid:process.getuid()}))'
           docker run --rm --network none --read-only --user 1001:1001 --cap-drop ALL \
             --security-opt no-new-privileges --log-driver none --memory 512m --memory-swap 512m \
             --pids-limit 64 --entrypoint node \
@@ -138,7 +140,9 @@ jobs:
             "$IMAGE_REF" --input-type=module -e 'await import("/app/scripts/security/zod-size-gate-check.mjs"); await import("/app/scripts/security/runtime-dependencies-check.mjs");'
           docker run --rm --network none --read-only --user 1001:1001 --cap-drop ALL \
             --security-opt no-new-privileges --log-driver none --memory 512m --memory-swap 512m \
-            --pids-limit 64 --entrypoint /sbin/apk "$IMAGE_REF" info --exists 'zlib>=1.4-r0'
+            --pids-limit 64 --entrypoint /sbin/apk "$IMAGE_REF" info --exists \
+            'zlib>=1.4-r0' 'openssl>=3.5.9-r1' 'libcrypto3>=3.5.9-r1' 'libssl3>=3.5.9-r1' \
+            'libexpat>=2.11.0-r0' 'libfontenc>=1.1.10-r0'
 
       - name: Export immutable archive and provenance
         shell: bash
@@ -148,29 +152,29 @@ jobs:
           docker image save --platform linux/amd64 "$IMAGE_REF" | gzip -n -6 > "$RUNNER_TEMP/documenso-artifact/image.tar.gz"
           python3 - <<'PY'
           import hashlib, json, os, pathlib, re, shutil, subprocess, tarfile
-          def require(value):
+          def require(value, reason):
               if not value:
-                  raise RuntimeError("Documenso archive refused")
+                  raise RuntimeError(reason + " Retry the clean workflow once after correction; a local image/archive may exist, but nothing was published or started. See .github/workflows/documenso-build.yml: Export immutable archive and provenance.")
           output = pathlib.Path(os.environ["RUNNER_TEMP"], "documenso-artifact")
           archive = output / "image.tar.gz"
-          require(0 < archive.stat().st_size <= 3 * 1024**3)
+          require(0 < archive.stat().st_size <= 3 * 1024**3, "DOCUMENSO_ARCHIVE_SIZE: the compressed archive must be nonempty and at most 3 GiB. Fix: inspect the local export and restore the bounded image recipe; do not raise the size limit.")
           with tarfile.open(archive, "r:gz") as saved:
               manifest = saved.getmember("manifest.json")
-              require(manifest.isfile() and manifest.size <= 65536)
+              require(manifest.isfile() and manifest.size <= 65536, "DOCUMENSO_ARCHIVE_MANIFEST: manifest.json must be a regular file of at most 65536 bytes. Fix: regenerate the Docker image export; do not unpack or trust this archive.")
               entries = json.load(saved.extractfile(manifest))
-              require(isinstance(entries, list) and len(entries) == 1 and entries[0]["RepoTags"] == [os.environ["IMAGE_REF"]])
+              require(isinstance(entries, list) and len(entries) == 1 and entries[0]["RepoTags"] == [os.environ["IMAGE_REF"]], "DOCUMENSO_ARCHIVE_TAG: the archive must contain only the expected IMAGE_REF. Fix: export only the reviewed candidate image; do not relabel an unverified image.")
               config_path = pathlib.PurePosixPath(entries[0]["Config"])
-              require(not config_path.is_absolute() and ".." not in config_path.parts)
+              require(not config_path.is_absolute() and ".." not in config_path.parts, "DOCUMENSO_ARCHIVE_PATH: the config path must stay relative without parent traversal. Fix: regenerate the trusted Docker export; do not extract this archive.")
               config = saved.getmember(str(config_path))
-              require(config.isfile() and config.size <= 262144)
+              require(config.isfile() and config.size <= 262144, "DOCUMENSO_ARCHIVE_CONFIG: the image config must be a regular file of at most 262144 bytes. Fix: regenerate the reviewed image export; do not relax the config bound.")
               raw = saved.extractfile(config).read()
               config_sha = hashlib.sha256(raw).hexdigest()
               encoded_sha = config_path.stem if config_path.suffix == ".json" else config_path.name
-              require(re.fullmatch(r"[0-9a-f]{64}", encoded_sha) and encoded_sha == config_sha)
+              require(re.fullmatch(r"[0-9a-f]{64}", encoded_sha) and encoded_sha == config_sha, "DOCUMENSO_ARCHIVE_CONFIG_SHA: the config name and content digest differ. Fix: regenerate the reviewed Docker export; do not rename config files to bypass verification.")
               metadata = json.loads(raw)
-              require(metadata["os"] == "linux" and metadata["architecture"] == "amd64")
+              require(metadata["os"] == "linux" and metadata["architecture"] == "amd64", "DOCUMENSO_ARCHIVE_PLATFORM: the image must target linux/amd64. Fix: rebuild and export the reviewed candidate for linux/amd64.")
               labels = metadata["config"]["Labels"]
-              require(labels["org.opencontainers.image.revision"] == os.environ["UPSTREAM_SHA"] and labels["io.miru.build-revision"] == os.environ["GITHUB_SHA"])
+              require(labels["org.opencontainers.image.revision"] == os.environ["UPSTREAM_SHA"] and labels["io.miru.build-revision"] == os.environ["GITHUB_SHA"], "DOCUMENSO_ARCHIVE_REVISION: image revision labels differ from the reviewed upstream/checkout. Fix: rebuild from the reviewed source; do not rewrite image labels to accept a mismatched image.")
           with archive.open("rb") as stream:
               digest = hashlib.file_digest(stream, "sha256").hexdigest()
           provenance = {
