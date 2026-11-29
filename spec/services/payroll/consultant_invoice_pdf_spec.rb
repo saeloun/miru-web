@@ -30,7 +30,8 @@ RSpec.describe "Real consultant invoice PDF" do
   end
 
   it "parses the actual rendered PDF, with no company-paid bank fee included in consultant income" do
-    prepare_consultant_invoice
+    address = "1 Fictional Street\r\n<b>Suite & Co</b>\nSpringfield 01101"
+    prepare_consultant_invoice(facts: invoice_facts.deep_merge("billed_entity" => { "address" => address }))
     grant_invoice_consent
     credited_invoice_leg
     # Qualify rendering with normal Brave security; no replacement PDF bytes.
@@ -40,6 +41,7 @@ RSpec.describe "Real consultant invoice PDF" do
     text = parsed_text(invoice)
     %w[Consultant invoice Paid SYN/1 2026-12-05 Synthetic].each { |value| expect(text).to include(value) }
     expect(text).to include("2026-11-01", "2026-11-30", legal_name, "62500.00", "USD", "INR", "Synthetic credit")
+    expect(text).to include("1 Fictional Street\n<b>Suite & Co</b>\nSpringfield 01101")
     expect(text).not_to match(/OUR|company debit|bank fee/i)
   end
 
@@ -47,7 +49,8 @@ RSpec.describe "Real consultant invoice PDF" do
     upload = Rack::Test::UploadedFile.new(Rails.root.join("spec/support/fixtures/pdf-file.pdf"), "application/pdf")
     file = ActionDispatch::Http::UploadedFile.new(tempfile: upload.tempfile, filename: "existing.pdf", type: "application/pdf")
     original = File.binread(file.tempfile.path)
-    prepare_consultant_invoice(facts: invoice_facts.merge("mode" => "existing", "timing" => "existing_invoice", "original_date" => "2026-11-30", "series" => "INV", "number" => "INV-2026-0042"), original_pdf: file)
+    address = "1 Fictional Street\n<b>Suite & Co</b>\r\nSpringfield 01101"
+    prepare_consultant_invoice(facts: invoice_facts.deep_merge("billed_entity" => { "address" => address }).merge("mode" => "existing", "timing" => "existing_invoice", "original_date" => "2026-11-30", "series" => "INV", "number" => "INV-2026-0042"), original_pdf: file)
     credited_invoice_leg
     actual_renderer
     invoice = Payroll::ConsultantInvoiceIssue.new(run, employment_id: employment.id).issue!
@@ -55,6 +58,7 @@ RSpec.describe "Real consultant invoice PDF" do
     text = parsed_text(invoice)
     expect(text).to include("Paid settlement statement", "Statement generated: 2026-12-05", "Original invoice date: 2026-11-30", "Original invoice: INV-2026-0042", "Synthetic credit")
     expect(text).not_to include("INV/INV-2026-0042")
+    expect(text).to include("1 Fictional Street\n<b>Suite & Co</b>\nSpringfield 01101")
     expect(invoice.original_blob.download).to eq(original)
   ensure
     file&.close

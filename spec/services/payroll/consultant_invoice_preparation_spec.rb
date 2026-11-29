@@ -151,6 +151,33 @@ RSpec.describe "Consultant invoice preparation" do
     expect { prepare(input) }.to raise_error(Payroll::ConsultantReview::InvalidInput)
   end
 
+  %w[generate existing].each do |mode|
+    it "preserves multiline billed addresses for #{mode} invoices" do
+      address = "1 Fictional Street\r\nSuite & Co\nSpringfield 01101"
+      input = (mode == "existing" ? existing_facts : facts).deep_merge("billed_entity" => { "address" => address })
+      file = original if mode == "existing"
+      receipt = service.record!(expected_revision_digest: revision.digest, employment_id: employment.id,
+        facts: input, expected_preparation_id: "", idempotency_key: "multiline-address", original_pdf: file)
+
+      expect(receipt.facts.dig("billed_entity", "address")).to eq(address)
+    ensure
+      file&.close
+    end
+  end
+
+  it "rejects other address controls and line breaks in tax fields" do
+    entities = ["\x00", "\t", "\v", "\f", "\x1f", "\x7f"].map do |control|
+      facts["billed_entity"].merge("address" => "First#{control}Second")
+    end
+    entities += [facts["billed_entity"].merge("tax_identifier" => "First\nSecond"),
+      facts["billed_entity"].merge("tax_reason" => "First\r\nSecond")]
+
+    entities.each do |entity|
+      expect { prepare(facts.merge("billed_entity" => entity)) }.to raise_error(Payroll::ConsultantReview::InvalidInput)
+    end
+    expect(PayrollInvoicePreparation.count).to eq(0)
+  end
+
   it "rechecks the assigned reviewer's current workspace" do
     accounts.update!(current_workspace: create(:company))
     expect { prepare }.to raise_error(Payroll::Workflow::NotAuthorized)

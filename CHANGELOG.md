@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.10.4] - 2026-11-29
+
+### Fixed
+
+- Preserve multiline billing addresses when preparing consultant invoices and displaying them in invoice PDFs and paid settlement statements.
+
 ## [3.10.3] - 2026-11-28
 
 ### Added
