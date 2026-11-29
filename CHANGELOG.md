@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.11.0] - 2026-11-29
+
+### Fixed
+
+- Keep invoice and expense Notes after saving, editing, clearing and reopening them, preserve their line breaks in invoice previews and PDFs, and filter submitted Notes from request logs.
+
 ## [3.10.4] - 2026-11-29
 
 ### Fixed
