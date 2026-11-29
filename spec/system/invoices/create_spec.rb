@@ -112,6 +112,49 @@ RSpec.describe "Invoice creation", type: :system, js: true do
     end
   end
 
+  it "locks notes while a save is pending and accepts a later change back" do
+    save_entered, release_save = Queue.new, Queue.new
+    with_forgery_protection do
+      visit_new_invoice_for(client)
+      fill_in "invoiceNumber", with: "INV-NOTES-PENDING"
+      add_manual_line_item(name: "Pending notes", rate: "100", quantity: "01:00")
+      fill_in "notes", with: "Original notes"
+      save_invoice
+      expect(page).to have_text("Invoice created successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: "Original notes")
+
+      hold_next_save = true
+      allow_any_instance_of(Api::V1::InvoicesController).to receive(:update).and_wrap_original do |action|
+        if hold_next_save
+          hold_next_save = false
+          save_entered << true
+          Timeout.timeout(10) { release_save.pop }
+        end
+        action.call
+      end
+
+      fill_in "notes", with: "Saved notes"
+      save_invoice
+      Timeout.timeout(10) { save_entered.pop }
+      expect(page).to have_field("notes", with: "Saved notes", disabled: true)
+      release_save << true
+      expect(page).to have_field("notes", with: "Saved notes", disabled: false)
+      invoice = Invoice.find_by!(invoice_number: "INV-NOTES-PENDING")
+      expect(invoice.notes).to eq("Saved notes")
+
+      fill_in "notes", with: "Original notes"
+      save_invoice
+      expect(last_invoice_mutation_response).to include("method" => "PATCH", "status" => 200, "ok" => true)
+      expect(page).to have_field("notes", with: "Original notes", disabled: false)
+      expect(invoice.reload.notes).to eq("Original notes")
+      page.refresh
+      expect(page).to have_field("notes", with: "Original notes")
+    end
+  ensure
+    release_save << true
+  end
+
   it "saves a new invoice with a manual line item draft" do
     with_forgery_protection do
       visit_new_invoice_for(client)

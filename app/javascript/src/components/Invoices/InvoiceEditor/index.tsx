@@ -1077,6 +1077,7 @@ const InvoiceEditor: React.FC<InvoiceEditorProps> = ({
                   <Label htmlFor="notes">{i18n.t("notes")}</Label>
                   <Textarea
                     id="notes"
+                    disabled={isLoading}
                     value={formData.notes}
                     onChange={e =>
                       setFormData({ ...formData, notes: e.target.value })
