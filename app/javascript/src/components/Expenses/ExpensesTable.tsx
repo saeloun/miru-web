@@ -352,7 +352,7 @@ const ExpensesTable: React.FC = () => {
     },
   });
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setCustomCategorySelected(false);
     setFormData({
       date: new Date().toISOString().split("T")[0],
@@ -368,7 +368,12 @@ const ExpensesTable: React.FC = () => {
     setReceiptFiles([]);
     setShowAddDatePicker(false);
     setShowEditDatePicker(false);
-  };
+  }, [baseCurrency]);
+
+  const handleAdd = useCallback(() => {
+    resetForm();
+    setShowAddDialog(true);
+  }, [resetForm]);
 
   const handleEdit = (expense: Expense) => {
     setSelectedExpense(expense);
@@ -439,7 +444,9 @@ const ExpensesTable: React.FC = () => {
 
     payload.append("expense[date]", formData.date);
     payload.append("expense[description]", formData.description);
-    payload.append("expense[notes]", formData.notes);
+    if (!showEditDialog || formData.notes !== (selectedExpense?.notes || "")) {
+      payload.append("expense[notes]", formData.notes);
+    }
     payload.append("expense[amount]", normalizeExpenseAmount(formData.amount));
     payload.append("expense[currency]", formData.currency);
     payload.append("expense[category_name]", trimmedCategory);
@@ -597,9 +604,9 @@ const ExpensesTable: React.FC = () => {
 
   useEffect(() => {
     if (isNewExpenseRoute) {
-      setShowAddDialog(true);
+      handleAdd();
     }
-  }, [isNewExpenseRoute]);
+  }, [isNewExpenseRoute, handleAdd]);
 
   const loadMoreExpenses = useCallback(async () => {
     if (isLoadingMore || !hasMoreExpenses) return;
@@ -955,7 +962,7 @@ const ExpensesTable: React.FC = () => {
                 Track and manage your business expenses
               </p>
             </div>
-            <Button onClick={() => setShowAddDialog(true)} size="sm">
+            <Button onClick={handleAdd} size="sm">
               <Plus size={16} className="mr-2" />
               Add Expense
             </Button>
@@ -1084,10 +1091,7 @@ const ExpensesTable: React.FC = () => {
                 <p className="mb-4 text-muted-foreground">
                   {i18n.t("expenses.noExpensesRecorded")}
                 </p>
-                <Button
-                  variant="outline"
-                  onClick={() => setShowAddDialog(true)}
-                >
+                <Button variant="outline" onClick={handleAdd}>
                   <Plus size={20} className="mr-2" />
                   {i18n.t("expenses.submitFirstExpense")}
                 </Button>

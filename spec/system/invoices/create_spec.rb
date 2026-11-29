@@ -70,6 +70,48 @@ RSpec.describe "Invoice creation", type: :system, js: true do
     end
   end
 
+  it "preserves concurrent notes when saving another invoice field" do
+    with_forgery_protection do
+      visit_new_invoice_for(client)
+      fill_in "invoiceNumber", with: "INV-NOTES-CONCURRENT"
+      add_manual_line_item(name: "Concurrent notes", rate: "100", quantity: "01:00")
+      fill_in "notes", with: "Original invoice notes"
+      save_invoice
+      expect(page).to have_text("Invoice created successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: "Original invoice notes")
+
+      invoice = Invoice.find_by!(invoice_number: "INV-NOTES-CONCURRENT")
+      invoice.update!(notes: "Newer invoice notes")
+      fill_in "reference", with: "Changed ref"
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      expect(invoice.reload.reference).to eq("Changed ref")
+      expect(invoice.notes).to eq("Newer invoice notes")
+      expect(page).to have_no_text("Invoice updated successfully", wait: 10)
+
+      fill_in "reference", with: "Second ref"
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      expect(invoice.reload.reference).to eq("Second ref")
+      expect(invoice.notes).to eq("Newer invoice notes")
+      expect(page).to have_no_text("Invoice updated successfully", wait: 10)
+
+      fill_in "notes", with: "Explicitly saved invoice notes"
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      expect(invoice.reload.notes).to eq("Explicitly saved invoice notes")
+      expect(page).to have_no_text("Invoice updated successfully", wait: 10)
+
+      invoice.update!(notes: "Latest invoice notes")
+      fill_in "reference", with: "Third ref"
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      expect(invoice.reload.reference).to eq("Third ref")
+      expect(invoice.notes).to eq("Latest invoice notes")
+    end
+  end
+
   it "saves a new invoice with a manual line item draft" do
     with_forgery_protection do
       visit_new_invoice_for(client)

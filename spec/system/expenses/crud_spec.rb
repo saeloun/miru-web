@@ -57,6 +57,54 @@ RSpec.describe "Expenses CRUD", type: :system, js: true do
     end
   end
 
+  it "starts with blank notes when adding after cancelling an expense edit" do
+    expense = create(:expense, company:, user:, category_name: "Travel",
+      description: "Existing note expense", notes: "Existing expense notes")
+
+    with_forgery_protection do
+      visit "/expenses"
+      find("button[aria-label='Expense actions for Existing note expense']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      within("[role='dialog']") do
+        expect(page).to have_field("edit-notes", with: "Existing expense notes")
+        fill_in "edit-notes", with: "Discarded edit notes"
+        click_button "Cancel"
+      end
+      click_button "Add Expense", exact: true
+      within("[role='dialog']") do
+        expect(page).to have_field("notes", with: "")
+        fill_in "Description", with: "Fresh note expense"
+        fill_in "Amount", with: "12.34"
+        find("[role='combobox']", text: "Select category").click
+      end
+      find("[role='option']", text: "Travel", exact_text: true).click
+      within("[role='dialog']") { click_button "Add Expense" }
+      expect(page).to have_no_css("[role='dialog']")
+      expect(Expense.find_by!(description: "Fresh note expense").notes).to eq("")
+      expect(expense.reload.notes).to eq("Existing expense notes")
+    end
+  end
+
+  it "preserves concurrent notes when saving another expense field" do
+    expense = create(:expense, company:, user:, category_name: "Travel",
+      description: "Concurrent note expense", notes: "Original expense notes")
+
+    with_forgery_protection do
+      visit "/expenses"
+      find("button[aria-label='Expense actions for Concurrent note expense']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      within("[role='dialog']") do
+        expect(page).to have_field("edit-notes", with: "Original expense notes")
+        expense.update!(notes: "Newer expense notes")
+        fill_in "Description", with: "Changed expense description"
+        click_button "Save Changes"
+      end
+      expect(page).to have_no_css("[role='dialog']")
+      expect(expense.reload.description).to eq("Changed expense description")
+      expect(expense.notes).to eq("Newer expense notes")
+    end
+  end
+
   describe "company date formats" do
     { "DD-MM-YYYY" => %w[19-10-2026 01-10-2026],
       "MM-DD-YYYY" => %w[10-19-2026 10-01-2026],

@@ -132,7 +132,9 @@ RSpec.describe "Tax declarations", type: :request do
 
       expect(response).to have_http_status(:conflict)
       expect(TaxDeclaration.count).to eq(0)
-      expect(raw_breadcrumbs.last).to include(marker, "Synthetic custom params", "SyntheticCustomQuery",
+      expect(request.filtered_parameters).to include("notes" => "[FILTERED]")
+      expect(raw_breadcrumbs.last).not_to include(marker)
+      expect(raw_breadcrumbs.last).to include("Synthetic custom params", "SyntheticCustomQuery",
         "SyntheticUrlQuery", "SyntheticCustomSql", "SyntheticSqlLiteral", "SyntheticRedirectQuery")
       expect(raw_sql_spans.last).to include(op: "db.sql.active_record", description: "SELECT 'SyntheticSqlSpan'::text")
       expect(client.transport.serialized.map { |item| item.fetch(:type) }).to eq(["Sentry::ErrorEvent", "Sentry::TransactionEvent"])
