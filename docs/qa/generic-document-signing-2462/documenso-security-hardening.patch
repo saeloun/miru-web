@@ -3860,7 +3860,6 @@ index b3b002d..b93f2ac 100644
      "NEXT_PRIVATE_SMTP_FROM_NAME",
      "NEXT_PRIVATE_SMTP_FROM_ADDRESS",
 diff --git a/apps/remix/app/routes/_share+/share.$slug.opengraph.tsx b/apps/remix/app/routes/_share+/share.$slug.opengraph.tsx
-index 5d70248..a82bcfb 100644
 --- a/apps/remix/app/routes/_share+/share.$slug.opengraph.tsx
 +++ b/apps/remix/app/routes/_share+/share.$slug.opengraph.tsx
 @@ -1,3 +1,5 @@
@@ -3869,10 +3868,10 @@ index 5d70248..a82bcfb 100644
  import { NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
  import { getRecipientOrSenderByShareLinkSlug } from '@documenso/lib/server-only/document/get-recipient-or-sender-by-share-link-slug';
  import { svgToPng } from '@documenso/lib/utils/images/svg-to-png';
-@@ -28,10 +30,11 @@ export const loader = async ({ params }: Route.LoaderArgs) => {
- 
+@@ -28,10 +30,11 @@
+
    const baseUrl = NEXT_PUBLIC_WEBAPP_URL();
- 
+
 -  const [interSemiBold, interRegular, caveatRegular] = await Promise.all([
 +  const [interSemiBold, interRegular, caveatRegular, shareFrame] = await Promise.all([
      fetch(new URL(`${baseUrl}/fonts/inter-semibold.ttf`, import.meta.url)).then(async (res) => res.arrayBuffer()),
@@ -3880,9 +3879,18 @@ index 5d70248..a82bcfb 100644
      fetch(new URL(`${baseUrl}/fonts/caveat-regular.ttf`, import.meta.url)).then(async (res) => res.arrayBuffer()),
 +    readFile('public/static/og-share-frame2.png'),
    ]);
- 
+
    const recipientOrSender = await getRecipientOrSenderByShareLinkSlug({
-@@ -72,7 +75,7 @@ export const loader = async ({ params }: Route.LoaderArgs) => {
+@@ -42,7 +45,7 @@
+     return Response.json({ error: 'Not found' }, { status: 404 });
+   }
+
+-  const isRecipient = 'Signature' in recipientOrSender;
++  const isRecipient = 'signatures' in recipientOrSender;
+
+   const signatureImage = match(recipientOrSender)
+     .with({ signatures: P.array(P._) }, (recipient) => {
+@@ -72,7 +75,7 @@
        }}
      >
        <img
@@ -3893,10 +3901,9 @@ index 5d70248..a82bcfb 100644
            position: 'absolute',
 diff --git a/scripts/security/share-image-check.mjs b/scripts/security/share-image-check.mjs
 new file mode 100644
-index 0000000..1280a62
 --- /dev/null
 +++ b/scripts/security/share-image-check.mjs
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,171 @@
 +import assert from 'node:assert/strict';
 +import fs from 'node:fs';
 +import { once } from 'node:events';
@@ -3935,17 +3942,51 @@ index 0000000..1280a62
 +      {
 +        name: 'synthetic-share-boundaries',
 +        setup(builder) {
-+          builder.onResolve(
-+            {
-+              filter:
-+                /^@documenso\/lib\/(constants\/app|server-only\/document\/get-recipient-or-sender-by-share-link-slug)$/,
-+            },
-+            ({ path }) => ({ path, namespace: 'fixture' }),
++          builder.onResolve({ filter: /^satori$/ }, ({ namespace }) =>
++            namespace === 'capture-satori'
++              ? { path: 'satori', external: true }
++              : { path: 'satori', namespace: 'capture-satori' },
 +          );
-+          builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
-+            contents: path.endsWith('/app')
-+              ? `export const NEXT_PUBLIC_WEBAPP_URL = () => ${JSON.stringify(origin)};`
-+              : 'export const getRecipientOrSenderByShareLinkSlug = async () => globalThis.__shareImageRecord;',
++          builder.onLoad({ filter: /.*/, namespace: 'capture-satori' }, () => ({
++            contents: `import satori from 'satori';
++              import { renderToStaticMarkup } from 'react-dom/server';
++              export default (element, options) => {
++                globalThis.__shareImageMarkup = renderToStaticMarkup(element);
++                return satori(element, options);
++              };`,
++            resolveDir: root,
++          }));
++          builder.onResolve({ filter: /^@documenso\/lib\/constants\/app$/ }, ({ path }) => ({
++            path,
++            namespace: 'fixture-app',
++          }));
++          builder.onLoad({ filter: /.*/, namespace: 'fixture-app' }, () => ({
++            contents: `export const NEXT_PUBLIC_WEBAPP_URL = () => ${JSON.stringify(origin)};`,
++          }));
++          builder.onResolve(
++            { filter: /^@documenso\/lib\/server-only\/document\/get-recipient-or-sender-by-share-link-slug$/ },
++            () => ({ path: join(root, 'packages/lib/server-only/document/get-recipient-or-sender-by-share-link-slug.ts') }),
++          );
++          builder.onResolve({ filter: /^@documenso\/prisma$/ }, ({ path }) => ({
++            path,
++            namespace: 'fixture-prisma',
++          }));
++          builder.onLoad({ filter: /.*/, namespace: 'fixture-prisma' }, () => ({
++            contents: `export const prisma = {
++              documentShareLink: {
++                findFirst: async () => {
++                  if (globalThis.__shareImageDatabase.error) throw globalThis.__shareImageDatabase.error;
++                  return globalThis.__shareImageDatabase.shareLink;
++                },
++                findFirstOrThrow: async (query) => {
++                  const link = await prisma.documentShareLink.findFirst(query);
++                  if (!link) throw new Error('Synthetic share link not found');
++                  return link;
++                },
++              },
++              user: { findFirst: async () => globalThis.__shareImageDatabase.sender },
++              recipient: { findFirst: async () => globalThis.__shareImageDatabase.recipient },
++            };`,
 +          }));
 +          builder.onResolve({ filter: /^@documenso\/lib\/utils\/images\/svg-to-png$/ }, () => ({
 +            path: join(root, 'packages/lib/utils/images/svg-to-png.ts'),
@@ -3959,13 +4000,27 @@ index 0000000..1280a62
 +  const signature = await sharp({ create: { width: 64, height: 24, channels: 4, background: '#000000' } })
 +    .png()
 +    .toBuffer();
-+  for (const signatureImage of [null, `data:image/png;base64,${signature.toString('base64')}`]) {
-+    globalThis.__shareImageRecord = {
++  const signatureImage = `data:image/png;base64,${signature.toString('base64')}`;
++  const cases = [
++    [{ signature: null }, 'Document Sent!'],
++    [{ signature: signatureImage }, 'Document Sent!'],
++    [{ signatures: [{ signatureImageAsBase64: null }] }, 'Document Signed!'],
++    [{ signatures: [{ signatureImageAsBase64: signatureImage }] }, 'Document Signed!'],
++    [{ signatures: [] }, 'Document Signed!'],
++  ];
++  for (const [record, caption] of cases) {
++    const identity = {
 +      name: 'Synthetic Signer',
 +      email: 'signer@example.test',
-+      signature: signatureImage,
++      ...record,
++    };
++    globalThis.__shareImageDatabase = {
++      shareLink: { envelopeId: 'synthetic-envelope', email: 'signer@example.test' },
++      sender: 'signature' in record ? identity : null,
++      recipient: 'signatures' in record ? identity : null,
 +    };
 +    const response = await loader({ params: { slug: 'synthetic-share' } });
++    assert.equal(globalThis.__shareImageMarkup.match(/<h2\b[^>]*>([^<]*)<\/h2>/)?.[1], caption);
 +    assert.equal(response.status, 200);
 +    assert.equal(response.headers.get('Content-Type'), 'image/png');
 +    const bytes = Buffer.from(await response.arrayBuffer());
@@ -3975,8 +4030,22 @@ index 0000000..1280a62
 +  }
 +  assert.ok(requestedPaths.every((path) => path.startsWith('/fonts/')));
 +  assert.equal((await loader({ params: { slug: 'qr_synthetic' } })).status, 404);
-+  globalThis.__shareImageRecord = { error: true };
-+  assert.equal((await loader({ params: { slug: 'missing-synthetic' } })).status, 404);
++  const missingResults = [];
++  for (const [slug, shareLink] of [
++    ['missing-share-link', null],
++    ['missing-identity', { envelopeId: 'synthetic-envelope', email: 'signer@example.test' }],
++  ]) {
++    globalThis.__shareImageDatabase = { shareLink, sender: null, recipient: null };
++    try {
++      const response = await loader({ params: { slug } });
++      missingResults.push({ slug, status: response.status, body: await response.json() });
++    } catch (error) {
++      missingResults.push({ slug, rejected: error.message });
++    }
++  }
++  const databaseError = new Error('Synthetic database unavailable');
++  globalThis.__shareImageDatabase = { error: databaseError };
++  await assert.rejects(loader({ params: { slug: 'database-error' } }), (error) => error === databaseError);
 +  await assert.rejects(
 +    satori(
 +      { type: 'img', props: { src: `${origin}/private.png`, width: 64, height: 24 } },
@@ -3984,17 +4053,23 @@ index 0000000..1280a62
 +    ),
 +    /blocked address.*SSRF protection/,
 +  );
++  assert.deepEqual(missingResults, [
++    { slug: 'missing-share-link', status: 404, body: { error: 'Not found' } },
++    { slug: 'missing-identity', status: 404, body: { error: 'Not found' } },
++  ]);
 +  console.log(
 +    JSON.stringify({
-+      shareImages: 2,
++      shareImages: cases.length,
 +      dimensions: [1200, 630],
-+      notFoundPaths: 2,
++      notFoundPaths: 3,
++      unexpectedDatabaseErrorsPropagate: true,
 +      ssrfProtection: true,
 +      externalRequests: false,
 +    }),
 +  );
 +} finally {
-+  delete globalThis.__shareImageRecord;
++  delete globalThis.__shareImageDatabase;
++  delete globalThis.__shareImageMarkup;
 +  process.chdir(root);
 +  server.closeAllConnections();
 +  await new Promise((resolve) => server.close(resolve));
@@ -4033,3 +4108,32 @@ index b7f1caf..780976d 100644
          <NuqsAdapter>
            <SessionProvider initialSession={session}>
              <TooltipProvider>
+diff --git a/packages/lib/server-only/document/get-recipient-or-sender-by-share-link-slug.ts b/packages/lib/server-only/document/get-recipient-or-sender-by-share-link-slug.ts
+--- a/packages/lib/server-only/document/get-recipient-or-sender-by-share-link-slug.ts
++++ b/packages/lib/server-only/document/get-recipient-or-sender-by-share-link-slug.ts
+@@ -5,11 +5,17 @@
+ };
+
+ export const getRecipientOrSenderByShareLinkSlug = async ({ slug }: GetRecipientOrSenderByShareLinkSlugOptions) => {
+-  const { envelopeId, email } = await prisma.documentShareLink.findFirstOrThrow({
++  const shareLink = await prisma.documentShareLink.findFirst({
+     where: {
+       slug,
+     },
+   });
++
++  if (!shareLink) {
++    return { error: true };
++  }
++
++  const { envelopeId, email } = shareLink;
+
+   const sender = await prisma.user.findFirst({
+     where: {
+@@ -43,5 +49,5 @@
+     return recipient;
+   }
+
+-  throw new Error('Recipient or sender not found');
++  return { error: true };
+ };
