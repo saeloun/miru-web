@@ -73,5 +73,17 @@ RSpec.describe Analytics::ComparativeAnalysisService do
         }
       )
     end
+
+    it "compares foreign currency expenses in the company base currency" do
+      allow(CurrencyConversionService).to receive(:get_exchange_rate).and_return(0.0125)
+      create(:expense, company:, project:, date: Date.new(2026, 4, 5), amount: 8_000, currency: "INR")
+      create(:expense, company:, project:, date: Date.new(2026, 3, 28), amount: 1_600, currency: "INR")
+
+      result = described_class.new(company:, from:, to:).process
+
+      expect(result[:metrics][:total_expenses]).to eq(
+        current: 220.0, previous: 100.0, change: 120.0, change_percentage: 120.0
+      )
+    end
   end
 end

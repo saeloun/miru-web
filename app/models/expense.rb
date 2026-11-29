@@ -64,6 +64,15 @@ class Expense < ApplicationRecord
 
   scope :kept_ordered, -> { kept.order(created_at: :desc) }
 
+  # Legacy rows have no base_currency_amount, so same-currency expenses use amount.
+  def self.base_currency_total(base_currency)
+    expression = sanitize_sql_array(
+      ["CASE WHEN expenses.currency = ? THEN expenses.amount ELSE COALESCE(expenses.base_currency_amount, 0) END", base_currency]
+    )
+
+    sum(Arel.sql(expression))
+  end
+
   def self.normalize_params(attributes)
     permitted = attributes.to_h
     vendor_name = permitted.delete("vendor_name").to_s.strip

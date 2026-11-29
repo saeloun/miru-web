@@ -44,6 +44,17 @@ RSpec.describe Expenses::FetchService do
       expect(result[:expenses].map(&:id)).to eq([employee_expense.id])
     end
 
+    it "summarizes expenses in the company base currency" do
+      allow(CurrencyConversionService).to receive(:get_exchange_rate).and_return(0.0125)
+      company.update!(base_currency: "USD")
+      admin_expense.update!(amount: 8_000, currency: "INR")
+      employee_expense.update!(amount: 50, currency: "USD")
+
+      result = described_class.new(company, admin, {}).process
+
+      expect(result[:summary]).to eq(base_currency: "USD", total_amount: 150, business_amount: 100, personal_amount: 50)
+    end
+
     it "applies the expense type filter" do
       result = described_class.new(company, admin, { page: 1, expenses_per_page: 10, expense_type: "personal" }).process
 
