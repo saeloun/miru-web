@@ -23,6 +23,7 @@ export interface Invoice {
   invoiceTaxes?: import("../services/invoiceApi").InvoiceTax[];
   discount?: number;
   reference?: string;
+  notes?: string;
   amountPaid?: number;
   amountDue?: number;
   updatedAt?: string;

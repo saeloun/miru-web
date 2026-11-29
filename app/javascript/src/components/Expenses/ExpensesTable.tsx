@@ -145,6 +145,7 @@ const fetchExpenses = async (
     id: String(expense.id),
     date: expense.date,
     description: expense.description,
+    notes: expense.notes || "",
     amount: expense.amount ?? "0",
     currency: expense.currency || "USD",
     category: expense.categoryName || "",
@@ -315,6 +316,8 @@ const ExpensesTable: React.FC = () => {
     },
   });
 
+  const isSaving = createMutation.isPending || updateMutation.isPending;
+
   const markPaidMutation = useMutation({
     mutationFn: async (expenseId: string) => {
       await expensesApi.markPaid(expenseId);
@@ -351,7 +354,7 @@ const ExpensesTable: React.FC = () => {
     },
   });
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setCustomCategorySelected(false);
     setFormData({
       date: new Date().toISOString().split("T")[0],
@@ -367,7 +370,12 @@ const ExpensesTable: React.FC = () => {
     setReceiptFiles([]);
     setShowAddDatePicker(false);
     setShowEditDatePicker(false);
-  };
+  }, [baseCurrency]);
+
+  const handleAdd = useCallback(() => {
+    resetForm();
+    setShowAddDialog(true);
+  }, [resetForm]);
 
   const handleEdit = (expense: Expense) => {
     setSelectedExpense(expense);
@@ -438,6 +446,9 @@ const ExpensesTable: React.FC = () => {
 
     payload.append("expense[date]", formData.date);
     payload.append("expense[description]", formData.description);
+    if (!showEditDialog || formData.notes !== (selectedExpense?.notes || "")) {
+      payload.append("expense[notes]", formData.notes);
+    }
     payload.append("expense[amount]", normalizeExpenseAmount(formData.amount));
     payload.append("expense[currency]", formData.currency);
     payload.append("expense[category_name]", trimmedCategory);
@@ -595,9 +606,9 @@ const ExpensesTable: React.FC = () => {
 
   useEffect(() => {
     if (isNewExpenseRoute) {
-      setShowAddDialog(true);
+      handleAdd();
     }
-  }, [isNewExpenseRoute]);
+  }, [isNewExpenseRoute, handleAdd]);
 
   const loadMoreExpenses = useCallback(async () => {
     if (isLoadingMore || !hasMoreExpenses) return;
@@ -953,7 +964,7 @@ const ExpensesTable: React.FC = () => {
                 Track and manage your business expenses
               </p>
             </div>
-            <Button onClick={() => setShowAddDialog(true)} size="sm">
+            <Button onClick={handleAdd} size="sm">
               <Plus size={16} className="mr-2" />
               Add Expense
             </Button>
@@ -1082,10 +1093,7 @@ const ExpensesTable: React.FC = () => {
                 <p className="mb-4 text-muted-foreground">
                   {i18n.t("expenses.noExpensesRecorded")}
                 </p>
-                <Button
-                  variant="outline"
-                  onClick={() => setShowAddDialog(true)}
-                >
+                <Button variant="outline" onClick={handleAdd}>
                   <Plus size={20} className="mr-2" />
                   {i18n.t("expenses.submitFirstExpense")}
                 </Button>
@@ -1099,6 +1107,8 @@ const ExpensesTable: React.FC = () => {
       <Dialog
         open={showAddDialog}
         onOpenChange={open => {
+          if (isSaving) return;
+
           setShowAddDialog(open);
           if (!open && isNewExpenseRoute) {
             navigate("/expenses", { replace: true });
@@ -1112,7 +1122,7 @@ const ExpensesTable: React.FC = () => {
               {i18n.t("expenses.enterExpenseDetails")}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4 py-4">
+          <fieldset disabled={isSaving} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
               <Label htmlFor="date" className="text-right">
                 {i18n.t("date")}
@@ -1340,10 +1350,11 @@ const ExpensesTable: React.FC = () => {
                 )}
               </div>
             </div>
-          </div>
+          </fieldset>
           <DialogFooter>
             <Button
               variant="outline"
+              disabled={isSaving}
               onClick={() => {
                 setShowAddDialog(false);
                 if (isNewExpenseRoute) {
@@ -1360,7 +1371,7 @@ const ExpensesTable: React.FC = () => {
                 !hasAmount ||
                 !formData.currency ||
                 !formData.category ||
-                createMutation.isPending
+                isSaving
               }
             >
               {createMutation.isPending
@@ -1372,7 +1383,12 @@ const ExpensesTable: React.FC = () => {
       </Dialog>
 
       {/* Edit Expense Dialog */}
-      <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
+      <Dialog
+        open={showEditDialog}
+        onOpenChange={open => {
+          if (!isSaving) setShowEditDialog(open);
+        }}
+      >
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle>{i18n.t("expenses.editExpense")}</DialogTitle>
@@ -1380,7 +1396,7 @@ const ExpensesTable: React.FC = () => {
               {i18n.t("expenses.updateExpenseDetails")}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4 py-4">
+          <fieldset disabled={isSaving} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
               <Label htmlFor="edit-date" className="text-right">
                 {i18n.t("date")}
@@ -1620,9 +1636,13 @@ const ExpensesTable: React.FC = () => {
                 )}
               </div>
             </div>
-          </div>
+          </fieldset>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowEditDialog(false)}>
+            <Button
+              variant="outline"
+              disabled={isSaving}
+              onClick={() => setShowEditDialog(false)}
+            >
               {i18n.t("cancel")}
             </Button>
             <Button
@@ -1632,7 +1652,7 @@ const ExpensesTable: React.FC = () => {
                 !hasAmount ||
                 !formData.currency ||
                 !formData.category ||
-                updateMutation.isPending
+                isSaving
               }
             >
               {updateMutation.isPending

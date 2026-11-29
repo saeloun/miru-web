@@ -10,6 +10,7 @@ json.expenses expenses do |expense|
     :currency,
     :expense_type,
     :description,
+    :notes,
     :status,
     :approved_at,
     :paid_at,

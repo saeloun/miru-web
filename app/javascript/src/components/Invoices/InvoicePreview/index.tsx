@@ -771,7 +771,7 @@ const InvoicePreview: React.FC<InvoicePreviewProps> = ({
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground print:text-muted-foreground">
               {i18n.t("notes")}
             </h3>
-            <p className="text-sm text-muted-foreground print:text-muted-foreground">
+            <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground [overflow-wrap:anywhere] print:text-muted-foreground">
               {invoice.notes}
             </p>
           </div>

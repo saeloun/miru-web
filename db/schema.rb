@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_18_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_020000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -746,6 +746,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_18_000000) do
     t.date "exchange_rate_date"
     t.bigint "expense_category_id"
     t.integer "expense_type"
+    t.text "notes"
     t.datetime "paid_at"
     t.bigint "project_id"
     t.integer "status", default: 0, null: false
@@ -1358,6 +1359,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_18_000000) do
     t.string "external_view_key"
     t.string "invoice_number"
     t.date "issue_date"
+    t.text "notes"
     t.decimal "outstanding_amount", precision: 20, scale: 2, default: "0.0"
     t.jsonb "payment_infos", default: {}
     t.datetime "payment_sent_at"

@@ -5,6 +5,24 @@ require "rails_helper"
 RSpec.describe "Payroll log privacy" do
   let(:sensitive_value) { "synthetic-payroll-private-value" }
 
+  it "redacts invoice and expense Notes without changing submitted parameters" do
+    parameters = {
+      "invoice" => { "notes" => sensitive_value, "reference" => "public-ref" },
+      "expense" => { "notes" => sensitive_value, "description" => "Travel" }
+    }
+    request = ActionDispatch::Request.new(Rack::MockRequest.env_for("/api/v1/invoices", method: "POST"))
+    request.set_header("action_dispatch.request.request_parameters", parameters)
+    request.set_header("action_dispatch.parameter_filter", Rails.application.config.filter_parameters)
+
+    expect(request.filtered_parameters).to eq(
+      "invoice" => { "notes" => "[FILTERED]", "reference" => "public-ref" },
+      "expense" => { "notes" => "[FILTERED]", "description" => "Travel" }
+    )
+    expect(request.parameters).to eq(parameters)
+    expect(request.parameters.dig("invoice", "notes")).to eq(sensitive_value)
+    expect(request.parameters.dig("expense", "notes")).to eq(sensitive_value)
+  end
+
   it "redacts nested payroll payloads from request parameters" do
     filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
     filtered = filter.filter("run" => { "payroll_payload" => { "input" => sensitive_value } })

@@ -27,6 +27,24 @@ RSpec.describe "Api::V1::Expense#update", type: :request do
       sign_in admin
     end
 
+    it "preserves omitted notes and clears explicitly empty notes" do
+      expense.update!(notes: "Keep this reimbursement note\nSecond line")
+
+      send_request :patch, api_v1_expense_path(expense), params: {
+        expense: { description: "Updated description" }
+      }, headers: auth_headers(admin)
+
+      expect(response).to have_http_status(:ok)
+      expect(expense.reload.notes).to eq("Keep this reimbursement note\nSecond line")
+
+      send_request :patch, api_v1_expense_path(expense), params: {
+        expense: { notes: "" }
+      }, headers: auth_headers(admin)
+
+      expect(response).to have_http_status(:ok)
+      expect(expense.reload.notes).to eq("")
+    end
+
     it "updates the expense" do
       send_request :patch,
         api_v1_expense_path(expense),

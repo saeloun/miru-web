@@ -21,6 +21,7 @@ RSpec.describe Expense::ShowPresenter do
           currency: expense.currency,
           date: expense.formatted_date,
           description: expense.description,
+          notes: expense.notes,
           type: expense.expense_type,
           receipts: expense.attached_receipts_urls,
           status: expense.status,
