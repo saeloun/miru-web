@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.11.1] - 2026-11-29
+
+### Fixed
+
+- Use the resolved company timezone for API requests so dashboard financial metadata and hiring date filters handle GMT-prefixed workspace timezones consistently.
+
 ## [3.11.0] - 2026-11-29
 
 ### Fixed

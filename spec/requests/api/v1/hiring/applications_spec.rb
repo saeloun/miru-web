@@ -129,6 +129,20 @@ RSpec.describe "Hiring applications", type: :request do
     end
   end
 
+  it "filters by workspace-local receipt dates when company timezone has a GMT prefix" do
+    company.update!(timezone: "(GMT+05:30) Kolkata")
+    after_midnight_ist = create_application(received_at: "2026-09-15T20:00:00Z")
+
+    get "/api/v1/hiring/applications", params: { company_id: company.id, from: "2026-09-16", to: "2026-09-16" }
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("time_zone")).to eq("Asia/Kolkata")
+    expect(response.parsed_body.fetch("applications").pluck("id")).to eq([after_midnight_ist.id])
+
+    get "/api/v1/hiring/applications", params: { company_id: company.id, from: "2026-09-15", to: "2026-09-15" }
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.fetch("applications")).to be_empty
+  end
+
   it "shows the current application and the candidate's separate application history" do
     first = create_application(notes: "Private note")
     second = create_application(request_key: SecureRandom.uuid, full_name: "A later submitted name")
