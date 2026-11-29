@@ -1,0 +1,17 @@
+{
+  "upstream_version": "0.8.1",
+  "vendor_version": "0.8.1-r0",
+  "local_version": "0.8.1_p20261129-r0",
+  "archive_url": "https://github.com/xiph/rav1e/archive/v0.8.1.tar.gz",
+  "archive_sha512": "011094d90d794f172bb8a067109d3a7284e6972ebaf72f4d620c96b0d9e1bf8af7d695fdc12af6afe53dfbb4a168209805d9e0438c6b7286e833838092ee89a5",
+  "vendor_recipe_sha256": "bc532ec8d94b2a4792e71f5b3036e79343706cf839efc8c4236a5fade72afdf4",
+  "original_lock_sha256": "861482385bdef579e207bb371937dd49cb9ff47d9406c40660b760fa672d0589",
+  "patched_lock_sha256": "5b6594e1afa2b336a753fe381bdad6ca49350d4a3b3d574dec52ece73255a9eb",
+  "cargo_toml_sha256": "1ebf698989fc1817e6c61f4293dea634cf5823f48c6bfccb615248257819a565",
+  "rand_version": "0.9.3",
+  "rand_crate_sha256": "7ec095654a25171c2124e9e3393a930bddbffdc939556c914957a4c3e0a87166",
+  "patch_sha512": "a36ff03805139d76df69cb9c42898f9b9880625daff568b4efe39600ef74b28f8b64d7e43634648a2b6b78fb2a810c1f6d4e1a999c814d4c1b4d89d41560ff7e",
+  "apk_tools_version": "3.0.9-r0",
+  "abuild_version": "3.17.0-r0",
+  "vendor_dev_sha256": "75a043f5d1b4ead2e9a50a1a1afcafaaa246879a55fb5ab22e47334882d00316"
+}

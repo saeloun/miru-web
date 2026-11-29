@@ -18,6 +18,7 @@ gem "falcon-rails"
 
 # Reduces boot times through caching
 gem "bootsnap", ">= 1.18.0", require: false
+gem "benchmark"
 gem "json", ">= 2.19.2"
 
 
@@ -110,7 +111,7 @@ gem "data_migrate"
 # pagy for Pagination
 gem "pagy", "~> 8.0"
 
-gem "nokogiri", ">= 1.19.1"
+gem "nokogiri", ">= 1.19.1", force_ruby_platform: RUBY_PLATFORM.include?("musl")
 
 # Manage application specific business logic. https://github.com/AaronLasseigne/active_interaction
 gem "active_interaction"

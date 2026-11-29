@@ -1,0 +1,8 @@
+#!/bin/sh
+# Abuild's local index alone trusts this build's one-key public tmpfs ring.
+set -eu
+if [ "${1-}" = index ]; then
+  exec /sbin/apk --no-network --repositories-file /dev/null \
+    --keys-dir /run/miru-rav1e-keys/index-keys "$@"
+fi
+exec /sbin/apk "$@"

@@ -1,0 +1,5 @@
+# syntax=docker/dockerfile:1
+FROM ruby:4.0.10-alpine3.24@sha256:cd71a87f6e76a9e2570b33a0928ee0843a20adb6d0326ccca083e325b785e4e7
+RUN apk add --no-cache abuild=3.17.0-r0 && adduser -D -G abuild builder
+COPY scripts/ci/rav1e_vendor /fixture
+CMD ["sh", "/fixture/fixture.sh"]

@@ -1,0 +1,73 @@
+# Contributor: Oleg Titov <oleg.titov@gmail.com>
+# Upstream maintainer: Oleg Titov <oleg.titov@gmail.com>
+# Maintainer: Miru experimental native rebuild <native-build@invalid.example>
+pkgname=rav1e
+_upstreamver=0.8.1
+pkgver=0.8.1_p20261129
+pkgrel=0
+pkgdesc="Miru local rebuild of rav1e 0.8.1; rand security update"
+url="https://github.com/xiph/rav1e"
+arch="all"
+license="BSD-2-Clause custom"
+makedepends="cargo cargo-c nasm cargo-auditable"
+subpackages="$pkgname-static $pkgname-dev $pkgname-doc $pkgname-libs"
+source="rav1e-$_upstreamver.tar.gz::https://github.com/xiph/rav1e/archive/v$_upstreamver.tar.gz
+	rand-0.9.3.patch"
+builddir="$srcdir/rav1e-$_upstreamver"
+options="net" # cargo crates
+
+# armhf: tests take >6h
+case "$CARCH" in
+arm*|riscv64)
+	options="$options !check"
+	;;
+esac
+
+export CARGO_PROFILE_RELEASE_INCREMENTAL=false
+export CARGO_PROFILE_RELEASE_DEBUG=false
+
+prepare() {
+	default_prepare
+	ruby "$startdir/guard.rb" source "$builddir"
+
+	cargo fetch --locked
+}
+
+build() {
+	export CARGO_PROFILE_RELEASE_OPT_LEVEL=3
+
+	cargo auditable build --release --locked
+	cargo auditable cbuild \
+		--release \
+		--locked \
+		--prefix /usr \
+		--library-type cdylib \
+		--library-type staticlib
+}
+
+check() {
+	cargo test --frozen --workspace &&
+		printf 'RAV1E_UPSTREAM_WORKSPACE_TESTS_PASSED\n'
+}
+
+package() {
+	cargo auditable cinstall --release \
+		--frozen \
+		--prefix /usr \
+		--destdir "$pkgdir" \
+		--library-type cdylib \
+		--library-type staticlib
+
+	install -Dm755 target/release/rav1e -t "$pkgdir"/usr/bin/
+
+	install -Dm644 README.md PATENTS -t "$pkgdir"/usr/share/doc/rav1e
+
+	# fixes static linking flags
+	sed -i 's|Libs.private:.*|Libs.private: -lssp_nonshared -lgcc_eh -lc|' \
+		"$pkgdir"/usr/lib/pkgconfig/rav1e.pc
+}
+
+sha512sums="
+011094d90d794f172bb8a067109d3a7284e6972ebaf72f4d620c96b0d9e1bf8af7d695fdc12af6afe53dfbb4a168209805d9e0438c6b7286e833838092ee89a5  rav1e-0.8.1.tar.gz
+a36ff03805139d76df69cb9c42898f9b9880625daff568b4efe39600ef74b28f8b64d7e43634648a2b6b78fb2a810c1f6d4e1a999c814d4c1b4d89d41560ff7e  rand-0.9.3.patch
+"

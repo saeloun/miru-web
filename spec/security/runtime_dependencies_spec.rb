@@ -14,7 +14,7 @@ RSpec.describe "Runtime dependency security" do
     paths += Dir.glob("Dockerfile*", base: root)
     paths.each do |path|
       versions = File.read(File.join(root, path), encoding: "UTF-8").scan(
-        /(?:RUBY_VERSION[=:]\s*|ruby-version:\s*|^\s*ruby(?:\s*=\s*|\s+))["']?(\d+\.\d+\.\d+)/).flatten.uniq
+        /(?:RUBY_VERSION[=:]\s*|ruby-version:\s*|^\s*FROM\s+ruby:|^\s*ruby(?:\s*=\s*|\s+))["']?(\d+\.\d+\.\d+)/).flatten.uniq
       expect(versions).to eq([version]), path
     end
   end

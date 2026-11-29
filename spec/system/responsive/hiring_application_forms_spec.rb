@@ -192,8 +192,8 @@ RSpec.describe "Admin candidate form review", type: :system, js: true do
   it "confirms replacing an active link and recovers stale edits without creating another link" do
     open_application(width: 375)
     within(form_panel) { click_button "Create private form link" }
-    first = application.hiring_portal_accesses.sole
     expect(page).to have_field("Private form link", readonly: true)
+    first = application.hiring_portal_accesses.sole
     within(form_panel) { click_button "Replace active link" }
     within('[role="dialog"]') { click_button "Cancel" }
     expect(first.reload.revoked_at).to be_nil

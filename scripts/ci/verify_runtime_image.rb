@@ -23,17 +23,49 @@ abort "Obsolete default JSON remains" if Gem::Specification.find_all_by_name("js
   spec.default_gem? && spec.version < Gem::Version.new("2.19.9")
 end
 
-openexr_floor = "3.2.12-1~deb13u1"
-{ "" => 1, "3.1.13-2" => 1, openexr_floor => 0, "3.2.12-1~deb13u2" => 0 }.each do |version, expected_exit|
-  _, status = Open3.capture2e("dpkg", "--compare-versions", version, "ge", openexr_floor)
-  abort "OpenEXR version comparison control failed" unless status.exitstatus == expected_exit
+capture!(Gem.ruby, "-rbundler/setup", "-e", <<~RUBY)
+  require "rails/all"
+  abort "Production framework dependencies are incomplete" unless defined?(Benchmark) &&
+    defined?(ActiveStorage::Engine) && defined?(ActionMailbox::Engine) && defined?(ActionText::Engine)
+  require "nokogiri"
+  document = Nokogiri::XML("<invoice/>") { |options| options.strict.nonet }
+  schema = Nokogiri::XML::RelaxNG('<element xmlns="http://relaxng.org/ns/structure/1.0" name="invoice"><empty/></element>')
+  abort "RelaxNG validation failed" unless schema.validate(document).empty? &&
+    schema.validate(Nokogiri::XML("<invalid/>")).any?
+  stylesheet = Nokogiri::XSLT('<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><result>ok</result></xsl:template></xsl:stylesheet>')
+  abort "XSLT transformation failed" unless stylesheet.transform(document).at_xpath("/result")&.text == "ok"
+RUBY
+
+if File.exist?("/etc/alpine-release")
+  {
+    "openexr-libopenexr" => ["3.4.15-r0", "3.4.14-r0", "3.4.16-r0"],
+    "libxml2" => ["2.13.9-r5", "2.13.9-r4", "2.13.9-r6"]
+  }.each do |package, (floor, lower, higher)|
+    { lower => "<", floor => "=", higher => ">" }.each do |version, expected|
+      comparison = capture!("apk", "version", "--test", version, floor).strip
+      abort "#{package} version comparison control failed" unless comparison == expected
+    end
+    installed = capture!("apk", "info", "--exists", "--verbose", package).strip
+    version = installed.match(/\A#{Regexp.escape(package)}-(\d[^\s]*)\z/)&.captures&.first
+    abort "#{package} installed version is missing" unless version
+    capture!("apk", "version", "--check", version)
+    comparison = capture!("apk", "version", "--test", version, floor).strip
+    abort "#{package} #{version} does not meet required #{floor}" unless ["=", ">"].include?(comparison)
+    puts "#{package} distro package verified: #{version}"
+  end
+else
+  openexr_floor = "3.2.12-1~deb13u1"
+  { "" => 1, "3.1.13-2" => 1, openexr_floor => 0, "3.2.12-1~deb13u2" => 0 }.each do |version, expected_exit|
+    _, status = Open3.capture2e("dpkg", "--compare-versions", version, "ge", openexr_floor)
+    abort "OpenEXR version comparison control failed" unless status.exitstatus == expected_exit
+  end
+  abort "OpenEXR package is not installed" unless capture!("dpkg-query", "-W", "-f=${Status}", "libopenexr-3-1-30") == "install ok installed"
+  openexr_version = capture!("dpkg-query", "-W", "-f=${Version}", "libopenexr-3-1-30").strip
+  abort "OpenEXR package version is missing" if openexr_version.empty?
+  output, status = Open3.capture2e("dpkg", "--compare-versions", openexr_version, "ge", openexr_floor)
+  abort "OpenEXR #{openexr_version} does not meet required #{openexr_floor}: #{output}" unless status.success?
+  puts "OpenEXR distro package verified: #{openexr_version}"
 end
-abort "OpenEXR package is not installed" unless capture!("dpkg-query", "-W", "-f=${Status}", "libopenexr-3-1-30") == "install ok installed"
-openexr_version = capture!("dpkg-query", "-W", "-f=${Version}", "libopenexr-3-1-30").strip
-abort "OpenEXR package version is missing" if openexr_version.empty?
-output, status = Open3.capture2e("dpkg", "--compare-versions", openexr_version, "ge", openexr_floor)
-abort "OpenEXR #{openexr_version} does not meet required #{openexr_floor}: #{output}" unless status.success?
-puts "OpenEXR distro package verified: #{openexr_version}"
 
 exr = File.expand_path("fixtures/openexr/stripes.exr", __dir__)
 # A separate process proves the fixture decodes without weakening the application's boundary.
