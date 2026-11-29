@@ -58,3 +58,31 @@ SHA-256:
 - `invoice-notes.png`: `db072c2628565cdd6cc5ca55b657a3b9e6463758ae54b60a92c82a83fe22302b`
 - `expense-notes.png`: `6feede03862c10bd8313b0a35a7720465aee7807e7cf3dbe649b8f8aa6def57c`
 - `invoice-notes-pdf.png`: `3aac4ec65e350f977b38d7d9f27b877507e097c4743d8b671a1bd292aa9e8218`
+
+## Pending expense save
+
+These two synthetic 1440px captures show the actual held create/update responses:
+the native fieldset, Save and Cancel are disabled, and dismissal is blocked.
+They were copied without editing from the passing `green2` browser run based on
+source parent `433503c44cd03bf579a2c1545ec15dc42eaf615e`.
+
+![Expense creation awaiting its response](expense-notes-pending-create.png)
+![Expense update awaiting its response](expense-notes-pending-update.png)
+
+The final eight Notes cases passed, including real POST/PATCH persistence,
+reload/reopen and Escape/outside/close guards, with no console errors. Both
+forced 30-second builds passed. A separate 375px run repeated only the two
+held expense cases using identical compiled assets: both passed, with no
+horizontal document, dialog or fieldset overflow. These are local checks,
+not production or whole-application layout acceptance.
+
+Tested source SHA-256:
+
+- `ExpensesTable.tsx`: `e88abcaea8a78f921416345e69874561cbfca971f6834b560c621961da37065f`
+- `expenses/crud_spec.rb`: `c78564d4d778ecb9db06c9e51ce7383426d14f03075591e12dec7133e9fb95c8`
+- `expense-notes-pending-create.png`: `5c2a6f9c4a8edba9bacd1777ef8fab91360cc5b72e952e21d5e1e957908fd53d`
+- `expense-notes-pending-update.png`: `4608625fc296308d508a10bf8b5185479c1371d237f0fd2162583a07bca0135e`
+
+The external `miru-expense-notes-pending-save-2569-20261129` packet preserves
+the original two RED failures, first GREEN, final fieldset GREEN and mobile
+receipts separately. Owned database, storage and browser resources were removed.

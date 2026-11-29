@@ -316,6 +316,8 @@ const ExpensesTable: React.FC = () => {
     },
   });
 
+  const isSaving = createMutation.isPending || updateMutation.isPending;
+
   const markPaidMutation = useMutation({
     mutationFn: async (expenseId: string) => {
       await expensesApi.markPaid(expenseId);
@@ -1105,6 +1107,8 @@ const ExpensesTable: React.FC = () => {
       <Dialog
         open={showAddDialog}
         onOpenChange={open => {
+          if (isSaving) return;
+
           setShowAddDialog(open);
           if (!open && isNewExpenseRoute) {
             navigate("/expenses", { replace: true });
@@ -1118,7 +1122,7 @@ const ExpensesTable: React.FC = () => {
               {i18n.t("expenses.enterExpenseDetails")}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4 py-4">
+          <fieldset disabled={isSaving} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
               <Label htmlFor="date" className="text-right">
                 {i18n.t("date")}
@@ -1346,10 +1350,11 @@ const ExpensesTable: React.FC = () => {
                 )}
               </div>
             </div>
-          </div>
+          </fieldset>
           <DialogFooter>
             <Button
               variant="outline"
+              disabled={isSaving}
               onClick={() => {
                 setShowAddDialog(false);
                 if (isNewExpenseRoute) {
@@ -1366,7 +1371,7 @@ const ExpensesTable: React.FC = () => {
                 !hasAmount ||
                 !formData.currency ||
                 !formData.category ||
-                createMutation.isPending
+                isSaving
               }
             >
               {createMutation.isPending
@@ -1378,7 +1383,12 @@ const ExpensesTable: React.FC = () => {
       </Dialog>
 
       {/* Edit Expense Dialog */}
-      <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
+      <Dialog
+        open={showEditDialog}
+        onOpenChange={open => {
+          if (!isSaving) setShowEditDialog(open);
+        }}
+      >
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle>{i18n.t("expenses.editExpense")}</DialogTitle>
@@ -1386,7 +1396,7 @@ const ExpensesTable: React.FC = () => {
               {i18n.t("expenses.updateExpenseDetails")}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-4 py-4">
+          <fieldset disabled={isSaving} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
               <Label htmlFor="edit-date" className="text-right">
                 {i18n.t("date")}
@@ -1626,9 +1636,13 @@ const ExpensesTable: React.FC = () => {
                 )}
               </div>
             </div>
-          </div>
+          </fieldset>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowEditDialog(false)}>
+            <Button
+              variant="outline"
+              disabled={isSaving}
+              onClick={() => setShowEditDialog(false)}
+            >
               {i18n.t("cancel")}
             </Button>
             <Button
@@ -1638,7 +1652,7 @@ const ExpensesTable: React.FC = () => {
                 !hasAmount ||
                 !formData.currency ||
                 !formData.category ||
-                updateMutation.isPending
+                isSaving
               }
             >
               {updateMutation.isPending
