@@ -4,6 +4,7 @@
   table { width: 100%; border-collapse: collapse; margin: 12px 0; }
   th, td { padding: 8px; border-bottom: 1px solid #d9dde3; text-align: left; vertical-align: top; }
   .amount { text-align: right; white-space: nowrap; }
+  .postal-address { white-space: pre-line; }
 </style>
 <% money = ->(minor, currency = "INR") { "#{currency} #{number_with_precision(BigDecimal(minor.to_s) / 100, precision: 2, separator: '.', delimiter: '')}" } %>
 <h1><%= kind == "paid_settlement" ? "Paid settlement statement" : "Consultant invoice" %></h1>
@@ -22,7 +23,7 @@ PAN: <%= person["pan_number"].presence || person["pan_reason"] %><br>
 GST: <%= person["gst_number"].presence || person["gst_reason"] %></p>
 <h2>Billed to</h2>
 <% entity = snapshot.fetch("billed_entity") %>
-<p><strong><%= entity.fetch("name") %></strong><br><%= entity.fetch("address") %>, <%= entity.fetch("country") %><br>
+<p><strong><%= entity.fetch("name") %></strong><br><span class="postal-address"><%= entity.fetch("address") %></span>, <%= entity.fetch("country") %><br>
 Tax identifier: <%= entity["tax_identifier"].presence || entity["tax_reason"] %></p>
 <p>Service period: <%= snapshot.fetch("service_from") %> to <%= snapshot.fetch("service_to") %></p>
 <table>

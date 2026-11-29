@@ -238,7 +238,11 @@ class Payroll::ConsultantInvoicePreparation
     end
 
     def validate_entity!(entity)
-      invalid! unless entity.is_a?(Hash) && entity.keys.sort == ENTITY_FIELDS.sort && entity.values.all? { |value| value.is_a?(String) && value.length <= 1000 && !value.match?(/[\x00-\x1f\x7f]/) }
+      invalid! unless entity.is_a?(Hash) && entity.keys.sort == ENTITY_FIELDS.sort
+      entity.each do |key, value|
+        controls = key == "address" ? /[\x00-\x09\x0b\x0c\x0e-\x1f\x7f]/ : /[\x00-\x1f\x7f]/
+        invalid! unless value.is_a?(String) && value.length <= 1000 && !value.match?(controls)
+      end
       invalid! unless %w[name address country].all? { |key| entity[key].present? } && EmployeeRecord.supported_country?(entity["country"]) && (entity["tax_identifier"].present? || entity["tax_reason"].present?)
     end
 

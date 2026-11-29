@@ -369,12 +369,15 @@ RSpec.describe "Private consultant paid invoices", type: :system, js: true do
       open_invoices(accounts, width)
       expect(find_field("Invoice choice").value).to eq("")
       complete_facts
+      address = "1 Fictional Street\nSuite & Co\nSpringfield 01101"
+      fill_in "Billed entity postal address", with: address
       expect(page).to have_button("Review preparation", disabled: true)
       capture("generation-unconfirmed")
       check "I reviewed and confirm this fixed accounts destination for this invoice."
       press "Review preparation"
       expect(page).to have_text("Accounts reviewed")
       expect(PayrollInvoicePreparation.sole.facts.fetch("accounts_email")).to eq("accounts@saeloun.com")
+      expect(PayrollInvoicePreparation.sole.facts.dig("billed_entity", "address")).to eq(address)
       expect(Payroll::ConsultantInvoiceIssue.new(run, employment_id: employment.id).issue!).to be_a(PayrollInvoicePreparation)
       expect(PayrollConsultantInvoice.count).to eq(0)
       credited_invoice_leg
@@ -400,10 +403,13 @@ RSpec.describe "Private consultant paid invoices", type: :system, js: true do
       credited_invoice_leg
       open_invoices(accounts, width)
       complete_facts(existing: true)
+      address = "1 Fictional Street\nSuite & Co\nSpringfield 01101"
+      fill_in "Billed entity postal address", with: address
       check "I reviewed and confirm this fixed accounts destination for this invoice."
       press "Review preparation"
       expect(page).to have_text("Accounts reviewed")
       preparation = PayrollInvoicePreparation.sole
+      expect(preparation.facts.dig("billed_entity", "address")).to eq(address)
       original = File.binread(Rails.root.join("spec/support/fixtures/pdf-file.pdf"))
       expect(preparation.original_blob.download).to eq(original)
       expect(preparation.facts.fetch("series")).to eq("")
