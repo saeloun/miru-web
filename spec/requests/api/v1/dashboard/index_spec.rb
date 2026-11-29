@@ -35,6 +35,15 @@ RSpec.describe "Api::V1::Dashboard#index", type: :request do
 
       expect(json_response.dig("stats", "team_size")).to eq(2)
     end
+
+    it "returns the resolved IANA timezone in financial metadata for GMT-prefixed company timezones" do
+      company.update!(timezone: "(GMT+05:30) Kolkata")
+
+      send_request :get, api_v1_dashboard_index_path, headers: auth_headers(user)
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response.dig("meta", "timezone")).to eq("Asia/Kolkata")
+    end
   end
 
   context "when user is an employee" do

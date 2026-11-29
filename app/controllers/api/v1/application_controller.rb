@@ -54,7 +54,7 @@ class Api::V1::ApplicationController < ActionController::API
     end
 
     def company_time_zone
-      ActiveSupport::TimeZone[current_company&.timezone.to_s] || Time.zone
+      current_company&.resolved_time_zone || Time.zone
     end
 
     def switch_locale(&action)
