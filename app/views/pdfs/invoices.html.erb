@@ -252,6 +252,19 @@
       color: #0f172a;
     }
 
+    .notes-section {
+      margin-bottom: 24px;
+      break-inside: avoid;
+    }
+
+    .invoice-notes {
+      margin: 0;
+      color: #64748b;
+      font-size: 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
     /* Payment Details */
     .payment-section {
       border-top: 1px solid #e2e8f0;
@@ -452,6 +465,13 @@
         </div>
       </div>
     </div>
+
+    <% if invoice.notes.present? %>
+      <div class="notes-section">
+        <p class="section-heading"><%= t("pdfs.invoices.notes") %></p>
+        <p class="invoice-notes"><%= invoice.notes %></p>
+      </div>
+    <% end %>
 
     <!-- Signature -->
     <% if signature_url.present? %>

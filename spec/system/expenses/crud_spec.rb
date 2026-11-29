@@ -12,6 +12,51 @@ RSpec.describe "Expenses CRUD", type: :system, js: true do
     sign_in(user)
   end
 
+  it "persists notes through creation, editing, clearing and reopening" do
+    create(:expense, company:, user:, category_name: "Travel", description: "Category control")
+
+    with_forgery_protection do
+      visit "/expenses/new"
+      within("[role='dialog']") do
+        fill_in "Description", with: "Notes persistence check"
+        fill_in "Amount", with: "123.45"
+        find("[role='combobox']", text: "Select category").click
+      end
+      find("[role='option']", text: "Travel", exact_text: true).click
+      within("[role='dialog']") do
+        fill_in "notes", with: "Initial reimbursement note\nSecond line"
+        click_button "Add Expense"
+      end
+      expect(page).to have_no_css("[role='dialog']")
+      page.refresh
+      find("button[aria-label='Expense actions for Notes persistence check']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      within("[role='dialog']") do
+        expect(page).to have_field("edit-notes", with: "Initial reimbursement note\nSecond line")
+        fill_in "edit-notes", with: "Updated <review> & reimbursement note\nKeep this line"
+        click_button "Save Changes"
+      end
+      expect(page).to have_no_css("[role='dialog']")
+      page.refresh
+      expect(page).to have_text("Updated <review> & reimbursement note")
+      expect(page).to have_no_css("review")
+      find("button[aria-label='Expense actions for Notes persistence check']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      within("[role='dialog']") do
+        expect(page).to have_field("edit-notes", with: "Updated <review> & reimbursement note\nKeep this line")
+        page.save_screenshot(File.join(ENV["NOTES_SHOTS"], "expense-notes.png")) if ENV["NOTES_SHOTS"]
+        fill_in "edit-notes", with: ""
+        click_button "Save Changes"
+      end
+      expect(page).to have_no_css("[role='dialog']")
+      page.refresh
+      find("button[aria-label='Expense actions for Notes persistence check']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      expect(page).to have_field("edit-notes", with: "")
+      expect(Expense.find_by!(description: "Notes persistence check").notes).to eq("")
+    end
+  end
+
   describe "company date formats" do
     { "DD-MM-YYYY" => %w[19-10-2026 01-10-2026],
       "MM-DD-YYYY" => %w[10-19-2026 10-01-2026],

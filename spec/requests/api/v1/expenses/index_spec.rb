@@ -4,7 +4,10 @@ require "rails_helper"
 
 RSpec.describe "Api::V1::Expense#index", type: :request do
   let_it_be(:company) { create(:company) }
-  let_it_be(:expense1) { create(:expense, company:, category_name: "Travel", vendor_name: "Jetway", user: admin) }
+  let_it_be(:expense1) do
+    create(:expense, company:, category_name: "Travel", vendor_name: "Jetway", user: admin,
+      notes: "Synthetic reimbursement instructions\nSecond line")
+  end
   let_it_be(:expense2) { create(:expense, company:, category_name: "Food", vendor_name: "Cafe 21", user: employee) }
 
   let_it_be(:book_keeper) { create(:user, current_workspace_id: company.id) }
@@ -50,6 +53,7 @@ RSpec.describe "Api::V1::Expense#index", type: :request do
                             "categoryName" => expense.category_name,
                             "vendorName" => expense.vendor_name,
                             "description" => expense.description,
+                            "notes" => expense.notes,
                             "receipts" => [],
                             "status" => expense.status,
                             "approvedAt" => expense.approved_at&.as_json,

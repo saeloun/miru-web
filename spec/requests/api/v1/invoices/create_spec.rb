@@ -19,6 +19,7 @@ RSpec.describe "Api::V1::Invoices#create", type: :request do
         attributes_for(
           :invoice,
           invoice_number: "SAI-C1-03",
+          notes: "Synthetic payment instructions\nSecond line",
           client:,
           client_id: client.id,
           invoice_line_item: {
@@ -37,8 +38,10 @@ RSpec.describe "Api::V1::Invoices#create", type: :request do
         expected_attrs =
           ["amount", "amountDue", "amountPaid", "baseCurrencyAmount", "client", "currency", "discount", "dueDate",
            "company", "id", "invoiceLineItems", "invoiceNumber", "invoiceTaxes", "issueDate",
-           "outstandingAmount", "reference", "status", "stripeEnabled", "tax"]
+           "notes", "outstandingAmount", "reference", "status", "stripeEnabled", "tax"]
         expect(json_response.keys.sort).to match_array(expected_attrs)
+        expect(json_response["notes"]).to eq(invoice[:notes])
+        expect(Invoice.find(json_response["id"]).notes).to eq(invoice[:notes])
         # Verify searchable immediately without reindex
         assert_equal ["SAI-C1-03"], Invoice.search("SAI-C1-03").map(&:invoice_number)
       end

@@ -14,6 +14,62 @@ RSpec.describe "Invoice creation", type: :system, js: true do
     sign_in(user)
   end
 
+  it "persists notes through creation, editing, clearing and reload" do
+    with_forgery_protection do
+      visit_new_invoice_for(client)
+      fill_in "invoiceNumber", with: "INV-NOTES-001"
+      add_manual_line_item(name: "Notes check", rate: "100", quantity: "01:00")
+      fill_in "notes", with: "Payment reference\nSecond line"
+      save_invoice
+      expect(page).to have_text("Invoice created successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: "Payment reference\nSecond line")
+
+      notes = "Updated <review> & payment instructions\nKeep this line"
+      # Cuprite#set dispatches every character in one JS turn; use native typing.
+      notes_field = find_field("notes")
+      notes_field.set("")
+      first_line, second_line = notes.split("\n")
+      notes_field.send_keys(first_line, :enter, second_line)
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: notes)
+      show_invoice_preview
+      within("[data-testid='invoice-preview']") do
+        expect(page).to have_text("Updated <review> & payment instructions")
+        expect(page).to have_no_css("review")
+        paragraph = find("p", text: "Updated <review> & payment instructions")
+        layout = page.evaluate_script(<<~JS, paragraph)
+          (function(paragraph) {
+            const text = paragraph.firstChild;
+            const secondStart = text.textContent.indexOf("\\n") + 1;
+            const first = document.createRange();
+            first.setStart(text, 0); first.setEnd(text, 1);
+            const second = document.createRange();
+            second.setStart(text, secondStart); second.setEnd(text, secondStart + 1);
+            const style = getComputedStyle(paragraph);
+            return {whiteSpace: style.whiteSpace, overflowWrap: style.overflowWrap,
+              firstTop: first.getBoundingClientRect().top, secondTop: second.getBoundingClientRect().top};
+          })(arguments[0])
+        JS
+        expect(layout).to include("whiteSpace" => "pre-wrap", "overflowWrap" => "anywhere")
+        expect(layout.fetch("secondTop")).to be > layout.fetch("firstTop")
+      end
+      expect(Invoice.find_by!(invoice_number: "INV-NOTES-001").notes).to eq(notes)
+      page.save_screenshot(File.join(ENV["NOTES_SHOTS"], "invoice-notes.png")) if ENV["NOTES_SHOTS"]
+
+      show_invoice_editor
+      fill_in "notes", with: ""
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: "")
+      expect(Invoice.find_by!(invoice_number: "INV-NOTES-001").notes).to eq("")
+      expect(page).to have_no_text("Updated <review> & payment instructions")
+    end
+  end
+
   it "saves a new invoice with a manual line item draft" do
     with_forgery_protection do
       visit_new_invoice_for(client)

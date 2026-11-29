@@ -258,6 +258,7 @@ const InvoicesPage: React.FC<InvoicesPageProps> = ({
       invoiceTaxes: invoiceData.invoiceTaxes,
       discount: invoiceData.discount,
       reference: invoiceData.reference,
+      notes: invoiceData.notes,
       invoiceLineItems: invoiceData.invoiceLineItems,
       company: {
         name: fallbackCompany.name,
@@ -723,6 +724,7 @@ const InvoicesPage: React.FC<InvoicesPageProps> = ({
         issueDate: selectedInvoice.issueDate,
         dueDate: selectedInvoice.dueDate,
         reference: selectedInvoice.reference,
+        notes: selectedInvoice.notes,
         invoiceLineItems: selectedInvoice.invoiceLineItems || [],
         tax: selectedInvoice.tax,
         invoiceTaxes: selectedInvoice.invoiceTaxes || [],

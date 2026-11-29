@@ -7,6 +7,7 @@ json.issue_date_iso invoice.issue_date&.iso8601
 json.due_date_iso invoice.due_date&.iso8601
 json.invoice_number invoice.invoice_number
 json.reference invoice.reference
+json.notes invoice.notes
 json.amount invoice.amount
 json.tax invoice.tax
 json.invoice_taxes invoice.invoice_taxes do |invoice_tax|

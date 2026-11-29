@@ -14,6 +14,26 @@ RSpec.describe "Api::V1::Invoices#update", type: :request do
     sign_in user
   end
 
+  it "preserves omitted notes and clears explicitly empty notes" do
+    invoice.update!(notes: "Keep this payment reference\nSecond line")
+
+    send_request :patch, api_v1_invoice_path(invoice), params: {
+      invoice: { reference: "Updated ref" }
+    }, headers: auth_headers(user)
+
+    expect(response).to have_http_status(:ok)
+    expect(invoice.reload.notes).to eq("Keep this payment reference\nSecond line")
+    expect(json_response["notes"]).to eq(invoice.notes)
+
+    send_request :patch, api_v1_invoice_path(invoice), params: {
+      invoice: { notes: "" }
+    }, headers: auth_headers(user)
+
+    expect(response).to have_http_status(:ok)
+    expect(invoice.reload.notes).to eq("")
+    expect(json_response["notes"]).to eq("")
+  end
+
   it "removes deleted line items and preserves kept ones" do
     kept_line_item = create(:invoice_line_item,
       invoice:,

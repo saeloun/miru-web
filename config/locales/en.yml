@@ -673,6 +673,7 @@ en:
       due_date: Due Date
       invoice_number: Invoice Number
       issue_date: Issue Date
+      notes: Notes
       paid: 'Paid: %{amount}'
       payment_details: Payment Details
       payment_rows:

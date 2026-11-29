@@ -145,6 +145,7 @@ const fetchExpenses = async (
     id: String(expense.id),
     date: expense.date,
     description: expense.description,
+    notes: expense.notes || "",
     amount: expense.amount ?? "0",
     currency: expense.currency || "USD",
     category: expense.categoryName || "",
@@ -438,6 +439,7 @@ const ExpensesTable: React.FC = () => {
 
     payload.append("expense[date]", formData.date);
     payload.append("expense[description]", formData.description);
+    payload.append("expense[notes]", formData.notes);
     payload.append("expense[amount]", normalizeExpenseAmount(formData.amount));
     payload.append("expense[currency]", formData.currency);
     payload.append("expense[category_name]", trimmedCategory);

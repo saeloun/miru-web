@@ -98,6 +98,7 @@ class Api::V1::ExpensesController < Api::V1::ApplicationController
         :amount,
         :date,
         :description,
+        :notes,
         :expense_type,
         :currency,
         :category_name,

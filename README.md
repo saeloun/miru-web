@@ -156,6 +156,8 @@ For hiring email, private candidate forms, screening, the assignment library, ap
 
 For bank remittance uploads, retained corrections and invoice linkage, see the [consultant payroll guide](docs/product-guide/payroll/03-consultant-payroll.md#bank-remittance-documents) and [synthetic verification record](docs/qa/consultant-remittance-documents-2458/README.md).
 
+For invoice Notes, see the [invoice guide](docs/product-guide/invoicing/02-invoice-create.md). The [invoice and expense Notes reference](docs/contributing-guide/invoice-expense-notes.md) covers editing, clearing and the API field contract. Local persistence checks are documented in the [synthetic verification record](docs/qa/notes-persistence-2551-2552-20261129/README.md).
+
 ## MCP + CLI (Agent And Automation Ready)
 
 Miru ships first-party MCP support (Ruby SDK based) and a CLI token flow for agent clients.

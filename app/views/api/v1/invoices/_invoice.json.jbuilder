@@ -8,6 +8,7 @@ json.invoice_number invoice.invoice_number
 json.issue_date invoice.issue_date
 json.due_date invoice.due_date
 json.reference invoice.reference
+json.notes invoice.notes
 json.amount invoice.amount
 json.currency(invoice.draft? && client.currency.present? ? client.currency : invoice.currency)
 json.outstanding_amount invoice.outstanding_amount
