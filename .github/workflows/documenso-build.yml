@@ -59,7 +59,7 @@ jobs:
           source = pathlib.Path("vendor-documenso")
           require(subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip() == os.environ["UPSTREAM_SHA"], "DOCUMENSO_UPSTREAM_REVISION: vendor checkout differs from UPSTREAM_SHA. Fix: restore the pinned upstream checkout.")
           patches = {
-              "documenso-security-hardening.patch": "a7fd68a2af09eceeae9dceaa30cf8199312ccaf82e45af8e945a61f676dea49c",
+              "documenso-security-hardening.patch": "f825da6315a9924913f70abe8ca00fdd92360126c40e4b07fbba5f95f9ce8813",
               "documenso-signing-compatibility.patch": "3c1154411b0e0196e962932253f018700ad71fc3642e0bd4535f302def1cdd6f",
           }
           paths = [pathlib.Path("docs/qa/generic-document-signing-2462", name).resolve() for name in patches]
