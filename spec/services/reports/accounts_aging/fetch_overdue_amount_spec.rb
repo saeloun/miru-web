@@ -55,5 +55,25 @@ RSpec.describe Reports::AccountsAging::FetchOverdueAmount do
         total: 130.0
       )
     end
+
+    it "excludes deleted invoices from client and report totals" do
+      create(
+        :invoice,
+        company:,
+        client: client_one,
+        status: :overdue,
+        issue_date: 30.days.ago.to_date,
+        due_date: 10.days.ago.to_date,
+        amount: 250,
+        amount_due: 250,
+        base_currency_amount: 250
+      ).discard!
+
+      result = described_class.process(company)
+      client = result[:clients].find { |entry| entry[:id] == client_one.id }
+
+      expect(client[:amount_overdue]).to include(zero_to_thirty_days: 50.0, total: 50.0)
+      expect(result[:total_amount_overdue_by_date_range]).to include(zero_to_thirty_days: 50.0, total: 130.0)
+    end
   end
 end
