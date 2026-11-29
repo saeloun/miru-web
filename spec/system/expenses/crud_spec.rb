@@ -12,6 +12,191 @@ RSpec.describe "Expenses CRUD", type: :system, js: true do
     sign_in(user)
   end
 
+  it "persists notes through creation, editing, clearing and reopening" do
+    create(:expense, company:, user:, category_name: "Travel", description: "Category control")
+
+    with_forgery_protection do
+      visit "/expenses/new"
+      within("[role='dialog']") do
+        fill_in "Description", with: "Notes persistence check"
+        fill_in "Amount", with: "123.45"
+        find("[role='combobox']", text: "Select category").click
+      end
+      find("[role='option']", text: "Travel", exact_text: true).click
+      within("[role='dialog']") do
+        fill_in "notes", with: "Initial reimbursement note\nSecond line"
+        click_button "Add Expense"
+      end
+      expect(page).to have_no_css("[role='dialog']")
+      page.refresh
+      find("button[aria-label='Expense actions for Notes persistence check']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      within("[role='dialog']") do
+        expect(page).to have_field("edit-notes", with: "Initial reimbursement note\nSecond line")
+        fill_in "edit-notes", with: "Updated <review> & reimbursement note\nKeep this line"
+        click_button "Save Changes"
+      end
+      expect(page).to have_no_css("[role='dialog']")
+      page.refresh
+      expect(page).to have_text("Updated <review> & reimbursement note")
+      expect(page).to have_no_css("review")
+      find("button[aria-label='Expense actions for Notes persistence check']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      within("[role='dialog']") do
+        expect(page).to have_field("edit-notes", with: "Updated <review> & reimbursement note\nKeep this line")
+        page.save_screenshot(File.join(ENV["NOTES_SHOTS"], "expense-notes.png")) if ENV["NOTES_SHOTS"]
+        fill_in "edit-notes", with: ""
+        click_button "Save Changes"
+      end
+      expect(page).to have_no_css("[role='dialog']")
+      page.refresh
+      find("button[aria-label='Expense actions for Notes persistence check']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      expect(page).to have_field("edit-notes", with: "")
+      expect(Expense.find_by!(description: "Notes persistence check").notes).to eq("")
+    end
+  end
+
+  it "starts with blank notes when adding after cancelling an expense edit" do
+    expense = create(:expense, company:, user:, category_name: "Travel",
+      description: "Existing note expense", notes: "Existing expense notes")
+
+    with_forgery_protection do
+      visit "/expenses"
+      find("button[aria-label='Expense actions for Existing note expense']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      within("[role='dialog']") do
+        expect(page).to have_field("edit-notes", with: "Existing expense notes")
+        fill_in "edit-notes", with: "Discarded edit notes"
+        click_button "Cancel"
+      end
+      click_button "Add Expense", exact: true
+      within("[role='dialog']") do
+        expect(page).to have_field("notes", with: "")
+        fill_in "Description", with: "Fresh note expense"
+        fill_in "Amount", with: "12.34"
+        find("[role='combobox']", text: "Select category").click
+      end
+      find("[role='option']", text: "Travel", exact_text: true).click
+      within("[role='dialog']") { click_button "Add Expense" }
+      expect(page).to have_no_css("[role='dialog']")
+      expect(Expense.find_by!(description: "Fresh note expense").notes).to eq("")
+      expect(expense.reload.notes).to eq("Existing expense notes")
+    end
+  end
+
+  it "preserves concurrent notes when saving another expense field" do
+    expense = create(:expense, company:, user:, category_name: "Travel",
+      description: "Concurrent note expense", notes: "Original expense notes")
+
+    with_forgery_protection do
+      visit "/expenses"
+      find("button[aria-label='Expense actions for Concurrent note expense']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      within("[role='dialog']") do
+        expect(page).to have_field("edit-notes", with: "Original expense notes")
+        expense.update!(notes: "Newer expense notes")
+        fill_in "Description", with: "Changed expense description"
+        click_button "Save Changes"
+      end
+      expect(page).to have_no_css("[role='dialog']")
+      expect(expense.reload.description).to eq("Changed expense description")
+      expect(expense.notes).to eq("Newer expense notes")
+    end
+  end
+
+  it "locks expense notes and dismissal while creating an expense" do
+    save_entered, release_save = Queue.new, Queue.new
+    create(:expense, company:, user:, category_name: "Travel", description: "Category control")
+    allow_any_instance_of(Api::V1::ExpensesController).to receive(:create).and_wrap_original do |action|
+      result = action.call
+      save_entered << true
+      Timeout.timeout(10) { release_save.pop }
+      result
+    end
+
+    with_forgery_protection do
+      visit "/expenses/new"
+      within("[role='dialog']") do
+        fill_in "Description", with: "Pending Notes creation"
+        fill_in "Amount", with: "12.34"
+        find("[role='combobox']", text: "Select category").click
+      end
+      find("[role='option']", text: "Travel", exact_text: true).click
+      within("[role='dialog']") do
+        fill_in "notes", with: "Created expense notes"
+        click_button "Add Expense"
+      end
+      Timeout.timeout(10) { save_entered.pop }
+      expect(page).to have_field("notes", with: "Created expense notes", disabled: true)
+      expect(page).to have_field("description", disabled: true)
+      expect(page).to have_field("amount", disabled: true)
+      expect(page).to have_button("Cancel", disabled: true)
+      find("body").send_keys(:escape)
+      expect(page).to have_field("notes", disabled: true)
+      page.driver.browser.mouse.click(x: 5, y: 5)
+      expect(page).to have_field("notes", disabled: true)
+      click_button "Close"
+      expect(page).to have_field("notes", disabled: true)
+      page.save_screenshot(File.join(ENV["NOTES_SHOTS"], "expense-notes-pending-create.png")) if ENV["NOTES_SHOTS"]
+
+      release_save << true
+      expect(page).to have_no_css("[role='dialog']")
+      expect(Expense.find_by!(description: "Pending Notes creation").notes).to eq("Created expense notes")
+      page.refresh
+      find("button[aria-label='Expense actions for Pending Notes creation']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      expect(page).to have_field("edit-notes", with: "Created expense notes", disabled: false)
+    end
+  ensure
+    release_save << true
+  end
+
+  it "locks expense notes and dismissal while updating an expense" do
+    save_entered, release_save = Queue.new, Queue.new
+    expense = create(:expense, company:, user:, category_name: "Travel",
+      description: "Pending Notes update", notes: "Original expense notes")
+    allow_any_instance_of(Api::V1::ExpensesController).to receive(:update).and_wrap_original do |action|
+      result = action.call
+      save_entered << true
+      Timeout.timeout(10) { release_save.pop }
+      result
+    end
+
+    with_forgery_protection do
+      visit "/expenses"
+      find("button[aria-label='Expense actions for Pending Notes update']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      within("[role='dialog']") do
+        expect(page).to have_field("edit-notes", with: "Original expense notes")
+        fill_in "edit-notes", with: "Updated expense notes"
+        click_button "Save Changes"
+      end
+      Timeout.timeout(10) { save_entered.pop }
+      expect(page).to have_field("edit-notes", with: "Updated expense notes", disabled: true)
+      expect(page).to have_field("edit-description", disabled: true)
+      expect(page).to have_field("edit-amount", disabled: true)
+      expect(page).to have_button("Cancel", disabled: true)
+      find("body").send_keys(:escape)
+      expect(page).to have_field("edit-notes", disabled: true)
+      page.driver.browser.mouse.click(x: 5, y: 5)
+      expect(page).to have_field("edit-notes", disabled: true)
+      click_button "Close"
+      expect(page).to have_field("edit-notes", disabled: true)
+      page.save_screenshot(File.join(ENV["NOTES_SHOTS"], "expense-notes-pending-update.png")) if ENV["NOTES_SHOTS"]
+
+      release_save << true
+      expect(page).to have_no_css("[role='dialog']")
+      expect(expense.reload.notes).to eq("Updated expense notes")
+      page.refresh
+      find("button[aria-label='Expense actions for Pending Notes update']").click
+      find("[role='menuitem']", text: "Edit expense").click
+      expect(page).to have_field("edit-notes", with: "Updated expense notes", disabled: false)
+    end
+  ensure
+    release_save << true
+  end
+
   describe "company date formats" do
     { "DD-MM-YYYY" => %w[19-10-2026 01-10-2026],
       "MM-DD-YYYY" => %w[10-19-2026 10-01-2026],

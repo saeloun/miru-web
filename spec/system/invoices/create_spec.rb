@@ -14,6 +14,147 @@ RSpec.describe "Invoice creation", type: :system, js: true do
     sign_in(user)
   end
 
+  it "persists notes through creation, editing, clearing and reload" do
+    with_forgery_protection do
+      visit_new_invoice_for(client)
+      fill_in "invoiceNumber", with: "INV-NOTES-001"
+      add_manual_line_item(name: "Notes check", rate: "100", quantity: "01:00")
+      fill_in "notes", with: "Payment reference\nSecond line"
+      save_invoice
+      expect(page).to have_text("Invoice created successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: "Payment reference\nSecond line")
+
+      notes = "Updated <review> & payment instructions\nKeep this line"
+      # Cuprite#set dispatches every character in one JS turn; use native typing.
+      notes_field = find_field("notes")
+      notes_field.set("")
+      first_line, second_line = notes.split("\n")
+      notes_field.send_keys(first_line, :enter, second_line)
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: notes)
+      show_invoice_preview
+      within("[data-testid='invoice-preview']") do
+        expect(page).to have_text("Updated <review> & payment instructions")
+        expect(page).to have_no_css("review")
+        paragraph = find("p", text: "Updated <review> & payment instructions")
+        layout = page.evaluate_script(<<~JS, paragraph)
+          (function(paragraph) {
+            const text = paragraph.firstChild;
+            const secondStart = text.textContent.indexOf("\\n") + 1;
+            const first = document.createRange();
+            first.setStart(text, 0); first.setEnd(text, 1);
+            const second = document.createRange();
+            second.setStart(text, secondStart); second.setEnd(text, secondStart + 1);
+            const style = getComputedStyle(paragraph);
+            return {whiteSpace: style.whiteSpace, overflowWrap: style.overflowWrap,
+              firstTop: first.getBoundingClientRect().top, secondTop: second.getBoundingClientRect().top};
+          })(arguments[0])
+        JS
+        expect(layout).to include("whiteSpace" => "pre-wrap", "overflowWrap" => "anywhere")
+        expect(layout.fetch("secondTop")).to be > layout.fetch("firstTop")
+      end
+      expect(Invoice.find_by!(invoice_number: "INV-NOTES-001").notes).to eq(notes)
+      page.save_screenshot(File.join(ENV["NOTES_SHOTS"], "invoice-notes.png")) if ENV["NOTES_SHOTS"]
+
+      show_invoice_editor
+      fill_in "notes", with: ""
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: "")
+      expect(Invoice.find_by!(invoice_number: "INV-NOTES-001").notes).to eq("")
+      expect(page).to have_no_text("Updated <review> & payment instructions")
+    end
+  end
+
+  it "preserves concurrent notes when saving another invoice field" do
+    with_forgery_protection do
+      visit_new_invoice_for(client)
+      fill_in "invoiceNumber", with: "INV-NOTES-CONCURRENT"
+      add_manual_line_item(name: "Concurrent notes", rate: "100", quantity: "01:00")
+      fill_in "notes", with: "Original invoice notes"
+      save_invoice
+      expect(page).to have_text("Invoice created successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: "Original invoice notes")
+
+      invoice = Invoice.find_by!(invoice_number: "INV-NOTES-CONCURRENT")
+      invoice.update!(notes: "Newer invoice notes")
+      fill_in "reference", with: "Changed ref"
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      expect(invoice.reload.reference).to eq("Changed ref")
+      expect(invoice.notes).to eq("Newer invoice notes")
+      expect(page).to have_no_text("Invoice updated successfully", wait: 10)
+
+      fill_in "reference", with: "Second ref"
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      expect(invoice.reload.reference).to eq("Second ref")
+      expect(invoice.notes).to eq("Newer invoice notes")
+      expect(page).to have_no_text("Invoice updated successfully", wait: 10)
+
+      fill_in "notes", with: "Explicitly saved invoice notes"
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      expect(invoice.reload.notes).to eq("Explicitly saved invoice notes")
+      expect(page).to have_no_text("Invoice updated successfully", wait: 10)
+
+      invoice.update!(notes: "Latest invoice notes")
+      fill_in "reference", with: "Third ref"
+      save_invoice
+      expect(page).to have_text("Invoice updated successfully")
+      expect(invoice.reload.reference).to eq("Third ref")
+      expect(invoice.notes).to eq("Latest invoice notes")
+    end
+  end
+
+  it "locks notes while a save is pending and accepts a later change back" do
+    save_entered, release_save = Queue.new, Queue.new
+    with_forgery_protection do
+      visit_new_invoice_for(client)
+      fill_in "invoiceNumber", with: "INV-NOTES-PENDING"
+      add_manual_line_item(name: "Pending notes", rate: "100", quantity: "01:00")
+      fill_in "notes", with: "Original notes"
+      save_invoice
+      expect(page).to have_text("Invoice created successfully")
+      page.refresh
+      expect(page).to have_field("notes", with: "Original notes")
+
+      hold_next_save = true
+      allow_any_instance_of(Api::V1::InvoicesController).to receive(:update).and_wrap_original do |action|
+        if hold_next_save
+          hold_next_save = false
+          save_entered << true
+          Timeout.timeout(10) { release_save.pop }
+        end
+        action.call
+      end
+
+      fill_in "notes", with: "Saved notes"
+      save_invoice
+      Timeout.timeout(10) { save_entered.pop }
+      expect(page).to have_field("notes", with: "Saved notes", disabled: true)
+      release_save << true
+      expect(page).to have_field("notes", with: "Saved notes", disabled: false)
+      invoice = Invoice.find_by!(invoice_number: "INV-NOTES-PENDING")
+      expect(invoice.notes).to eq("Saved notes")
+
+      fill_in "notes", with: "Original notes"
+      save_invoice
+      expect(last_invoice_mutation_response).to include("method" => "PATCH", "status" => 200, "ok" => true)
+      expect(page).to have_field("notes", with: "Original notes", disabled: false)
+      expect(invoice.reload.notes).to eq("Original notes")
+      page.refresh
+      expect(page).to have_field("notes", with: "Original notes")
+    end
+  ensure
+    release_save << true
+  end
+
   it "saves a new invoice with a manual line item draft" do
     with_forgery_protection do
       visit_new_invoice_for(client)

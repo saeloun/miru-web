@@ -51,6 +51,7 @@ export interface InvoiceFormData {
   dueDate: string | Date;
   dateFormat?: string;
   reference?: string;
+  notes?: string;
   invoiceLineItems: InvoiceItem[];
   tax?: number;
   invoiceTaxes?: InvoiceTax[];
@@ -381,6 +382,7 @@ class InvoiceApiService {
         invoiceData.dateFormat
       ),
       reference: invoiceData.reference,
+      notes: invoiceData.notes,
       tax: invoiceData.tax || 0,
       discount: invoiceData.discount || 0,
       currency: invoiceData.currency,
@@ -523,6 +525,7 @@ class InvoiceApiService {
       })),
       discount: parseFloat(apiInvoice.discount || 0),
       reference: apiInvoice.reference,
+      notes: apiInvoice.notes || "",
       amountPaid: parseFloat(
         apiInvoice.amountPaid || apiInvoice.amount_paid || 0
       ),
