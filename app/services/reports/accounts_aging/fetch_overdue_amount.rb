@@ -49,7 +49,7 @@ module Reports::AccountsAging
       end
 
       def outstanding_invoices
-        Invoice.where(client_id: clients.unscope(:select, :order).select(:id))
+        Invoice.kept.where(client_id: clients.unscope(:select, :order).select(:id))
           .where("amount_due > 0")
           .where(status: [:sent, :viewed, :paid, :overdue])
       end
