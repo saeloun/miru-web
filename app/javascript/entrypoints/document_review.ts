@@ -3,6 +3,9 @@ import "../src/styles/geist.css";
 
 const token = window.location.hash.slice(1);
 window.history.replaceState(null, "", window.location.pathname);
+window.addEventListener("hashchange", () => {
+  if (window.location.hash) window.location.reload();
+});
 
 const mount = () => {
   const root = document.getElementById("document-review-root");
