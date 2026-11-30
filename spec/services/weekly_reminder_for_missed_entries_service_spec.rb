@@ -45,7 +45,7 @@ RSpec.describe WeeklyReminderForMissedEntriesService do
     let(:service) { described_class.new }
 
     before do
-      create(:employment, company:, user:)
+      create(:employment, company:, user:, resigned_at: nil)
       user.add_role :employee, company
       allow(service).to receive(:send_mail)
     end
@@ -239,6 +239,71 @@ RSpec.describe WeeklyReminderForMissedEntriesService do
       end
 
       expect(service).to have_received(:send_mail).once
+    end
+  end
+
+  describe "employment dates" do
+    let(:company) { create(:company, working_hours: "40") }
+    let(:user) { create(:user, current_workspace_id: company.id) }
+    let(:previous_monday) { Date.new(2026, 3, 30) }
+    let(:previous_sunday) { Date.new(2026, 4, 5) }
+
+    before do
+      user.add_role :employee, company
+      create(:notification_preference, :all_enabled, user:, company:)
+    end
+
+    def reminders_sent
+      travel_to(Time.utc(2026, 4, 6, 8, 30)) { described_class.new.process }
+
+      ActiveJob::Base.queue_adapter.enqueued_jobs.count do |job|
+        job["arguments"].first == "SendWeeklyReminderToUserMailer"
+      end
+    end
+
+    it "skips employees who left before the previous week" do
+      create(:employment, company:, user:, resigned_at: previous_monday - 1.day)
+
+      expect(reminders_sent).to eq(0)
+    end
+
+    it "skips employees who joined after the previous week" do
+      create(:employment, company:, user:, joined_at: previous_sunday + 1.day, resigned_at: nil)
+
+      expect(reminders_sent).to eq(0)
+    end
+
+    it "reminds employees who left on the first day of the previous week" do
+      create(:employment, company:, user:, resigned_at: previous_monday)
+
+      expect(reminders_sent).to eq(1)
+    end
+
+    it "reminds employees who joined on the last day of the previous week" do
+      create(:employment, company:, user:, joined_at: previous_sunday, resigned_at: nil)
+
+      expect(reminders_sent).to eq(1)
+    end
+
+    it "ignores a removed employment when a later one has not started" do
+      create(:employment, company:, user:, resigned_at: nil).discard!
+      NotificationPreference.find_by(user:, company:).resubscribe!
+      create(:employment, company:, user:, joined_at: previous_sunday + 1.day, resigned_at: nil)
+
+      expect(reminders_sent).to eq(0)
+    end
+
+    it "ignores employment in another company" do
+      create(:employment, company:, user:, resigned_at: previous_monday - 1.day)
+      create(:employment, user:, resigned_at: nil)
+
+      expect(reminders_sent).to eq(0)
+    end
+
+    it "reminds employees without recorded employment dates" do
+      create(:employment, company:, user:, joined_at: nil, resigned_at: nil)
+
+      expect(reminders_sent).to eq(1)
     end
   end
 

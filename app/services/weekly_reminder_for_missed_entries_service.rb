@@ -22,6 +22,7 @@ class WeeklyReminderForMissedEntriesService
     name = user.full_name
     company_name = company.name
     start_date, end_date = previous_week_date_range(company)
+    return unless employed_during?(user, company, start_date, end_date)
 
     limit = weekly_limit(company:)
 
@@ -53,6 +54,13 @@ class WeeklyReminderForMissedEntriesService
 
     def user_is_admin_or_employee?(user, company)
       user.has_role?(:admin, company) || user.has_role?(:employee, company)
+    end
+
+    def employed_during?(user, company, start_date, end_date)
+      user.employments.kept.where(company:)
+        .where("joined_at IS NULL OR joined_at <= ?", end_date)
+        .where("resigned_at IS NULL OR resigned_at >= ?", start_date)
+        .exists?
     end
 
     def send_mail(recipients:, name:, start_date:, end_date:, company_name:)
