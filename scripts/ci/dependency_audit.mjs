@@ -80,6 +80,8 @@ const known = {
     "CVE-2026-93753",
   ],
 };
+const reviewGuidance =
+  "Ask a Miru maintainer to review tmp/security-audit/ using patches/README.md; do not refresh hashes just to silence this failure.";
 
 /**
  * Verify reviewed runtime bytes and unsuppressed audit findings.
@@ -190,7 +192,14 @@ if (
       );
     } catch (error) {
       failed = true;
-      console.error(`${name}: ${error.message}`);
+      console.error(
+        `${name}: ${error.message}\n` +
+          `Raw audit report: tmp/security-audit/${name}.json (workspace: ${dir}).\n` +
+          (error.message.startsWith("unreviewed installed version:")
+            ? `Run pnpm install --frozen-lockfile in ${dir}, then rerun the checks in docs/ai/dependency-security.md.\n`
+            : "") +
+          reviewGuidance
+      );
     }
   }
   process.exitCode = failed ? 1 : 0;

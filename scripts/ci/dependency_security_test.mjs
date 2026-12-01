@@ -15,6 +15,12 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 
 const require = createRequire(import.meta.url);
+test("documentation Node selectors match the supported root runtime", () => {
+  const runtime = readFileSync(".node-version", "utf8").trim();
+  assert.equal(readFileSync("docs/.node-version", "utf8").trim(), runtime);
+  assert.equal(readFileSync("docs/.nvmrc", "utf8").trim(), runtime);
+});
+
 test("Formik combines field, schema and custom errors at matching array indexes", async () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");

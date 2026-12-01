@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { verifyAudit } from "./dependency_audit.mjs";
 
 const installed = JSON.parse(
@@ -34,6 +43,13 @@ test("recognizes only exact installed remediation without hiding the advisory", 
   assert.equal(Object.keys(raw.advisories).length, 1);
 });
 test("rejects new advisories, versions, severity changes and malformed reports", () => {
+  const newFinding = report();
+  newFinding.advisories[1].url =
+    "https://github.com/advisories/GHSA-new-finding";
+  assert.throws(
+    () => verifyAudit(newFinding, installed),
+    /unreviewed advisory:/
+  );
   for (const change of [
     p => {
       p.advisories[1].url = "https://github.com/advisories/GHSA-new-finding";
@@ -76,15 +92,20 @@ test("rejects extra stale versions even when absent from the lockfile report", (
     ["deepmerge", "4.3.0"],
     ["minimatch", "10.2.4"],
   ]) {
-    assert.throws(() =>
-      verifyAudit(report(), [
-        ...installed,
-        {
-          name,
-          version,
-          path: "/nonexistent/stale-copy",
-        },
-      ])
+    assert.throws(
+      () =>
+        verifyAudit(report(), [
+          ...installed,
+          {
+            name,
+            version,
+            path: "/nonexistent/stale-copy",
+          },
+        ]),
+      error => {
+        assert.ok(error.message.includes(`${name}@${version}`));
+        return true;
+      }
     );
   }
 });
@@ -167,4 +188,137 @@ test("does not excuse an advisory against upstream-fixed minimatch 11", () => {
     () => verifyAudit(raw, installed),
     /unreviewed advisory version: minimatch@11\.0\.5/
   );
+});
+
+test("CLI failures retain each workspace report and explain safe recovery", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "miru-audit-cli-"));
+  try {
+    const bin = join(scratch, "bin");
+    mkdirSync(bin);
+    for (const [command, prefix] of [
+      ["pnpm", "AUDIT"],
+      ["npm", "QUERY"],
+    ]) {
+      const stub = join(bin, command);
+      writeFileSync(
+        stub,
+        `#!/bin/sh
+printf '%s' "$MIRU_TEST_${prefix}_OUTPUT"
+printf '%s' "$MIRU_TEST_${prefix}_ERROR" >&2
+exit "$MIRU_TEST_${prefix}_STATUS"
+`
+      );
+      chmodSync(stub, 0o755);
+    }
+    const missingFindings = report();
+    missingFindings.advisories[1].findings = [];
+    const inconsistentTotals = report();
+    inconsistentTotals.metadata.vulnerabilities.low = 0;
+    const unknownAdvisory = report();
+    unknownAdvisory.advisories[2] = {
+      module_name: "synthetic",
+      severity: "high",
+      cves: ["CVE-SYNTHETIC"],
+      url: "https://github.com/advisories/GHSA-synthetic-unreviewed",
+      findings: [{ version: "1.0.0", paths: [] }],
+    };
+    for (const scenario of [
+      { raw: "{", cause: "JSON" },
+      { raw: "", cause: "JSON" },
+      { raw: "{}", cause: "invalid audit report" },
+      {
+        auditStatus: "2",
+        auditError: "synthetic registry failure",
+        cause: "synthetic registry failure",
+      },
+      {
+        queryStatus: "2",
+        queryError: "synthetic query failure",
+        cause: "synthetic query failure",
+      },
+      { packages: "[]", cause: "missing installed dependencies" },
+      {
+        packages: JSON.stringify([
+          ...installed,
+          {
+            name: "minimatch",
+            version: "10.2.4",
+            path: "/nonexistent/stale-copy",
+          },
+        ]),
+        cause: "unreviewed installed version: minimatch@10.2.4",
+        reinstall: true,
+      },
+      { raw: JSON.stringify(unknownAdvisory), cause: "unreviewed advisory:" },
+      { raw: JSON.stringify(missingFindings), cause: "missing findings" },
+      {
+        raw: JSON.stringify(inconsistentTotals),
+        cause: "inconsistent vulnerability totals",
+      },
+    ]) {
+      const raw = scenario.raw ?? JSON.stringify(report());
+      const result = spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL("./dependency_audit.mjs", import.meta.url))],
+        {
+          cwd: scratch,
+          encoding: "utf8",
+          timeout: 10000,
+          env: {
+            ...process.env,
+            PATH: `${bin}${delimiter}${process.env.PATH}`,
+            MIRU_TEST_AUDIT_OUTPUT: raw,
+            MIRU_TEST_AUDIT_ERROR: scenario.auditError ?? "",
+            MIRU_TEST_AUDIT_STATUS: scenario.auditStatus ?? "1",
+            MIRU_TEST_QUERY_OUTPUT:
+              scenario.packages ?? JSON.stringify(installed),
+            MIRU_TEST_QUERY_ERROR: scenario.queryError ?? "",
+            MIRU_TEST_QUERY_STATUS: scenario.queryStatus ?? "0",
+          },
+        }
+      );
+      assert.equal(result.error, undefined);
+      assert.equal(result.status, 1, scenario.cause);
+      assert.equal(result.stdout, "");
+      assert.ok(result.stderr.includes(scenario.cause), result.stderr);
+      for (const [name, dir] of [
+        ["web", "."],
+        ["docs", "docs"],
+        ["mobile", "apps/mobile"],
+      ]) {
+        assert.equal(
+          readFileSync(
+            join(scratch, "tmp/security-audit", `${name}.json`),
+            "utf8"
+          ),
+          raw
+        );
+        assert.ok(
+          result.stderr.includes(
+            `Raw audit report: tmp/security-audit/${name}.json (workspace: ${dir}).`
+          ),
+          result.stderr
+        );
+        const installHint = `Run pnpm install --frozen-lockfile in ${dir}, then rerun the checks in docs/ai/dependency-security.md.`;
+        assert.equal(
+          result.stderr.includes(installHint),
+          !!scenario.reinstall,
+          result.stderr
+        );
+      }
+      assert.equal(
+        result.stderr.split("Ask a Miru maintainer").length - 1,
+        3,
+        result.stderr
+      );
+      assert.equal(
+        result.stderr.split("pnpm install --frozen-lockfile").length - 1,
+        scenario.reinstall ? 3 : 0,
+        result.stderr
+      );
+      assert.match(result.stderr, /do not refresh hashes/);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

@@ -4,7 +4,7 @@
 and accepts only these exact versions after checking every installed copy's
 package metadata and runtime-file SHA-256 hashes and running exploit regressions.
 All active minimatch and deepmerge copies are checked even on a clean report;
-fixed minimatch 11.0.3 is attested separately from advisory exceptions.
+fixed minimatch 11.0.3 and 11.0.5 are attested separately from advisory exceptions.
 Unknown advisories, changed severity/version/files, muted findings, inconsistent
 totals, missing installs, and audit/network errors fail CI. No CVE is ignored in
 the package manifests. These are local remediation attestations, not upstream

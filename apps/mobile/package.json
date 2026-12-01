@@ -29,7 +29,9 @@
     "overrides": {
       "minimatch@^10": "10.2.6",
       "minimatch@^9": "10.2.6",
-      "glob@^13": "14.0.3",
+      "glob@^13": "14.0.6",
+      "glob@14.0.6>minimatch": "11.0.5",
+      "cross-spawn@^7": "7.1.0",
       "node-forge@^1": "1.4.3",
       "@babel/core@^7": "7.29.6",
       "@xmldom/xmldom@^0.8": "0.8.15",
