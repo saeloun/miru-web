@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { verifyAudit } from "./dependency_audit.mjs";
@@ -190,7 +190,7 @@ test("does not excuse an advisory against upstream-fixed minimatch 11", () => {
   );
 });
 
-test("CLI failures retain each workspace report and explain safe recovery", () => {
+test("CLI success and failures retain reports and explain safe recovery only when needed", () => {
   const scratch = mkdtempSync(join(tmpdir(), "miru-audit-cli-"));
   try {
     const bin = join(scratch, "bin");
@@ -223,6 +223,8 @@ exit "$MIRU_TEST_${prefix}_STATUS"
       findings: [{ version: "1.0.0", paths: [] }],
     };
     for (const scenario of [
+      { success: true },
+      { auditStatus: "0", cause: "unexpected audit exit status" },
       { raw: "{", cause: "JSON" },
       { raw: "", cause: "JSON" },
       { raw: "{}", cause: "invalid audit report" },
@@ -236,6 +238,8 @@ exit "$MIRU_TEST_${prefix}_STATUS"
         queryError: "synthetic query failure",
         cause: "synthetic query failure",
       },
+      { spawnErrorCommand: "pnpm", cause: "spawnSync pnpm EACCES" },
+      { spawnErrorCommand: "npm", cause: "spawnSync npm EACCES" },
       { packages: "[]", cause: "missing installed dependencies" },
       {
         packages: JSON.stringify([
@@ -257,6 +261,8 @@ exit "$MIRU_TEST_${prefix}_STATUS"
       },
     ]) {
       const raw = scenario.raw ?? JSON.stringify(report());
+      if (scenario.spawnErrorCommand)
+        chmodSync(join(bin, scenario.spawnErrorCommand), 0o644);
       const result = spawnSync(
         process.execPath,
         [fileURLToPath(new URL("./dependency_audit.mjs", import.meta.url))],
@@ -266,7 +272,7 @@ exit "$MIRU_TEST_${prefix}_STATUS"
           timeout: 10000,
           env: {
             ...process.env,
-            PATH: `${bin}${delimiter}${process.env.PATH}`,
+            PATH: bin,
             MIRU_TEST_AUDIT_OUTPUT: raw,
             MIRU_TEST_AUDIT_ERROR: scenario.auditError ?? "",
             MIRU_TEST_AUDIT_STATUS: scenario.auditStatus ?? "1",
@@ -277,10 +283,15 @@ exit "$MIRU_TEST_${prefix}_STATUS"
           },
         }
       );
+      if (scenario.spawnErrorCommand)
+        chmodSync(join(bin, scenario.spawnErrorCommand), 0o755);
       assert.equal(result.error, undefined);
-      assert.equal(result.status, 1, scenario.cause);
-      assert.equal(result.stdout, "");
-      assert.ok(result.stderr.includes(scenario.cause), result.stderr);
+      assert.equal(result.status, scenario.success ? 0 : 1, scenario.cause);
+      if (scenario.success) assert.equal(result.stderr, "");
+      else {
+        assert.equal(result.stdout, "");
+        assert.ok(result.stderr.includes(scenario.cause), result.stderr);
+      }
       for (const [name, dir] of [
         ["web", "."],
         ["docs", "docs"],
@@ -291,24 +302,38 @@ exit "$MIRU_TEST_${prefix}_STATUS"
             join(scratch, "tmp/security-audit", `${name}.json`),
             "utf8"
           ),
-          raw
+          scenario.spawnErrorCommand === "pnpm" ? "" : raw
         );
-        assert.ok(
+        if (scenario.success) {
+          assert.ok(
+            result.stdout.includes(`${name}: 1 upstream findings verified`),
+            result.stdout
+          );
+        }
+        assert.equal(
           result.stderr.includes(
             `Raw audit report: tmp/security-audit/${name}.json (workspace: ${dir}).`
           ),
+          !scenario.success,
           result.stderr
         );
-        const installHint = `Run pnpm install --frozen-lockfile in ${dir}, then rerun the checks in docs/ai/dependency-security.md.`;
+        const installHint = `Run pnpm install --frozen-lockfile --ignore-scripts in ${dir}, then rerun the checks in docs/ai/dependency-security.md.`;
         assert.equal(
           result.stderr.includes(installHint),
+          !!scenario.reinstall,
+          result.stderr
+        );
+        assert.equal(
+          result.stderr.includes(
+            "If this persists after a fresh frozen install, the lockfile resolves an unreviewed version; maintainer review is required."
+          ),
           !!scenario.reinstall,
           result.stderr
         );
       }
       assert.equal(
         result.stderr.split("Ask a Miru maintainer").length - 1,
-        3,
+        scenario.success ? 0 : 3,
         result.stderr
       );
       assert.equal(
@@ -316,7 +341,10 @@ exit "$MIRU_TEST_${prefix}_STATUS"
         scenario.reinstall ? 3 : 0,
         result.stderr
       );
-      assert.match(result.stderr, /do not refresh hashes/);
+      assert.equal(
+        result.stderr.includes("do not refresh hashes"),
+        !scenario.success
+      );
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });

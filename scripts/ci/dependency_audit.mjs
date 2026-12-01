@@ -168,7 +168,9 @@ if (
       writeFileSync(`tmp/security-audit/${name}.json`, result.stdout || "");
       assert.ok(
         [0, 1].includes(result.status) && !result.error,
-        `audit command failed: ${result.stderr}`
+        `audit command failed: ${result.stderr ?? ""} ${
+          result.error?.message ?? ""
+        }`
       );
       const packages = spawnSync(
         "npm",
@@ -178,7 +180,9 @@ if (
       assert.equal(
         packages.status,
         0,
-        `installed dependency query failed: ${packages.stderr}`
+        `installed dependency query failed: ${packages.stderr ?? ""} ${
+          packages.error?.message ?? ""
+        }`
       );
       const report = JSON.parse(result.stdout);
       const count = verifyAudit(report, JSON.parse(packages.stdout));
@@ -196,7 +200,8 @@ if (
         `${name}: ${error.message}\n` +
           `Raw audit report: tmp/security-audit/${name}.json (workspace: ${dir}).\n` +
           (error.message.startsWith("unreviewed installed version:")
-            ? `Run pnpm install --frozen-lockfile in ${dir}, then rerun the checks in docs/ai/dependency-security.md.\n`
+            ? `Run pnpm install --frozen-lockfile --ignore-scripts in ${dir}, then rerun the checks in docs/ai/dependency-security.md.\n` +
+              "If this persists after a fresh frozen install, the lockfile resolves an unreviewed version; maintainer review is required.\n"
             : "") +
           reviewGuidance
       );

@@ -105,11 +105,13 @@ rtk mise exec -- node --test scripts/ci/dependency_security_test.mjs scripts/ci/
 rtk mise exec -- node scripts/ci/dependency_audit.mjs
 ```
 
-For an unreviewed installed version, run `pnpm install --frozen-lockfile` from
-the affected workspace (`.`, `docs` or `apps/mobile`), then repeat these checks
-from the repository root. An intentional version upgrade requires maintainer
-source review under the backport policy; never refresh hashes just to silence
-the failure.
+For an unreviewed installed version, run
+`pnpm install --frozen-lockfile --ignore-scripts` from the affected workspace
+(`.`, `docs` or `apps/mobile`), then repeat these checks from the repository
+root. If this persists after a fresh frozen install, the lockfile resolves an
+unreviewed version; maintainer review is required. An intentional version
+upgrade requires source review under the backport policy; never refresh hashes
+just to silence the failure.
 
 Remove a local attestation
 when a supported upstream release fixes the issue while preserving the caller
