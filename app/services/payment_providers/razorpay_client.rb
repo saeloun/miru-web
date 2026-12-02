@@ -59,6 +59,22 @@ module PaymentProviders
       end
     end
 
+    def validate_bank_account(payload)
+      banking_request(:post, "/v1/fund_accounts/validations", JSON.generate(payload))
+    end
+
+    def fetch_bank_validation(validation_id)
+      banking_request(:get, "/v1/fund_accounts/validations/#{validation_id}")
+    end
+
+    def create_bank_payout(payload, idempotency_key:)
+      banking_request(:post, "/v1/payouts", JSON.generate(payload), headers: { "X-Payout-Idempotency" => idempotency_key })
+    end
+
+    def fetch_bank_payout(payout_id)
+      banking_request(:get, "/v1/payouts/#{payout_id}")
+    end
+
     def verify_payment_link_signature(attributes)
       with_sdk do
         Razorpay::Utility.verify_payment_link_signature(payment_link_signature_attributes(attributes))
@@ -146,6 +162,21 @@ module PaymentProviders
         PaymentProviders::RazorpayOauthConnection.new(provider:, actor: nil).access_token
       rescue PaymentProviders::RazorpayOauthConnection::Error
         raise NotSent, "Razorpay account connection is unavailable", cause: nil
+      end
+
+      def banking_request(method, path, payload = {}, headers: {})
+        with_sdk(headers: headers.merge("Content-Type" => "application/json")) do
+          response = Razorpay::Request.new("payouts").raw_request(method, path, payload)
+          body = response.parsed_response
+          unless response.code.between?(200, 299) && body.is_a?(Hash) && !body.key?("error")
+            description = body.dig("error", "description") if body.is_a?(Hash) && body["error"].is_a?(Hash)
+            raise Error, description.is_a?(String) && description.present? ? description : "Razorpay request could not be confirmed"
+          end
+
+          body
+        end
+      rescue JSON::ParserError
+        raise Error, "Razorpay request could not be confirmed", cause: nil
       end
 
       def normalize_response(response)

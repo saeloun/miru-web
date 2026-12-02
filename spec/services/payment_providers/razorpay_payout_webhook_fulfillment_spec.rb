@@ -141,6 +141,21 @@ RSpec.describe PaymentProviders::RazorpayPayoutWebhookFulfillment do
     expect(payout.reload).to be_processing
   end
 
+  it "updates a payroll salary payout without treating it as a missing invoice payout" do
+    salary_payload = JSON.parse(payload)
+    salary_payload["payload"]["payout"]["entity"]["id"] = "pout_salary"
+    body = salary_payload.to_json
+    salary = instance_double(PayrollRazorpayPayout, company:, payout_status: "processing", settled_at: nil)
+    allow(PayrollRazorpayPayout).to receive(:find_by).with(razorpay_payout_id: "pout_salary").and_return(salary)
+    allow(salary).to receive(:with_lock).and_yield
+    expect(salary).to receive(:update!).with(hash_including(payout_status: "processed"))
+
+    fulfillment = described_class.new(payload: body, signature: sign(body))
+
+    expect(fulfillment.process).to be(true)
+    expect(payout.reload).to be_processing
+  end
+
   it "rejects webhook deliveries for unknown payout ids" do
     missing_payout_payload = JSON.parse(payload)
     missing_payout_payload["payload"]["payout"]["entity"]["id"] = "pout_missing"

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_020000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_180000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -2036,6 +2036,49 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_020000) do
     t.check_constraint "amount_minor >= 0 AND (kind::text = ANY (ARRAY['reserved'::character varying, 'released'::character varying, 'settled'::character varying, 'returned_review'::character varying]::text[]))", name: "pto_recovery_event_values"
   end
 
+  create_table "payroll_razorpay_payouts", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_run_id", null: false
+    t.bigint "payroll_revision_id", null: false
+    t.bigint "employment_id", null: false
+    t.bigint "consultant_compensation_id", null: false
+    t.bigint "prepared_by_id", null: false
+    t.bigint "submitted_by_id"
+    t.bigint "name_confirmed_by_id"
+    t.bigint "amount_minor", null: false
+    t.string "bank_details_digest", null: false
+    t.string "account_mask", null: false
+    t.string "idempotency_key", null: false
+    t.string "validation_id"
+    t.string "validation_status", default: "pending", null: false
+    t.string "name_match", default: "pending", null: false
+    t.string "registered_name"
+    t.string "payout_status", default: "unsent", null: false
+    t.string "razorpay_payout_id"
+    t.string "failure_code"
+    t.datetime "validated_at"
+    t.datetime "name_confirmed_at"
+    t.datetime "submitted_at"
+    t.datetime "settled_at"
+    t.datetime "released_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id"], name: "index_payroll_razorpay_payouts_on_company_id"
+    t.index ["consultant_compensation_id"], name: "index_payroll_razorpay_payouts_on_consultant_compensation_id"
+    t.index ["employment_id"], name: "index_payroll_razorpay_payouts_on_employment_id"
+    t.index ["idempotency_key"], name: "index_payroll_razorpay_payouts_on_idempotency_key", unique: true
+    t.index ["name_confirmed_by_id"], name: "index_payroll_razorpay_payouts_on_name_confirmed_by_id"
+    t.index ["payroll_revision_id"], name: "index_payroll_razorpay_payouts_on_payroll_revision_id"
+    t.index ["payroll_run_id", "employment_id"], name: "index_payroll_razorpay_payouts_one_open", unique: true, where: "(released_at IS NULL)"
+    t.index ["payroll_run_id"], name: "index_payroll_razorpay_payouts_on_payroll_run_id"
+    t.index ["prepared_by_id"], name: "index_payroll_razorpay_payouts_on_prepared_by_id"
+    t.index ["submitted_by_id"], name: "index_payroll_razorpay_payouts_on_submitted_by_id"
+    t.check_constraint "amount_minor > 0", name: "payroll_razorpay_payout_amount"
+    t.check_constraint "name_match::text = ANY (ARRAY['pending'::character varying, 'matched'::character varying, 'review'::character varying]::text[])", name: "payroll_razorpay_payout_name_match"
+    t.check_constraint "payout_status::text = ANY (ARRAY['unsent'::character varying, 'queued'::character varying, 'pending'::character varying, 'processing'::character varying, 'processed'::character varying, 'failed'::character varying, 'reversed'::character varying, 'cancelled'::character varying]::text[])", name: "payroll_razorpay_payout_status"
+    t.check_constraint "validation_status::text = ANY (ARRAY['pending'::character varying, 'active'::character varying, 'invalid'::character varying, 'failed'::character varying]::text[])", name: "payroll_razorpay_payout_validation_status"
+  end
+
   create_table "payroll_remittance_documents", force: :cascade do |t|
     t.bigint "company_id", null: false
     t.bigint "payroll_payment_instruction_id", null: false
@@ -3142,6 +3185,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_020000) do
   add_foreign_key "payroll_pto_recoveries", "payroll_revisions"
   add_foreign_key "payroll_pto_recoveries", "payroll_runs"
   add_foreign_key "payroll_pto_recoveries", "users", column: "actor_id"
+  add_foreign_key "payroll_razorpay_payouts", "companies"
+  add_foreign_key "payroll_razorpay_payouts", "consultant_compensations"
+  add_foreign_key "payroll_razorpay_payouts", "employments"
+  add_foreign_key "payroll_razorpay_payouts", "payroll_revisions"
+  add_foreign_key "payroll_razorpay_payouts", "payroll_runs"
+  add_foreign_key "payroll_razorpay_payouts", "users", column: "name_confirmed_by_id"
+  add_foreign_key "payroll_razorpay_payouts", "users", column: "prepared_by_id"
+  add_foreign_key "payroll_razorpay_payouts", "users", column: "submitted_by_id"
   add_foreign_key "payroll_remittance_documents", "active_storage_blobs", column: "blob_id"
   add_foreign_key "payroll_remittance_documents", "companies"
   add_foreign_key "payroll_remittance_documents", "payroll_payment_instructions"

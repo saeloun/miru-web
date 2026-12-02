@@ -17,6 +17,7 @@ import { exactAmount } from "./amount";
 import MercuryPaymentsPanel from "./MercuryPayments";
 import IndiaHandoffsPanel from "./IndiaHandoffs";
 import PayrollInvoices from "./Invoices";
+import RazorpaySalaryPanel from "./RazorpaySalary";
 import PreflightSummary from "./PreflightSummary";
 import { PtoSummary } from "./PtoPanel";
 import {
@@ -651,6 +652,7 @@ const Review = () => {
             />
           )}
           <MercuryPaymentsPanel companyId={companyId} runId={run.id} />
+          <RazorpaySalaryPanel companyId={companyId} runId={run.id} />
           <IndiaHandoffsPanel
             key={`${companyId}:${run.id}:${run.status}:${run.revision?.digest}`}
             companyId={companyId}
