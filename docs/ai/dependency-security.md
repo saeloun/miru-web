@@ -1,6 +1,6 @@
 # Dependency security maintenance
 
-Updated 26 November 2026. Run all checks from the repository root:
+Updated 1 December 2026. Run all checks from the repository root:
 
 ```sh
 rtk mise exec -- bundle exec bundler-audit check --update
@@ -89,24 +89,40 @@ rtk mise exec -- pnpm --dir docs check:brace-expansion
 rtk mise exec -- pnpm --dir apps/mobile check:dependencies
 ```
 
-## Approved audit exceptions
+## Audit enforcement
 
-The user approved ignoring advisories without published fixes on 22 October 2026.
-Only the exact CVEs below are ignored through each package.json's
-`pnpm.auditConfig.ignoreCves`. Registry failures and other severities still fail CI.
-These exceptions acknowledge remaining vulnerabilities; they do not repair them.
+Minimatch 11.0.8 fixes the high severity
+[wildcard compilation advisory](https://github.com/advisories/GHSA-cf2h-pxjq-68xw).
+Web and mobile keep glob 14.0.6, with its default exports routed to the existing
+nonbundled entrypoints so they use fixed external minimatch. Its unused bundled
+files remain present. Docs pins minimatch 11.0.8 directly. The reviewed
+typescript-estree and Expo callers also select 11.0.8. Stale 10.2.6 and earlier
+11.x copies fail even on a clean audit. Legacy minimatch 3.x retains its caller
+API. Default glob consumers and every active glob source file are checked,
+alongside the existing minimatch and deepmerge checks.
 
-| CVE / advisory | Package and affected scope | Reason / removal condition |
-| --- | --- | --- |
-| [CVE-2026-93687 / GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) | braces 3.0.3 in web, docs, and mobile build tooling | No patched release. Keep glob patterns trusted. Remove the exception when a patched compatible release or replacement is available. |
-| [CVE-2026-85393 / GHSA-86w9-cpqp-85rv](https://github.com/advisories/GHSA-86w9-cpqp-85rv) | node-forge 1.4.0 through Expo CLI certificate tooling | No patched release. Do not accept untrusted signing material. Remove after a patched release and Expo export verification. |
+CI runs `scripts/ci/dependency_audit.mjs` for web, docs and mobile and retains
+unfiltered registry reports. It accepts only the exact installed-version/source
+attestations described in `patches/README.md`, after
+running the exploit and compatibility regressions. Unknown advisories, changed
+severity or files, incomplete installs, inconsistent totals and registry errors
+fail the audit. Package manifests do not ignore CVEs.
 
-Review these exceptions by 22 November 2026 and during every dependency update.
-Unfiltered registry findings fell from 33 to 1 for web, 40 to 1 for docs, and 37
-to 2 for mobile. The remaining four findings are the two CVEs listed above.
-The sprintf-js advisory CVE-2026-97058 was withdrawn on 22 October 2026;
-its temporary exception was removed after refreshing the registry audit.
+Run the regressions before the audit:
 
-The old bundler-audit exception for CVE-2026-38969 was removed: its CVE record
-was withdrawn because further investigation found it was not a security issue.
-There are no gem-audit or Brakeman suppressions added by this maintenance.
+```sh
+rtk mise exec -- node --test scripts/ci/dependency_security_test.mjs scripts/ci/dependency_audit_test.mjs
+rtk mise exec -- node scripts/ci/dependency_audit.mjs
+```
+
+For an unreviewed installed version, run
+`pnpm install --frozen-lockfile --ignore-scripts` from the affected workspace
+(`.`, `docs` or `apps/mobile`), then repeat these checks from the repository
+root. If this persists after a fresh frozen install, the lockfile resolves an
+unreviewed version; maintainer review is required. An intentional version
+upgrade requires source review under the backport policy; never refresh hashes
+just to silence the failure.
+
+Remove a local attestation
+when a supported upstream release fixes the issue while preserving the caller
+API; do not refresh file hashes without reviewing the source and regressions.
