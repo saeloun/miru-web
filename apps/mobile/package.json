@@ -8,7 +8,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "check:brace-expansion": "node -e \"const minimatch = require('minimatch'); if (!(minimatch.minimatch || minimatch)('file.js', '*.{js,ts}')) process.exit(1)\"",
-    "check:dependencies": "pnpm run check:brace-expansion && node scripts/check-image-size.cjs",
+    "check:dependencies": "pnpm run check:brace-expansion && node scripts/check-image-size.cjs && node --test scripts/check-expo-tar.cjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -27,32 +27,34 @@
   },
   "pnpm": {
     "overrides": {
-      "minimatch@^10": "10.2.6",
-      "minimatch@^9": "10.2.6",
+      "@expo/cli@54.0.28>minimatch": "11.0.8",
+      "@expo/fingerprint@0.15.5>minimatch": "11.0.8",
       "glob@^13": "14.0.6",
-      "glob@14.0.6>minimatch": "11.0.5",
+      "glob@14.0.6>minimatch": "11.0.8",
       "cross-spawn@^7": "7.1.0",
-      "node-forge@^1": "1.4.3",
+      "node-forge@^1": "1.4.4",
       "@babel/core@^7": "7.29.6",
       "@xmldom/xmldom@^0.8": "0.8.15",
-      "tar@^7": ">=7.5.21 <8",
+      "@expo/cli@54.0.28>tar": "8.0.2",
+      "terser@^5": "5.51.3",
       "brace-expansion": "5.0.12",
       "js-yaml@^3": "3.15.2",
       "js-yaml@^4": "4.3.2",
       "postcss@^8": "8.5.23",
       "shell-quote@^1": "1.11.0",
       "undici@^6": "6.29.1",
-      "ws@^6": "6.2.4",
-      "ws@^7": "7.5.11",
-      "ws@^8": "8.21.0",
+      "ws@^6": "6.2.7",
+      "ws@^7": "7.5.14",
+      "ws@^8": "8.23.0",
       "xcode>uuid": "11.1.1",
       "metro>image-size": "2.0.3"
     },
     "patchedDependencies": {
-      "minimatch@10.2.6": "../../patches/minimatch@10.2.6.patch",
+      "glob@14.0.6": "../../patches/glob@14.0.6.patch",
       "deepmerge@4.3.1": "../../patches/deepmerge@4.3.1.patch",
       "brace-expansion@5.0.12": "patches/brace-expansion@5.0.12.patch",
-      "metro@0.83.3": "patches/metro@0.83.3.patch"
+      "metro@0.83.3": "patches/metro@0.83.3.patch",
+      "@expo/cli@54.0.28": "patches/@expo__cli@54.0.28.patch"
     }
   },
   "packageManager": "pnpm@9.15.9",

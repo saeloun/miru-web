@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,41 +13,71 @@ const proofs = {
     "minimatch.js":
       "746849f267c4868a53729225bd85c7dccd387712136fb305fcc0a3eadd4a3d9d",
   },
-  "minimatch@10.2.6": {
+  "minimatch@11.0.8": {
     "package.json":
-      "bb847ba240909c9a36d4eaeb4e0efdc3e31182aeef208c1611259a48f282ea75",
+      "e041e4eea42d4e631dcc9ec8d3e0a1ee7a29a2873f6be55ad92b5567ef0d4177",
     "dist/commonjs/index.js":
-      "f2855a5541ee9e0f2558e9743824735ab757fefc0033dc268051628e4075fa01",
-    "dist/esm/index.js":
-      "3d607f6d6354ac3bbb9a8e0f6242be93537fd36617371270190aa0b531569534",
-  },
-  "minimatch@11.0.3": {
-    "package.json":
-      "ef4a771ea995978f41d37b063f9f8c061101ac89d0c53647cf4087df970e7ba5",
-    "dist/commonjs/index.js":
-      "235c5458355f1449cc100f1cea1a43d45f788a4feb524a83497aa146bea88f32",
-    "dist/esm/index.js":
-      "b238ca70371b1f192817ae9516afaacb566d1df2a7a85e47c6c24f41f1707864",
-  },
-  "minimatch@11.0.5": {
-    "package.json":
-      "0b5a1fdcbd7aa6905e5c56d1c50de03d52fa1dbd1ed48d62d4c2eb0675b4d43b",
-    "dist/commonjs/index.js":
-      "00dae9725d5e8ec07bc366cd5e7f53c989d3e968b3d0c388e62903cb5d7bd7e0",
+      "3a05f12c52b1a5eddb16b770feb555cc0d9a5cee43672dc68198603ba706c4d2",
     "dist/commonjs/assert-valid-pattern.js":
       "fcd3b0e6efee67b11249804cc64bf4d22c883395491f79bfb484869d61823600",
     "dist/commonjs/escape.js":
-      "54b57f8f50c8e834f35a30c1848ac3f79acf8dd85894505f046afaf3965e63a0",
+      "951ec60f05bb2ce5b802a81a25608b08b8fc6e972351152477aff6af8425c6dd",
     "dist/commonjs/unescape.js":
-      "bec1bb4483a2c325599949dd6668b5b7daa2dcbe046c5a09899bc8c5b51c08c1",
+      "62202d293ceb3484667a75ad0d0a72f4d418288809bed1abf8ecf226ab8146b4",
     "dist/esm/index.js":
-      "b9d440e8e784f5cac857b76970b50dfa2ff4b1c0e9dfe143dfd546833b6567b7",
+      "93febcb588ba35a0052b3cfbb167fd3757bfadfd083731fa157b7a9fb62378de",
     "dist/esm/assert-valid-pattern.js":
       "90e8d3327d573b9d2391edf03dc7d50c1c0b468d720a4c0fb4a08a36ee5c50dc",
     "dist/esm/escape.js":
-      "8418e37c202bcd247e76b1c205d4eff9474f15fb76c1db1ef0688cb6a8ec3c94",
+      "866b7036b62593530a94d0ba5e491ba35b9f41adbccf5cde6174638ad5377592",
     "dist/esm/unescape.js":
-      "2cd61ba96e616969f152445c61ec2ca129a0afd2028ea71309b862a4222304d6",
+      "be743543d520b616a924c9f58c1ff34413cc3bbb39d1ea4f234ce53b16a5554b",
+  },
+  "glob@14.0.6": {
+    "package.json":
+      "74728c4d0146f32e726f9cd2edc922733a101945686871cd0e236f05d80ff066",
+    "dist/commonjs/index.js":
+      "be0581401dff74824abe8ecd4f177d96535fdc1fe1b6698a9b4a4a9c4448bb61",
+    "dist/commonjs/glob.js":
+      "4d3e7409894bf7ea62c26a6503c8e3276215687d582eeae2ae052ddcca25317e",
+    "dist/commonjs/has-magic.js":
+      "d795c663fbdc40e41275b3d4745d73eb5fe8745eb841a740f1329a3d86db1c95",
+    "dist/commonjs/ignore.js":
+      "4b6bb754221c3ee351730ff87eb6544ed52aa5b268e5632f9b30b51556bcf512",
+    "dist/commonjs/pattern.js":
+      "1608dc63d9a395dfce8ec61e4fb73f459ff213b624c5323e4bfbc8b6e2778c38",
+    "dist/commonjs/processor.js":
+      "6ed7bff55123d39c38a33dd4d910c09349410aad4a9789e07e631f511bf51d03",
+    "dist/commonjs/walker.js":
+      "01c5ee096dbe9aa7266f6bf859ebabc233dde2160322cee321eed734958e5b6e",
+    "dist/esm/index.js":
+      "c1c6edeb1f365b61dba99c88592aba8bf36fde8bc6d9f7c515e78086d87e2380",
+    "dist/esm/glob.js":
+      "0c860d405b7856a292888cda14ba024319ab983cbf861574237ca0cfb1b66e06",
+    "dist/esm/has-magic.js":
+      "63e4c0b96c89e30b6dcee52579f9024bccbd9a98caaa012a6d5e408c3729e7bd",
+    "dist/esm/ignore.js":
+      "77c93689ac2fe357cfab6c7a5745512da49d09fec39c0028978e4ca73db93f79",
+    "dist/esm/pattern.js":
+      "25151d7323d21e3df22036ef104d814fc03a30614b0f602fc3fa8647820c9325",
+    "dist/esm/processor.js":
+      "2e48ffab67ede96c9ec710775171e66a77277adff4fe2803b8f9c17cd0d92d33",
+    "dist/esm/walker.js":
+      "20446f7048e8234e1fc1ac2c754ebd41217168d7b3a1bebf4d8d00f773aa4cbf",
+    "dist/commonjs/package.json":
+      "8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a",
+    "dist/esm/package.json":
+      "3ca9d4afd21425087cf31893b8f9f63c81b0b8408db5e343ca76e5f8aa26ab9a",
+  },
+  "glob@7.2.3": {
+    "package.json":
+      "b00b6d35eda6d4aa6893baf19e53b7d005019ed840e4fa116c926a532ec577cf",
+    "glob.js":
+      "b8f35657ca927593d0f9e1aae3a8cfe9c33c697bf3c5733c2f6727f25ae25be1",
+    "sync.js":
+      "0f61227f4b55297f1ad16798c53e6a6dd55d633856f153133716413b7c5f61ad",
+    "common.js":
+      "b867e089ab5d4ab19a83e5b34da3dd7f4018fdf255fcacc681aab87d41dc77e8",
   },
   "deepmerge@2.2.1": {
     "package.json":
@@ -103,7 +133,7 @@ export function verifyAudit(report, installed) {
   const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
   const verified = new Set();
   for (const pkg of installed) {
-    if (!["minimatch", "deepmerge"].includes(pkg.name)) continue;
+    if (!["minimatch", "deepmerge", "glob"].includes(pkg.name)) continue;
     const id = `${pkg.name}@${pkg.version}`;
     assert.ok(proofs[id], `unreviewed installed version: ${id}`);
     for (const [file, expected] of Object.entries(proofs[id])) {
@@ -133,7 +163,7 @@ export function verifyAudit(report, installed) {
     for (const finding of advisory.findings) {
       const id = `${advisory.module_name}@${finding.version}`;
       assert.ok(
-        proofs[id] && !["minimatch@11.0.3", "minimatch@11.0.5"].includes(id),
+        proofs[id] && id !== "minimatch@11.0.8",
         `unreviewed advisory version: ${id}`
       );
       assert.ok(verified.has(id), `no installed copy for ${id}`);
@@ -160,12 +190,18 @@ if (
     ["docs", "docs"],
     ["mobile", "apps/mobile"],
   ]) {
+    const reportPath = `tmp/security-audit/${name}.json`;
+    let retained = false;
     try {
+      rmSync(reportPath, { force: true });
       const result = spawnSync("pnpm", ["--dir", dir, "audit", "--json"], {
         encoding: "utf8",
         maxBuffer: 10 * 1024 * 1024,
       });
-      writeFileSync(`tmp/security-audit/${name}.json`, result.stdout || "");
+      if (result.stdout?.trim()) {
+        writeFileSync(reportPath, result.stdout);
+        retained = true;
+      }
       assert.ok(
         [0, 1].includes(result.status) && !result.error,
         `audit command failed: ${result.stderr ?? ""} ${
@@ -174,7 +210,12 @@ if (
       );
       const packages = spawnSync(
         "npm",
-        ["query", '[name="minimatch"], [name="deepmerge"]', "--prefix", dir],
+        [
+          "query",
+          '[name="minimatch"], [name="deepmerge"], [name="glob"]',
+          "--prefix",
+          dir,
+        ],
         { encoding: "utf8", maxBuffer: 10 * 1024 * 1024 }
       );
       assert.equal(
@@ -198,7 +239,9 @@ if (
       failed = true;
       console.error(
         `${name}: ${error.message}\n` +
-          `Raw audit report: tmp/security-audit/${name}.json (workspace: ${dir}).\n` +
+          (retained
+            ? `Raw audit report: ${reportPath} (workspace: ${dir}).\n`
+            : `No audit report was emitted (workspace: ${dir}).\n`) +
           (error.message.startsWith("unreviewed installed version:")
             ? `Run pnpm install --frozen-lockfile --ignore-scripts in ${dir}, then rerun the checks in docs/ai/dependency-security.md.\n` +
               "If this persists after a fresh frozen install, the lockfile resolves an unreviewed version; maintainer review is required.\n"

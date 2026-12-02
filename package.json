@@ -46,7 +46,7 @@
     "@types/react-dom": "19.1.7",
     "@types/spark-md5": "^3.0.5",
     "@vitejs/plugin-react": "^5.2.0",
-    "axios": "^1.20.0",
+    "axios": "^1.21.0",
     "classnames": "^2.5.1",
     "cmdk": "^1.1.1",
     "currency-symbol-map": "^5.1.0",
@@ -167,8 +167,7 @@
       "react-dom": "19.1.10",
       "@types/react": "19.1.9",
       "@types/react-dom": "19.1.7",
-      "minimatch@^10": "10.2.6",
-      "minimatch@^9": "10.2.6",
+      "@typescript-eslint/typescript-estree@8.72.0>minimatch": "11.0.8",
       "minimatch@^3": "3.1.5",
       "rollup@^4": ">=4.59.0",
       "picomatch@^4": "4.0.4",
@@ -191,13 +190,13 @@
       "lodash": ">=4.18.0",
       "lodash-es": ">=4.18.0",
       "glob@^10": "14.0.6",
-      "glob@14.0.6>minimatch": "11.0.5",
+      "glob@14.0.6>minimatch": "11.0.8",
       "cross-spawn@^7": "7.1.0",
       "postcss-selector-parser": "7.1.7"
     },
     "patchedDependencies": {
-      "deepmerge@2.2.1": "patches/deepmerge@2.2.1.patch",
-      "minimatch@10.2.6": "patches/minimatch@10.2.6.patch"
+      "glob@14.0.6": "patches/glob@14.0.6.patch",
+      "deepmerge@2.2.1": "patches/deepmerge@2.2.1.patch"
     }
   },
   "author": "Vipul A M",

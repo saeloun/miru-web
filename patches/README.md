@@ -3,20 +3,33 @@
 `pnpm audit` still reports the advisories below. CI preserves the unfiltered JSON
 and accepts only these exact versions after checking every installed copy's
 package metadata and runtime-file SHA-256 hashes and running exploit regressions.
-All active minimatch and deepmerge copies are checked even on a clean report;
-fixed minimatch 11.0.3 and 11.0.5 are attested separately from advisory exceptions.
+All active minimatch, deepmerge and glob copies are checked even on a clean report;
+fixed minimatch 11.0.8 is attested separately from advisory exceptions. Stale
+10.2.6 and earlier 11.x copies fail even when the registry report is clean.
 Unknown advisories, changed severity/version/files, muted findings, inconsistent
 totals, missing installs, and audit/network errors fail CI. No CVE is ignored in
 the package manifests. These are local remediation attestations, not upstream
 fix releases or a claim of zero audit findings.
 
+- [minimatch GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw):
+  use upstream 11.0.8 to fix quadratic wildcard compilation in `mergeRows`.
+  glob 14.0.6 embeds affected code in its default minified bundles, so its shared
+  metadata patch routes `main`, `module` and default CJS/ESM exports to the
+  existing nonbundled entrypoints, which load the fixed external minimatch.
+  The unused bundled files remain present; the patch does not rewrite them.
+  The complete active glob CJS/ESM source closure and entry metadata are attested.
+  Actual default exports are tested for bounded compilation and sync, async and
+  stream walks with brace, hidden-file and ignore behavior. Legacy glob 7.2.3
+  source is also attested; it delegates to the compatible minimatch 3.1.5 API.
 - [minimatch GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249):
-  backport the expansion bound and large-set deduplication bound from MIT
-  minimatch 11.0.3 to 10.2.6 in both CJS and ESM bundles. Preserve makeRe and
-  RegExp-based set entries required by older callers. Version 3.1.5 is included
+  minimatch 11.0.8 also carries the expansion and large-set deduplication bounds.
+  Version 3.1.5 is included
   in the advisory database's broad version range but has neither the affected
   level-2 optimizer nor its preprocessing API; its exact source is attested and
   its callable export is tested. It is not replaced with incompatible v11.
+- Expo CLI 54.0.28 uses tar 8 for archive fixes. Its template extraction patch
+  hashes chunks as tar reads them. The mobile dependency check covers file
+  selection, stripping, renaming, and the checksum.
 - [deepmerge GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4):
   exclude `__proto__` keys unconditionally in the target and source copy loops of
   4.3.1's CJS and UMD bundles, following MIT upstream [PR 274](https://github.com/TehShrike/deepmerge/pull/274).

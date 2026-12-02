@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,8 +19,20 @@ import { verifyAudit } from "./dependency_audit.mjs";
 const installed = JSON.parse(
   execFileSync(
     "npm",
-    ["query", '[name="minimatch"], [name="deepmerge"]', "--prefix", "docs"],
+    [
+      "query",
+      '[name="minimatch"], [name="deepmerge"], [name="glob"]',
+      "--prefix",
+      "docs",
+    ],
     { encoding: "utf8" }
+  )
+);
+installed.push(
+  ...JSON.parse(
+    execFileSync("npm", ["query", '[name="glob"]', "--prefix", "."], {
+      encoding: "utf8",
+    })
   )
 );
 const advisory = {
@@ -90,7 +103,9 @@ test("rejects an absent or incompletely installed dependency tree", () => {
 test("rejects extra stale versions even when absent from the lockfile report", () => {
   for (const [name, version] of [
     ["deepmerge", "4.3.0"],
-    ["minimatch", "10.2.4"],
+    ["minimatch", "10.2.6"],
+    ["minimatch", "11.0.3"],
+    ["minimatch", "11.0.5"],
   ]) {
     assert.throws(
       () =>
@@ -120,6 +135,77 @@ test("accepts a complete clean report and rejects a malformed clean report", () 
   delete clean.metadata;
   assert.throws(() => verifyAudit(clean, installed));
 });
+
+test("rejects stale vulnerable minimatch 11 copies even on a clean report", () => {
+  const clean = report();
+  clean.advisories = {};
+  clean.metadata.vulnerabilities.low = 0;
+  for (const version of ["11.0.3", "11.0.5", "11.0.7"]) {
+    assert.throws(
+      () =>
+        verifyAudit(clean, [
+          ...installed,
+          {
+            name: "minimatch",
+            version,
+            path: "/nonexistent/stale-copy",
+          },
+        ]),
+      /unreviewed installed version: minimatch@11/
+    );
+  }
+});
+
+test("rejects altered glob entry metadata and transitive helpers on a clean report", () => {
+  const clean = report();
+  clean.advisories = {};
+  clean.metadata.vulnerabilities.low = 0;
+  for (const [version, files] of [
+    [
+      "14.0.6",
+      [
+        "package.json",
+        "dist/commonjs/walker.js",
+        "dist/esm/processor.js",
+        "dist/esm/package.json",
+      ],
+    ],
+    ["7.2.3", ["common.js"]],
+  ]) {
+    const original = installed.find(
+      p => p.name === "glob" && p.version === version
+    );
+    assert.ok(original, `glob ${version} must be installed`);
+    for (const file of files) {
+      const scratch = mkdtempSync(join(tmpdir(), "miru-glob-audit-"));
+      try {
+        cpSync(original.path, scratch, { recursive: true });
+        writeFileSync(join(scratch, file), "synthetic altered runtime file");
+        assert.throws(
+          () =>
+            verifyAudit(clean, [...installed, { ...original, path: scratch }]),
+          /unverified installed file:/
+        );
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    }
+  }
+});
+
+test("does not allow the new high severity minimatch advisory", () => {
+  const raw = report();
+  raw.advisories[2] = {
+    module_name: "minimatch",
+    severity: "high",
+    cves: ["CVE-2026-140008"],
+    url: "https://github.com/advisories/GHSA-cf2h-pxjq-68xw",
+    findings: [{ version: "11.0.5", paths: [] }],
+  };
+  raw.metadata.vulnerabilities.high = 1;
+  assert.throws(() => verifyAudit(raw, installed), /unreviewed advisory:/);
+});
+
 test("rejects an altered copy even when another installed copy is patched", () => {
   const scratch = mkdtempSync(join(tmpdir(), "miru-dependency-audit-"));
   try {
@@ -142,7 +228,7 @@ test("rejects an altered copy even when another installed copy is patched", () =
 
 test("rejects altered minimatch 11 runtime files even on a clean report", () => {
   const original = installed.find(
-    p => p.name === "minimatch" && p.version === "11.0.5"
+    p => p.name === "minimatch" && p.version === "11.0.8"
   );
   assert.ok(original, "docs must install the reviewed minimatch release");
   const clean = report();
@@ -181,12 +267,12 @@ test("does not excuse an advisory against upstream-fixed minimatch 11", () => {
     severity: "moderate",
     cves: ["CVE-2026-118764"],
     url: "https://github.com/advisories/GHSA-g3hv-75wg-m249",
-    findings: [{ version: "11.0.5", paths: [] }],
+    findings: [{ version: "11.0.8", paths: [] }],
   };
   raw.metadata.vulnerabilities.moderate = 1;
   assert.throws(
     () => verifyAudit(raw, installed),
-    /unreviewed advisory version: minimatch@11\.0\.5/
+    /unreviewed advisory version: minimatch@11\.0\.8/
   );
 });
 
@@ -229,6 +315,7 @@ exit "$MIRU_TEST_${prefix}_STATUS"
       { raw: "", cause: "JSON" },
       { raw: "{}", cause: "invalid audit report" },
       {
+        raw: "",
         auditStatus: "2",
         auditError: "synthetic registry failure",
         cause: "synthetic registry failure",
@@ -297,13 +384,11 @@ exit "$MIRU_TEST_${prefix}_STATUS"
         ["docs", "docs"],
         ["mobile", "apps/mobile"],
       ]) {
-        assert.equal(
-          readFileSync(
-            join(scratch, "tmp/security-audit", `${name}.json`),
-            "utf8"
-          ),
-          scenario.spawnErrorCommand === "pnpm" ? "" : raw
-        );
+        const reportPath = `tmp/security-audit/${name}.json`;
+        const savedReport = join(scratch, reportPath);
+        const retained = scenario.spawnErrorCommand !== "pnpm" && raw !== "";
+        assert.equal(existsSync(savedReport), retained, reportPath);
+        if (retained) assert.equal(readFileSync(savedReport, "utf8"), raw);
         if (scenario.success) {
           assert.ok(
             result.stdout.includes(`${name}: 1 upstream findings verified`),
@@ -312,7 +397,9 @@ exit "$MIRU_TEST_${prefix}_STATUS"
         }
         assert.equal(
           result.stderr.includes(
-            `Raw audit report: tmp/security-audit/${name}.json (workspace: ${dir}).`
+            retained
+              ? `Raw audit report: ${reportPath} (workspace: ${dir}).`
+              : `No audit report was emitted (workspace: ${dir}).`
           ),
           !scenario.success,
           result.stderr

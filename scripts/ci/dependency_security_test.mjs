@@ -15,6 +15,45 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 
 const require = createRequire(import.meta.url);
+
+function assertLinearPatternCompilation(entry, constructorName, format, cwd) {
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `import assert from "node:assert/strict";
+       import { createRequire } from "node:module";
+       import { pathToFileURL } from "node:url";
+       const module = process.argv[3] === "commonjs"
+         ? createRequire(import.meta.url)(process.argv[1])
+         : await import(process.argv[1].startsWith("/")
+           ? pathToFileURL(process.argv[1]) : process.argv[1]);
+       const Constructor = module[process.argv[2]];
+       const stars = Array(256).fill("*").join("/");
+       const join = Array.prototype.join;
+       for (const pattern of [stars, \`{a,b}/\${stars}\`, \`{a*,b*}/\${stars}\`]) {
+         let joinedCells = 0;
+         try {
+           Array.prototype.join = function (...args) {
+             joinedCells += this.length;
+             return Reflect.apply(join, this, args);
+           };
+           new Constructor(pattern, {});
+         } finally {
+           Array.prototype.join = join;
+         }
+         assert.ok(joinedCells <= 8 * pattern.length,
+           \`wildcard compilation joined \${joinedCells} cells for \${pattern.length} characters\`);
+       }`,
+      entry,
+      constructorName,
+      format,
+    ],
+    { cwd, encoding: "utf8", timeout: 5000 }
+  );
+}
+
 test("documentation Node selectors match the supported root runtime", () => {
   const runtime = readFileSync(".node-version", "utf8").trim();
   assert.equal(readFileSync("docs/.node-version", "utf8").trim(), runtime);
@@ -75,73 +114,71 @@ for (const dir of [".", "docs", "apps/mobile"]) {
 for (const pkg of copies.values()) {
   const label = `${pkg.name}@${pkg.version} ${pkg.path}`;
   if (pkg.name === "glob") {
-    test(`${label} walks nested braces and excludes hidden and ignored files`, () => {
-      const scratch = mkdtempSync(resolve(tmpdir(), "miru-glob-"));
-      try {
-        for (const file of [
-          "src/a.ts",
-          "src/b.js",
-          "src/.hidden.ts",
-          "ignored/c.ts",
-        ]) {
-          const path = resolve(scratch, file);
-          mkdirSync(resolve(path, ".."), { recursive: true });
-          writeFileSync(path, "");
-        }
-        assert.deepEqual(
-          require(pkg.path)
-            .sync("**/*.{js,ts}", {
-              cwd: scratch,
-              nodir: true,
-              ignore: "ignored/**",
-            })
-            .sort(),
-          ["src/a.ts", "src/b.js"]
-        );
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
-    });
-  }
-  if (pkg.name === "minimatch" && pkg.version.startsWith("10.")) {
-    for (const format of ["commonjs", "esm"]) {
-      test(`${label} ${format} bounds preprocessing and preserves matching`, async () => {
-        const entry = resolve(pkg.path, `dist/${format}/index.js`);
-        const { Minimatch, minimatch, makeRe } =
-          format === "esm"
-            ? await import(pathToFileURL(entry))
-            : require(entry);
-        const matcher = new Minimatch("**/../a/b/".repeat(8) + "tail", {
-          optimizationLevel: 2,
-          braceExpandMax: 32,
+    if (pkg.version === "14.0.6") {
+      for (const format of ["commonjs", "esm"]) {
+        test(`${label} default ${format} bounds wildcard compilation`, () => {
+          assertLinearPatternCompilation("glob", "Glob", format, pkg.path);
         });
-        assert.ok(
-          matcher.globParts.length <= 32,
-          `expanded to ${matcher.globParts.length} rows`
-        );
-        const rows = Array.from({ length: 1001 }, (_, i) => [`row-${i}`]);
-        let comparisons = 0;
-        matcher.partsMatch = () => {
-          comparisons++;
-          return false;
-        };
-        matcher.secondPhasePreProcess(rows);
-        assert.equal(
-          comparisons,
-          0,
-          "large sets must skip quadratic deduplication"
-        );
-        assert.equal(minimatch("src/file.ts", "**/*.{js,ts}"), true);
-        assert.equal(minimatch("src/.hidden.ts", "**/*.{js,ts}"), false);
-        assert.equal(makeRe("*.js").test("file.js"), true);
+      }
+    }
+    for (const format of pkg.version === "14.0.6"
+      ? ["commonjs", "esm"]
+      : ["commonjs"]) {
+      test(`${label} ${format} walks nested braces and excludes hidden and ignored files`, async () => {
+        const scratch = mkdtempSync(resolve(tmpdir(), "miru-glob-"));
+        try {
+          for (const file of [
+            "src/a.ts",
+            "src/b.js",
+            "src/.hidden.ts",
+            "ignored/c.ts",
+          ]) {
+            const path = resolve(scratch, file);
+            mkdirSync(resolve(path, ".."), { recursive: true });
+            writeFileSync(path, "");
+          }
+          const metadata = JSON.parse(
+            readFileSync(resolve(pkg.path, "package.json"), "utf8")
+          );
+          const api =
+            format === "commonjs"
+              ? require(pkg.path)
+              : await import(
+                  pathToFileURL(
+                    resolve(pkg.path, metadata.exports["."].import.default)
+                  )
+                );
+          const options = { cwd: scratch, nodir: true, ignore: "ignored/**" };
+          const expected = ["src/a.ts", "src/b.js"];
+          assert.deepEqual(api.sync("**/*.{js,ts}", options).sort(), expected);
+          if (pkg.version === "14.0.6") {
+            assert.deepEqual(
+              (await api.glob("**/*.{js,ts}", options)).sort(),
+              expected
+            );
+            const streamed = [];
+            for await (const path of api.globStream("**/*.{js,ts}", options))
+              streamed.push(path);
+            assert.deepEqual(streamed.sort(), expected);
+          }
+        } finally {
+          rmSync(scratch, { recursive: true, force: true });
+        }
       });
     }
   }
-  if (pkg.name === "minimatch" && pkg.version === "11.0.5") {
+  if (pkg.name === "minimatch" && pkg.version.startsWith("11.")) {
     for (const format of ["commonjs", "esm"]) {
+      test(`${label} ${format} bounds wildcard compilation`, () => {
+        assertLinearPatternCompilation(
+          resolve(pkg.path, `dist/${format}/index.js`),
+          "Minimatch",
+          format
+        );
+      });
       test(`${label} ${format} rejects amplified patterns and preserves matching`, async () => {
         const entry = resolve(pkg.path, `dist/${format}/index.js`);
-        const { Minimatch, minimatch } =
+        const { Minimatch, minimatch, filter } =
           format === "esm"
             ? await import(pathToFileURL(entry))
             : require(entry);
@@ -164,6 +201,19 @@ for (const pkg of copies.values()) {
         );
         assert.equal(minimatch("src/file.ts", "**/*.{js,ts}"), true);
         assert.equal(minimatch("src/.hidden.ts", "**/*.{js,ts}"), false);
+        assert.equal(
+          minimatch("src/.hidden.ts", "**/*.{js,ts}", { dot: true }),
+          true
+        );
+        assert.deepEqual(["src/a.ts", "src/b.txt"].filter(filter("**/*.ts")), [
+          "src/a.ts",
+        ]);
+        assert.equal(minimatch("SRC/A.TS", "**/*.ts", { nocase: true }), true);
+        assert.equal(minimatch("SRC/A.TS", "**/*.ts"), false);
+        assert.deepEqual(new Minimatch("{a*,b*/c}").globParts, [
+          ["a*"],
+          ["b*", "c"],
+        ]);
       });
     }
   }
