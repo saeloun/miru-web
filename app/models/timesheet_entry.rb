@@ -4,10 +4,11 @@ class TimesheetEntry < ApplicationRecord
   include Discardable
   include Searchable
   audited associated_with: :company,
-    only: [:duration, :work_date, :note, :bill_status, :review_status, :project_id, :user_id, :agent_id, :source, :source_metadata, :proof_url, :proof_metadata, :discarded_at]
+    only: [:duration, :work_date, :note, :task_type, :bill_status, :review_status, :project_id, :user_id, :agent_id, :source, :source_metadata, :proof_url, :proof_metadata, :discarded_at]
   attribute :agent_id, :integer
   attribute :proof_url, :string
   attribute :source, :string, default: "manual"
+  attribute :task_type, :string, default: "development"
   attribute :source_metadata, :json, default: {}
   attribute :proof_metadata, :json, default: {}
   attribute :review_status, :integer
@@ -15,6 +16,20 @@ class TimesheetEntry < ApplicationRecord
   enum :review_status, [:not_required, :pending_review, :approved, :rejected], validate: true
 
   SOURCES = %w[manual cli mcp automation import].freeze
+  TASK_TYPES = %w[
+    development
+    meeting
+    research
+    planning
+    testing
+    documentation
+    review
+    debugging
+    deployment
+    support
+    training
+    other
+  ].freeze
   SOURCE_METADATA_KEYS = %w[tool skill mcp_server].freeze
   SOURCE_METADATA_MAX_LENGTH = 100
   PROOF_METADATA_MAX_KEYS = 20
@@ -49,12 +64,14 @@ class TimesheetEntry < ApplicationRecord
   before_validation :ensure_bill_status_is_not_billed, on: :create
   before_validation :ensure_billed_status_should_not_be_changed, on: :update
   before_validation :normalize_source_fields
+  before_validation :normalize_task_type
   before_validation :normalize_proof_metadata
   after_create { Rails.event.notify(TimesheetEntries::Created.new(self)) }
 
   validates :duration, :work_date, :bill_status, :review_status, presence: true
   validates :duration, numericality: { less_than_or_equal_to: 6000000, greater_than_or_equal_to: 0.0 }
   validates :source, inclusion: { in: SOURCES }
+  validates :task_type, inclusion: { in: TASK_TYPES }
   validates :proof_url, length: { maximum: 2000 }, allow_blank: true
   validate :validate_billable_project
   validate :validate_agent_belongs_to_workspace
@@ -83,6 +100,7 @@ class TimesheetEntry < ApplicationRecord
       client: project.client.name,
       duration:,
       note:,
+      task_type:,
       work_date:,
       bill_status:,
       review_status:,
@@ -188,6 +206,10 @@ class TimesheetEntry < ApplicationRecord
     def normalize_source_fields
       self.source_metadata = normalized_source_metadata
       self.source = inferred_source
+    end
+
+    def normalize_task_type
+      self.task_type = task_type.to_s.strip.downcase.presence || "development"
     end
 
     def normalize_proof_metadata

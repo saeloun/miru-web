@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_020000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -2746,6 +2746,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_020000) do
     t.integer "review_status", default: 0, null: false
     t.string "source", default: "manual", null: false
     t.jsonb "source_metadata", default: {}, null: false
+    t.string "task_type", default: "development", null: false
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
     t.date "work_date", null: false

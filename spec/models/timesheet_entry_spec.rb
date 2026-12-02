@@ -107,6 +107,7 @@ RSpec.describe TimesheetEntry, type: :model do
           client: timesheet_entry.project.client.name,
           duration: timesheet_entry.duration,
           note: timesheet_entry.note,
+          task_type: timesheet_entry.task_type,
           work_date: timesheet_entry.work_date,
           bill_status: timesheet_entry.bill_status,
           review_status: "not_required",
