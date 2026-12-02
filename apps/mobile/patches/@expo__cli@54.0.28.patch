@@ -1,0 +1,65 @@
+diff --git a/build/src/utils/npm.js b/build/src/utils/npm.js
+index 3b13756da35effb57a4364a176dbb59d8211ee3a..c349beb3014307034a36cb985281570079af92a3 100644
+--- a/build/src/utils/npm.js
++++ b/build/src/utils/npm.js
+@@ -80,13 +80,6 @@ function _tar() {
+     };
+     return data;
+ }
+-function _util() {
+-    const data = require("util");
+-    _util = function() {
+-        return data;
+-    };
+-    return data;
+-}
+ const _createFileTransform = require("./createFileTransform");
+ const _dir = require("./dir");
+ const _errors = require("./errors");
+@@ -155,8 +148,6 @@ async function getNpmUrlAsync(packageName) {
+     }
+     throw new _errors.CommandError('Expected results of `npm view ...` to be an array or string. Instead found: ' + results);
+ }
+-// @ts-ignore
+-const pipeline = (0, _util().promisify)(_stream().Stream.pipeline);
+ async function downloadAndExtractNpmModuleAsync(npmName, props) {
+     const url = await getNpmUrlAsync(npmName);
+     debug('Fetch from URL:', url);
+@@ -180,15 +171,27 @@ async function extractNpmTarballAsync(stream, props) {
+     const { cwd, strip, name, fileList = [], filter } = props;
+     await (0, _dir.ensureDirectoryAsync)(cwd);
+     const hash = _crypto().default.createHash(props.checksumAlgorithm ?? 'md5');
+-    const transformStream = new (_stream()).PassThrough();
+-    transformStream.on('data', (chunk)=>{
+-        hash.update(chunk);
+-    });
+-    await pipeline(stream, transformStream, (0, _tar().extract)({
+-        cwd,
+-        filter,
+-        onentry: (0, _createFileTransform.createEntryResolver)(name),
+-        strip: strip ?? 1
+-    }, fileList));
++    async function* hashedInput() {
++        for await (const chunk of stream.iterator({ destroyOnReturn: false })) {
++            hash.update(chunk);
++            yield chunk;
++        }
++    }
++    try {
++        await (0, _tar().extract)({
++            cwd,
++            input: hashedInput(),
++            filter,
++            onEntry: (0, _createFileTransform.createEntryResolver)(name),
++            strip: strip ?? 1
++        }, fileList);
++        // The checksum covers the whole stream, including bytes after the tar EOF.
++        for await (const chunk of stream) {
++            hash.update(chunk);
++        }
++    } catch (error) {
++        stream.destroy();
++        throw error;
++    }
+     return hash.digest('hex');
+ }
