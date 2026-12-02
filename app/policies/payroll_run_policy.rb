@@ -23,6 +23,7 @@ class PayrollRunPolicy < ApplicationPolicy
   alias_method :mercury_payments?, :show?
   alias_method :split_arrangements?, :show?
   alias_method :india_handoffs?, :show?
+  alias_method :razorpay_payouts?, :show?
   alias_method :profile_completion_requests?, :show?
 
   def create?
@@ -42,6 +43,10 @@ class PayrollRunPolicy < ApplicationPolicy
   end
 
   def manage_india_handoffs?
+    show? && roles.where(name: "owner").exists?
+  end
+
+  def manage_razorpay_payouts?
     show? && roles.where(name: "owner").exists?
   end
 

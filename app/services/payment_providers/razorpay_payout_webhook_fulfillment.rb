@@ -29,6 +29,7 @@ module PaymentProviders
 
     def process
       return unsupported_event_success unless STATUS_BY_EVENT.key?(event)
+      return process_salary if salary_payout
       return fail_with("Razorpay payout not found") if payout.blank?
       return fail_with("Razorpay webhook secret is not configured") if provider&.webhook_secret.blank?
       return fail_with("Invalid Razorpay webhook signature", :invalid_signature) unless valid_signature?
@@ -66,6 +67,59 @@ module PaymentProviders
 
       def payout
         @_payout ||= RazorpayPayout.find_by(external_id: payout_entity["id"].to_s)
+      end
+
+      def salary_payout
+        return if payout_entity["id"].blank?
+
+        @_salary_payout ||= PayrollRazorpayPayout.find_by(razorpay_payout_id: payout_entity["id"].to_s)
+      end
+
+      def process_salary
+        return fail_with("Razorpay webhook secret is not configured") if salary_provider&.webhook_secret.blank?
+        return fail_with("Invalid Razorpay webhook signature", :invalid_signature) unless salary_signature_valid?
+
+        salary_payout.with_lock do
+          status = salary_status
+          current = salary_payout.payout_status
+          if salary_transition_allowed?(current, status)
+            salary_payout.update!(
+              payout_status: status,
+              failure_code: status == "failed" ? failure_reason.to_s.first(200).presence : nil,
+              settled_at: status == "processed" ? (salary_payout.settled_at || Time.current) : salary_payout.settled_at
+            )
+          end
+        end
+        true
+      end
+
+      def salary_provider
+        salary_payout.company.payments_providers.find_by(name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true)
+      end
+
+      def salary_signature_valid?
+        return false if signature.blank?
+
+        PaymentProviders::RazorpayClient.new(provider: salary_provider).verify_webhook_signature(
+          payload:, signature:, webhook_secret: salary_provider.webhook_secret
+        )
+      end
+
+      def salary_status
+        mapped = STATUS_BY_EVENT.fetch(event) || status_from_payload
+        value = mapped.to_s
+        value = "processing" if value == "initiated"
+        value = "failed" if value == "rejected"
+        value if PayrollRazorpayPayout::PAYOUT_STATUSES.include?(value)
+      end
+
+      def salary_transition_allowed?(current, status)
+        return false if status.blank? || current == status || current == "reversed"
+        return status == "reversed" if current == "processed"
+        return false if %w[failed cancelled].include?(current)
+        return false if STATUS_RANK.key?(current) && STATUS_RANK.key?(status) && STATUS_RANK.fetch(status) <= STATUS_RANK.fetch(current)
+
+        true
       end
 
       def payout_entity

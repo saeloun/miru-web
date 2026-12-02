@@ -1,0 +1,284 @@
+import React, { useEffect, useRef, useState } from "react";
+
+import { RazorpaySalary as SalaryReview, payrollApi } from "./api";
+import { errorMessage } from "./paymentLabels";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Card, CardContent, CardHeader } from "../ui/card";
+
+const rupees = (minor: number | null | undefined) =>
+  typeof minor === "number" ? `₹${(minor / 100).toFixed(2)}` : "—";
+
+const issueLabel = (code: string) =>
+  ({
+    razorpay_writes_disabled:
+      "Set MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT to test or live, matching the Razorpay key, before checking or paying.",
+    razorpayx_not_configured:
+      "Save a RazorpayX API key id and secret in Payment settings.",
+    razorpay_key_environment_unknown:
+      "The Razorpay key must start with rzp_test_ or rzp_live_.",
+    razorpayx_account_missing:
+      "Enter the RazorpayX current-account number in Payment settings.",
+    bank_not_validated:
+      "Check this bank account with RazorpayX before sending salary.",
+    bank_validation_pending:
+      "RazorpayX has not finished checking this account. Refresh in a moment.",
+    bank_account_invalid:
+      "RazorpayX does not accept this account. Correct the bank profile before paying.",
+    bank_validation_failed:
+      "RazorpayX could not check this account. Refresh or try the check again.",
+    bank_name_needs_review:
+      "The bank's registered name differs from the profile. Confirm it before paying.",
+    bank_name_not_pending_review:
+      "This name is not waiting for confirmation. Refresh the salary list.",
+    bank_details_changed:
+      "The bank profile changed. Check the account again before paying.",
+    bank_details_changed_after_payout:
+      "A RazorpayX payout already started for the previous bank details. Do not send another.",
+    bank_already_paid: "A RazorpayX payout already exists for this person.",
+    razorpay_salary_activity:
+      "A RazorpayX salary payout is in progress. Wait for it to finish or fail before sending another payment.",
+    approved_amount_changed:
+      "The approved amount changed. Check the account again on the current revision.",
+    bank_validation_not_active:
+      "Confirm the account only after RazorpayX reports it active.",
+    run_not_approved:
+      "Both assigned reviewers must approve the current revision before paying.",
+    funding_not_india: "This consultant is not funded from the India account.",
+    bank_profile_incomplete:
+      "Complete the consultant's India bank profile before checking the account.",
+  }[code] || code.replace(/_/g, " "));
+
+const RazorpaySalaryPanel = ({
+  companyId,
+  runId,
+}: {
+  companyId: string;
+  runId: string;
+}) => {
+  const [data, setData] = useState<SalaryReview | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const generation = useRef(0);
+
+  useEffect(() => {
+    const controller = new window.AbortController();
+    const currentGeneration = ++generation.current;
+    payrollApi
+      .razorpaySalary(runId, companyId, controller.signal)
+      .then(response => {
+        if (
+          !controller.signal.aborted &&
+          generation.current === currentGeneration
+        ) {
+          setData(response.data.razorpay_salary);
+          setLoadError("");
+        }
+      })
+      .catch(reason => {
+        if (
+          !controller.signal.aborted &&
+          generation.current === currentGeneration
+        ) {
+          setLoadError(errorMessage(reason, issueLabel));
+        }
+      });
+
+    return () => controller.abort();
+  }, [companyId, runId, refresh]);
+
+  const perform = async (
+    action: () => Promise<{ data: { razorpay_salary: SalaryReview } }>
+  ) => {
+    generation.current += 1;
+    setBusy(true);
+    setActionError("");
+    setNotice("");
+    try {
+      const response = await action();
+      setData(response.data.razorpay_salary);
+      setNotice("RazorpayX salary status updated.");
+    } catch (reason) {
+      setActionError(errorMessage(reason, issueLabel));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card role="region" aria-label="RazorpayX salary">
+      <CardHeader>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold">Salary via RazorpayX</h2>
+            <p className="text-sm text-muted-foreground">
+              India consultant net pay is sent by NEFT after RazorpayX confirms
+              the bank account. Invoice collection is unchanged.
+            </p>
+          </div>
+          <Badge variant="outline">
+            {data?.writes_enabled
+              ? `Writes on · ${data.environment}`
+              : "Writes off"}
+          </Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {loadError && <p className="text-sm text-destructive">{loadError}</p>}
+        {actionError && (
+          <p className="text-sm text-destructive">{actionError}</p>
+        )}
+        {notice && <p className="text-sm">{notice}</p>}
+        {data && !data.source_account_configured && (
+          <p className="text-sm">
+            Add the RazorpayX account number and API keys in Payment settings
+            before checking accounts.
+          </p>
+        )}
+        {data && data.lines.length === 0 && (
+          <p className="text-sm">
+            No approved India consultant lines on this run.
+          </p>
+        )}
+        {data?.lines.map(line => {
+          const payout = line.payout;
+          const blocked = line.blockers.length > 0;
+
+          return (
+            <div
+              key={line.employment_id}
+              className="rounded-md border p-3 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-medium">{line.name}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {rupees(payout?.amount_minor ?? line.amount_minor)} ·{" "}
+                    {line.account_mask || "No account"}
+                  </p>
+                </div>
+                <Badge variant="outline">
+                  {payout
+                    ? `${payout.validation_status} · ${payout.payout_status}`
+                    : "Not checked"}
+                </Badge>
+              </div>
+              {payout?.registered_name && (
+                <p className="text-sm">
+                  Bank registered name: {payout.registered_name}
+                </p>
+              )}
+              {payout?.failure_code && (
+                <p className="text-sm text-destructive">
+                  {payout.failure_code}
+                </p>
+              )}
+              {blocked && (
+                <p className="text-sm text-destructive">
+                  {line.blockers.map(code => issueLabel(code)).join(" ")}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={
+                    busy ||
+                    blocked ||
+                    !data?.revision_digest ||
+                    (payout?.validation_status === "active" &&
+                      !["failed", "cancelled", "reversed"].includes(
+                        payout.payout_status
+                      ))
+                  }
+                  onClick={() =>
+                    perform(() =>
+                      payrollApi.validateRazorpayAccount(runId, companyId, {
+                        employment_id: line.employment_id,
+                        expected_digest: data?.revision_digest,
+                      })
+                    )
+                  }
+                >
+                  Check account
+                </Button>
+                {payout?.name_match === "review" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      perform(() =>
+                        payrollApi.razorpayPayoutAction(
+                          runId,
+                          payout.id,
+                          "confirm_name",
+                          companyId,
+                          { expected_digest: data?.revision_digest }
+                        )
+                      )
+                    }
+                  >
+                    Confirm registered name
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  disabled={
+                    busy ||
+                    !payout ||
+                    payout.validation_status !== "active" ||
+                    payout.name_match !== "matched" ||
+                    payout.payout_status !== "unsent"
+                  }
+                  onClick={() =>
+                    perform(() =>
+                      payrollApi.razorpayPayoutAction(
+                        runId,
+                        payout!.id,
+                        "submit",
+                        companyId,
+                        {
+                          expected_digest: data?.revision_digest,
+                        }
+                      )
+                    )
+                  }
+                >
+                  Pay with RazorpayX
+                </Button>
+                {payout && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      perform(() =>
+                        payrollApi.razorpayPayoutAction(
+                          runId,
+                          payout.id,
+                          "refresh",
+                          companyId,
+                          {
+                            expected_digest: data?.revision_digest,
+                          }
+                        )
+                      )
+                    }
+                  >
+                    Refresh
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </CardContent>
+    </Card>
+  );
+};
+
+export default RazorpaySalaryPanel;

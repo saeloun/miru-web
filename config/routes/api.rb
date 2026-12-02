@@ -477,6 +477,16 @@ namespace :api, defaults: { format: "json" } do
           post :resolve_shortfall
         end
       end
+      resources :razorpay_payouts, only: [:index], controller: "payroll_razorpay_payouts" do
+        collection do
+          post :validate_account
+        end
+        member do
+          post :confirm_name
+          post :submit
+          post :refresh
+        end
+      end
       resources :india_handoffs, only: [:index, :create], controller: "payroll_india_handoffs" do
         member do
           post :retry_delivery

@@ -120,7 +120,8 @@ module Payroll
     def original_bank_activity?(run, recovery)
       original = { company_id: run.company_id, payroll_run_id: run.id, employment_id: recovery.employment_id,
                    payroll_revision_id: recovery.payroll_revision_id }
-      PayrollIndiaHandoff.active.where(original).exists? ||
+      PayrollRazorpayPayout.bank_activity.where(original).exists? ||
+        PayrollIndiaHandoff.active.where(original).exists? ||
         PayrollPaymentInstruction.open_slot.where(original).where.not(submission_state: "prepared").any?(&:intact?)
     end
     private_class_method :original_bank_activity?
@@ -141,9 +142,17 @@ module Payroll
         handoff.payroll_india_credits.sum(:amount_minor) >= handoff.entitlement_minor &&
           handoff.payroll_india_deliveries.where(state: "sent").exists? && handoff.line_digest == IndiaHandoff.line_digest(line)
       end
-      india || PayrollPaymentGroup.where(payroll_run: run, employment_id: recovery.employment_id).any? do |group|
+      india || PayrollRazorpayPayout.bank_activity.where(payroll_run: run, employment_id: recovery.employment_id,
+        payroll_revision_id: recovery.payroll_revision_id, payout_status: "processed").any? do |payout|
+          line && payout.amount_minor == line.dig("amounts", "net_minor") &&
+            IndiaHandoff.line_digest(line) == IndiaHandoff.line_digest(payout_source_line(payout))
+        end || PayrollPaymentGroup.where(payroll_run: run, employment_id: recovery.employment_id).any? do |group|
         group_confirms_credit?(group, recovery, line)
       end
+    end
+
+    def payout_source_line(payout)
+      payout.payroll_revision.payroll_payload.fetch("lines").find { |entry| entry["employment_id"] == payout.employment_id }
     end
 
     def group_confirms_credit?(group, recovery, line)
