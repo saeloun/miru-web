@@ -55,4 +55,14 @@ RSpec.describe "Pro feature sidebar and page title navigation", type: :system, j
     expect(desktop_sidebar).to have_css("a.text-primary", text: "Reports")
     expect(desktop_sidebar).not_to have_css("a.text-primary", text: "Analytics")
   end
+
+  it "preserves Reports title, banner, and active sidebar link on direct load" do
+    visit "/settings/billing?feature=reports"
+    expect(page).to have_current_path("/settings/billing?feature=reports")
+    expect(page).to have_css("header h1", text: "Reports")
+    expect(page).to have_text("Reports is a Pro feature")
+    expect(desktop_sidebar).to have_css("a.text-primary", text: "Reports")
+    expect(desktop_sidebar).not_to have_css("a.text-primary", text: "Analytics")
+    expect(desktop_sidebar).not_to have_css("a.text-primary", text: "Billing")
+  end
 end
