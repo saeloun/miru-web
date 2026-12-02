@@ -171,6 +171,8 @@ const SalarySlipArchive = () => {
     }
   };
 
+  const deletingSlip = confirmation?.action === "delete";
+
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-4 md:p-8">
       <header>
@@ -552,16 +554,13 @@ const SalarySlipArchive = () => {
             </Button>
             <Button
               disabled={busy}
-              variant={
-                confirmation?.action === "delete" ? "destructive" : "default"
+              variant={deletingSlip ? "destructive" : "default"}
+              className={
+                deletingSlip ? "bg-red-600 hover:bg-red-700" : undefined
               }
               onClick={changeStatus}
             >
-              {t(
-                confirmation?.action === "delete"
-                  ? "salarySlips.delete"
-                  : "confirm"
-              )}
+              {t(deletingSlip ? "salarySlips.delete" : "confirm")}
             </Button>
           </div>
         </DialogContent>
