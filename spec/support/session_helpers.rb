@@ -21,9 +21,16 @@ module SessionHelpers
     role = user.roles.where(resource: company).pick(:name)
     response = nil
 
-    2.times do
+    2.times do |attempt|
       load_login_page
-      response = login_via_api(user)
+      begin
+        response = login_via_api(user)
+      rescue Ferrum::ScriptTimeoutError
+        raise unless attempt.zero?
+
+        page.driver.browser.reset
+        next
+      end
       break if response["ok"]
 
       ensure_user_setup(user)
