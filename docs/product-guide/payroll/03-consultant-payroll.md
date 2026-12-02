@@ -245,10 +245,11 @@ The bank approver must also differ from the Mercury API token creator. These are
 separate approvals: approving in Miru does not release money from Mercury.
 
 Mercury's [dashboard instructions for international wires](https://support.mercury.com/hc/en-us/articles/40403130699028-Sending-international-payments)
-require a principal above $5. Confirm the minimum for the company's USD-to-India
-wire through the [Request Send Money API](https://docs.mercury.com/reference/requestsendmoney)
-before approving a live test amount. Review the USD principal, applicable fee, and
-total company debit. Mercury publishes a [$15 OUR fee for eligible USD wires](https://support.mercury.com/hc/en-us/articles/28773111244436-Covering-recipient-fees-for-USD-international-wires).
+require a principal above $5. Before approving a live test amount, ask
+[Mercury support](https://support.mercury.com/hc/en-us/articles/31501481890708-Contacting-our-Support-Team)
+to confirm the minimum for USD-to-India API wires on the company's account.
+Review the USD principal, applicable fee, and total company debit. Mercury
+publishes a [$15 OUR fee for eligible USD wires](https://support.mercury.com/hc/en-us/articles/28773111244436-Covering-recipient-fees-for-USD-international-wires).
 Confirm the account's fee and any receiving-bank charges before submission.
 
 Miru derives the USD principal from the approved INR payable. Keep contractual
