@@ -43,8 +43,9 @@ Keep this file short. Treat it as a router for repo-specific rules.
 
 ## Agent swarm for releases and larger fixes
 
-- Spawn subagents early when work can run independently. For a release, split the open work into shippable batches and run implementation, review, and CI or smoke-test preparation in parallel wherever they have independent inputs.
-- Prefer the signed-in AGY/Neon plugin for bounded implementation and Claude Code for independent review or a separate fix. Use Kimi for read-only tracing, test gaps, and parallel review. Use an existing GLM coding-plan route or local Qwen/Inkling for another independent task. Use available slots and included quotas on this machine. If a provider stalls, hand off that task once its writer is idle. Never enable paid overage or share secrets or customer data with workers.
+- At the start of a release batch, identify what blocks the next production deploy. Start separate implementation, independent review, and CI or deploy-readiness lanes as soon as their inputs are available. While hosted checks run, use free slots for the next release blocker.
+- Use signed-in AGY/Neon for the first bounded implementation, Claude Code for independent review or a separate fix, Kimi for read-only tracing and test gaps, and the configured GLM coding-plan route for another independent task. Use local Qwen or Inkling when a subscription is unavailable or a task fits local compute. Use included quotas only. Keep secrets and customer data out of worker prompts.
+- Give a stalled task to an available provider once the original writer is idle and its partial changes have been inspected. Keep the other lanes moving while that handoff happens.
 - Assign each worker a base SHA, owned files or read scope, focused checks, and a time limit. Give every writing worker its own linked worktree and isolate test resources that can collide. Follow `~/.codex/docs/coding-agents.md` for installed routes and restrictions.
 - Codex integrates the patches, verifies the current head, and owns merges, deploys, and production smoke checks. Keep shippable batches moving as they pass their checks while other workers resolve unrelated blockers.
 
