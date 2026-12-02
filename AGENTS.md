@@ -41,6 +41,13 @@ Keep this file short. Treat it as a router for repo-specific rules.
 - Before non-trivial planning, review, or bug work, query gbrain for relevant Miru/HaulHub/review history when it is available; if gbrain is unhealthy, continue with local repo evidence and say so plainly.
 - Do not paste secrets or private raw dumps into prompts. Prefer `gbrain query`, `gbrain search`, `gbrain capture`, or source-backed summaries over loading large private corpora directly.
 
+## Agent swarm for releases and larger fixes
+
+- Spawn subagents early when work can run independently. For a release, split the open work into shippable batches and run implementation, review, and CI or smoke-test preparation in parallel wherever they have independent inputs.
+- Prefer the signed-in AGY/Neon plugin for bounded implementation and Claude Code for independent review or a separate fix. Use Kimi for read-only tracing, test gaps, and parallel review. Use an existing GLM coding-plan route or local Qwen/Inkling for another independent task. Use available slots and included quotas on this machine. If a provider stalls, hand off that task once its writer is idle. Never enable paid overage or share secrets or customer data with workers.
+- Assign each worker a base SHA, owned files or read scope, focused checks, and a time limit. Give every writing worker its own linked worktree and isolate test resources that can collide. Follow `~/.codex/docs/coding-agents.md` for installed routes and restrictions.
+- Codex integrates the patches, verifies the current head, and owns merges, deploys, and production smoke checks. Keep shippable batches moving as they pass their checks while other workers resolve unrelated blockers.
+
 ## Local Development
 
 - Primary local app URL: `http://127.0.0.1:3000`
