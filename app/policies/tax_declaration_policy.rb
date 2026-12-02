@@ -2,7 +2,8 @@
 
 class TaxDeclarationPolicy < ApplicationPolicy
   def index?
-    SalarySlipPolicy.new(user, SalarySlip).index?
+    SalarySlipPolicy.new(user, SalarySlip).index? &&
+      User.kept.exists?(id: user.id, current_workspace_id: user.current_workspace_id)
   end
   alias_method :create?, :index?
 
