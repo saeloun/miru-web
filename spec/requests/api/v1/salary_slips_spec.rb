@@ -444,4 +444,18 @@ RSpec.describe "Salary slips", type: :request do
       expect(response.headers["Cache-Control"]).to include("private", "no-store")
     end
   end
+
+  it "allows admins to delete salary slips in their workspace and blocks employees" do
+    slip = imported_slip
+    sign_in employee
+    delete "/api/v1/salary_slips/#{slip.id}"
+    expect(response).to have_http_status(:forbidden)
+    expect(SalarySlip.exists?(slip.id)).to be(true)
+
+    sign_in admin
+    delete "/api/v1/salary_slips/#{slip.id}"
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include("deleted" => true, "id" => slip.id)
+    expect(SalarySlip.exists?(slip.id)).to be(false)
+  end
 end

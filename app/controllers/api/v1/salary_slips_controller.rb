@@ -3,7 +3,7 @@
 class Api::V1::SalarySlipsController < Api::V1::ApplicationController
   include ActionController::RequestForgeryProtection
   self.allow_forgery_protection = ActionController::Base.allow_forgery_protection
-  protect_from_forgery with: :exception, only: [:create, :publish, :withdraw, :email], unless: :token_authenticated_request?
+  protect_from_forgery with: :exception, only: [:create, :destroy, :publish, :withdraw, :email], unless: :token_authenticated_request?
   before_action -> { response.headers["Cache-Control"] = "private, no-store" }
 
   def index
@@ -61,6 +61,13 @@ class Api::V1::SalarySlipsController < Api::V1::ApplicationController
     authorize slip
     slip.withdraw!(actor: current_user)
     render json: { salary_slip: details(slip) }
+  end
+
+  def destroy
+    slip = find_slip
+    authorize slip
+    slip.destroy!
+    render json: { deleted: true, id: slip.id }
   end
 
   def download

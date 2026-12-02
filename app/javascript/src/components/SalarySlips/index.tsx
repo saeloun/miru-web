@@ -51,7 +51,7 @@ const SalarySlipArchive = () => {
   const [error, setError] = useState("");
   const [confirmation, setConfirmation] = useState<{
     slip: Slip;
-    action: "publish" | "withdraw" | "email";
+    action: "publish" | "withdraw" | "email" | "delete";
     companyId?: number;
   } | null>(null);
 
@@ -113,15 +113,20 @@ const SalarySlipArchive = () => {
     setBusy(true);
     setError("");
     try {
-      await Api.post(
-        `/salary_slips/${confirmation.slip.id}/${confirmation.action}`,
-        confirmation.action === "email"
-          ? {
-              company_id: confirmation.companyId,
-              expected_recipient_email: confirmation.slip.employee_email,
-            }
-          : undefined
-      );
+      if (confirmation.action === "delete") {
+        await Api.delete(`/salary_slips/${confirmation.slip.id}`);
+      } else {
+        await Api.post(
+          `/salary_slips/${confirmation.slip.id}/${confirmation.action}`,
+          confirmation.action === "email"
+            ? {
+                company_id: confirmation.companyId,
+                expected_recipient_email: confirmation.slip.employee_email,
+              }
+            : undefined
+        );
+      }
+
       if (confirmation.action === "email") {
         setNotice(t("salarySlips.emailQueued"));
       } else {
@@ -441,6 +446,20 @@ const SalarySlipArchive = () => {
                             {t("salarySlips.email")}
                           </Button>
                         )}
+                      {archive.can_manage && (
+                        <Button
+                          disabled={busy}
+                          size="sm"
+                          variant="destructive"
+                          onClick={event => {
+                            dialogFocus.remember(event);
+                            setError("");
+                            setConfirmation({ slip, action: "delete" });
+                          }}
+                        >
+                          {t("delete")}
+                        </Button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -503,6 +522,8 @@ const SalarySlipArchive = () => {
                 ? "salarySlips.emailHelp"
                 : confirmation?.action === "withdraw"
                 ? "salarySlips.withdrawHelp"
+                : confirmation?.action === "delete"
+                ? "salarySlips.deleteHelp"
                 : "salarySlips.publishHelp"
             )}
           </p>
