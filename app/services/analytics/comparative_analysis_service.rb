@@ -101,7 +101,7 @@ module Analytics
       def expenses_for(range)
         company.expenses.kept.where(date: range)
           .yield_self { |scope| project_ids.present? ? scope.where(project_id: project_ids) : scope }
-          .sum(:amount).to_f.round(2)
+          .base_currency_total(company.base_currency).to_f.round(2)
       end
 
       def compare_metric(current_value, previous_value)

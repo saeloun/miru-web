@@ -70,6 +70,10 @@ module Reports
         )
       end
 
+      def expense_amounts
+        @expense_amounts ||= paid_expenses.group(:id).base_currency_total(company.base_currency)
+      end
+
       def money_in_total
         @money_in_total ||= payments.sum(Arel.sql(amount_sql)).to_f.round(2)
       end
@@ -79,11 +83,11 @@ module Reports
       end
 
       def money_out_total
-        @money_out_total ||= paid_expenses.sum(:amount).to_f.round(2)
+        @money_out_total ||= paid_expenses.base_currency_total(company.base_currency).to_f.round(2)
       end
 
       def previous_money_out_total
-        @previous_money_out_total ||= previous_paid_expenses.sum(:amount).to_f.round(2)
+        @previous_money_out_total ||= previous_paid_expenses.base_currency_total(company.base_currency).to_f.round(2)
       end
 
       def net_change
@@ -110,7 +114,7 @@ module Reports
         @top_money_out_sources ||= begin
           grouped = paid_expenses.each_with_object(Hash.new(0.0)) do |expense, buckets|
             label = expense.display_vendor_name.presence || expense.display_category_name.presence || "Other expenses"
-            buckets[label] += expense.amount.to_f
+            buckets[label] += expense_amounts.fetch(expense.id).to_f
           end
 
           summarize_sources(
@@ -133,7 +137,7 @@ module Reports
       def trend_points
         payment_totals = payments.group(:transaction_date).sum(Arel.sql(amount_sql)).transform_values(&:to_f)
         expense_totals = paid_expenses.each_with_object(Hash.new(0.0)) do |expense, totals|
-          totals[expense.paid_at.to_date] += expense.amount.to_f
+          totals[expense.paid_at.to_date] += expense_amounts.fetch(expense.id).to_f
         end
 
         running_total = 0.0

@@ -51,5 +51,21 @@ RSpec.describe Analytics::ExpenseTrendAnalyzer do
       expect(result[:summary][:total_expenses]).to eq(200.0)
       expect(result[:project_trends].pluck(:name)).to eq(["Beta Project"])
     end
+
+    it "converts foreign currency expenses before totalling and detecting anomalies" do
+      allow(CurrencyConversionService).to receive(:get_exchange_rate).and_return(0.0125)
+      [Date.new(2026, 1, 10), Date.new(2026, 3, 10)].each do |date|
+        create(
+          :expense, company:, expense_category: software_category, category_name: nil, project: project_beta,
+          date:, amount: 16_000, currency: "INR")
+      end
+
+      result = described_class.new(company:, from:, to:, project_ids: [project_beta.id]).process
+
+      expect(result[:summary]).to include(total_expenses: 600.0, anomaly_count: 0)
+      expect(result[:category_trends].first).to include(name: "Software", total_amount: 600.0)
+      expect(result[:category_trends].first[:monthly_totals].pluck(:amount)).to eq([200.0, 200.0, 200.0])
+      expect(result[:project_trends].first).to include(name: "Beta Project", total_amount: 600.0)
+    end
   end
 end
