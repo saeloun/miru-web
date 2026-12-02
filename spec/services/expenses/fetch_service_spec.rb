@@ -52,7 +52,21 @@ RSpec.describe Expenses::FetchService do
 
       result = described_class.new(company, admin, {}).process
 
-      expect(result[:summary]).to eq(base_currency: "USD", total_amount: 150, business_amount: 100, personal_amount: 50)
+      expect(result[:summary]).to include(base_currency: "USD", total_amount: 150, business_amount: 100, personal_amount: 50)
+    end
+
+    it "counts only expenses recorded in the current month for this_month_count" do
+      travel_to Time.zone.local(2026, 12, 15, 12, 0, 0) do
+        admin_expense.update!(date: Date.new(2026, 12, 15))
+        employee_expense.update!(date: Date.new(2026, 12, 1))
+        create(:expense, company:, user: admin, date: Date.new(2026, 11, 30))
+        create(:expense, company:, user: admin, date: Date.new(2027, 1, 1))
+
+        result = described_class.new(company, admin, {}).process
+
+        expect(result[:summary][:this_month_count]).to eq(2)
+        expect(result[:pagination_details][:total]).to eq(4)
+      end
     end
 
     it "applies the expense type filter" do

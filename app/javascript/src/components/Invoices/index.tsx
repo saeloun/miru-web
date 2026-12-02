@@ -93,6 +93,10 @@ const InvoicesPage: React.FC<InvoicesPageProps> = ({
     if (err.response?.data?.errors) {
       const errors = err.response.data.errors;
 
+      if (typeof errors === "string") {
+        return errors;
+      }
+
       return Array.isArray(errors)
         ? errors.join(", ")
         : Object.values(errors).flat().join(", ");
@@ -325,9 +329,12 @@ const InvoicesPage: React.FC<InvoicesPageProps> = ({
         toast.error(err.response.data.error);
       } else if (err.response?.data?.errors) {
         const errors = err.response.data.errors;
-        const errorMessage = Array.isArray(errors)
-          ? errors.join(", ")
-          : Object.values(errors).flat().join(", ");
+        const errorMessage =
+          typeof errors === "string"
+            ? errors
+            : Array.isArray(errors)
+            ? errors.join(", ")
+            : Object.values(errors).flat().join(", ");
         toast.error(errorMessage);
       } else if (err.message) {
         toast.error(err.message);

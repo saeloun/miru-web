@@ -168,14 +168,13 @@ RSpec.describe "Tax declarations", type: :request do
     Sentry.clone_hub_to_current_thread
   end
 
-  [:resigned, :future_joining, :missing_joining].each do |membership_state|
+  [:resigned, :future_joining].each do |membership_state|
     it "denies #{membership_state} reviewers access to coworkers' tax evidence" do
       record = claim
       submit(record)
       attributes = case membership_state
                    when :resigned then { resigned_at: Date.yesterday }
                    when :future_joining then { joined_at: Date.tomorrow }
-                   when :missing_joining then { joined_at: nil }
       end
       admin_employment.update_columns(attributes)
       sign_in admin
@@ -191,6 +190,21 @@ RSpec.describe "Tax declarations", type: :request do
       expect(response).to have_http_status(:forbidden)
       expect(record.reload.status).to eq("submitted")
     end
+  end
+
+  it "allows active employees and admins without a joining date to use tax declarations" do
+    employment.update_columns(joined_at: nil)
+    admin_employment.update_columns(joined_at: nil)
+
+    sign_in employee
+    get "/api/v1/tax_declarations"
+    expect(response).to have_http_status(:ok)
+    create_claim
+    expect(response).to have_http_status(:created)
+
+    sign_in admin
+    get "/api/v1/tax_declarations"
+    expect(response).to have_http_status(:ok)
   end
 
   it "creates an own draft with private evidence and decimal INR amounts without trusting owner/state parameters" do

@@ -2,12 +2,13 @@
 
 class TaxDeclarationPolicy < ApplicationPolicy
   def index?
-    SalarySlipPolicy.new(user, SalarySlip).index? && PayrollRunPolicy.new(user, PayrollRun).active_member?
+    SalarySlipPolicy.new(user, SalarySlip).index? &&
+      User.kept.exists?(id: user.id, current_workspace_id: user.current_workspace_id)
   end
   alias_method :create?, :index?
 
   def estimate?
-    index? && Payroll::Entitlement.enabled?(user.current_workspace_id)
+    index? && PayrollRunPolicy.new(user, PayrollRun).active_member? && Payroll::Entitlement.enabled?(user.current_workspace_id)
   end
 
   def manage?

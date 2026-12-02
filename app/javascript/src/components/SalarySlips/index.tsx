@@ -14,7 +14,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 
 type Slip = {
   id: number;
@@ -51,7 +57,7 @@ const SalarySlipArchive = () => {
   const [error, setError] = useState("");
   const [confirmation, setConfirmation] = useState<{
     slip: Slip;
-    action: "publish" | "withdraw" | "email";
+    action: "publish" | "withdraw" | "email" | "delete";
     companyId?: number;
   } | null>(null);
 
@@ -113,15 +119,20 @@ const SalarySlipArchive = () => {
     setBusy(true);
     setError("");
     try {
-      await Api.post(
-        `/salary_slips/${confirmation.slip.id}/${confirmation.action}`,
-        confirmation.action === "email"
-          ? {
-              company_id: confirmation.companyId,
-              expected_recipient_email: confirmation.slip.employee_email,
-            }
-          : undefined
-      );
+      if (confirmation.action === "delete") {
+        await Api.delete(`/salary_slips/${confirmation.slip.id}`);
+      } else {
+        await Api.post(
+          `/salary_slips/${confirmation.slip.id}/${confirmation.action}`,
+          confirmation.action === "email"
+            ? {
+                company_id: confirmation.companyId,
+                expected_recipient_email: confirmation.slip.employee_email,
+              }
+            : undefined
+        );
+      }
+
       if (confirmation.action === "email") {
         setNotice(t("salarySlips.emailQueued"));
       } else {
@@ -159,6 +170,8 @@ const SalarySlipArchive = () => {
       setBusy(false);
     }
   };
+
+  const deletingSlip = confirmation?.action === "delete";
 
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-4 md:p-8">
@@ -441,6 +454,20 @@ const SalarySlipArchive = () => {
                             {t("salarySlips.email")}
                           </Button>
                         )}
+                      {archive.can_manage && (
+                        <Button
+                          disabled={busy}
+                          size="sm"
+                          variant="destructive"
+                          onClick={event => {
+                            dialogFocus.remember(event);
+                            setError("");
+                            setConfirmation({ slip, action: "delete" });
+                          }}
+                        >
+                          {t("delete")}
+                        </Button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -492,20 +519,31 @@ const SalarySlipArchive = () => {
             {confirmation?.slip.employee_name} ·{" "}
             {confirmation?.slip.pay_month.slice(0, 7)}
           </p>
+          {confirmation?.action === "delete" && (
+            <div className="min-w-0 space-y-1 break-words text-sm">
+              <p className="font-medium">{confirmation.slip.filename}</p>
+              <p className="text-muted-foreground">
+                {confirmation.slip.source} ·{" "}
+                {t(`salarySlips.${confirmation.slip.status}`)}
+              </p>
+            </div>
+          )}
           {confirmation?.action === "email" && (
             <p className="break-all text-sm">
               {confirmation.slip.employee_email}
             </p>
           )}
-          <p className="text-sm text-muted-foreground">
+          <DialogDescription>
             {t(
               confirmation?.action === "email"
                 ? "salarySlips.emailHelp"
                 : confirmation?.action === "withdraw"
                 ? "salarySlips.withdrawHelp"
+                : confirmation?.action === "delete"
+                ? "salarySlips.deleteHelp"
                 : "salarySlips.publishHelp"
             )}
-          </p>
+          </DialogDescription>
           <div className="flex justify-end gap-2">
             <Button
               disabled={busy}
@@ -514,8 +552,15 @@ const SalarySlipArchive = () => {
             >
               {t("cancel")}
             </Button>
-            <Button disabled={busy} onClick={changeStatus}>
-              {t("confirm")}
+            <Button
+              disabled={busy}
+              variant={deletingSlip ? "destructive" : "default"}
+              className={
+                deletingSlip ? "bg-red-600 hover:bg-red-700" : undefined
+              }
+              onClick={changeStatus}
+            >
+              {t(deletingSlip ? "salarySlips.delete" : "confirm")}
             </Button>
           </div>
         </DialogContent>

@@ -33,9 +33,11 @@ class Api::V1::Invoices::AnalyticsController < Api::V1::ApplicationController
     invoices.each do |invoice|
       month_key = invoice.issue_date.strftime("%b %Y")
       if monthly_data[month_key]
-        amount = invoice.base_currency_amount.to_f > 0 ? invoice.base_currency_amount.to_f : invoice.amount.to_f
-        monthly_data[month_key][:revenue] += amount
         monthly_data[month_key][:invoice_count] += 1
+        if invoice.paid?
+          amount = invoice.base_currency_amount.to_f > 0 ? invoice.base_currency_amount.to_f : invoice.amount.to_f
+          monthly_data[month_key][:revenue] += amount
+        end
       end
     end
 
