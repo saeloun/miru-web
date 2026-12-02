@@ -122,6 +122,49 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     end
   end
 
+  it "lets assigned Accounts confirm a processed Razorpay payout from actual bank credit" do
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    payout = PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: @revision, employment:,
+      consultant_compensation: employment.consultant_compensations.find_by!(payment_source: "india"),
+      prepared_by: owner, submitted_by: owner, submitted_at: 30.minutes.ago, settled_at: 10.minutes.ago,
+      amount_minor: 6_300_025, bank_details_digest: synthetic_india_bank_digest, account_mask: "••••9012",
+      idempotency_key: SecureRandom.uuid, razorpay_payout_id: "pout_synthetic", validated_fund_account_id: "fa_synthetic",
+      source_context_digest: PayrollRazorpayPayout.source_digest(provider), validation_status: "active", name_match: "matched",
+      payout_status: "processed")
+    reference = "SYNTHETIC-NEFT-CREDIT-001"
+
+    sign_in owner
+    with_forgery_protection do
+      visit "/payroll/#{run.id}"
+      within("[aria-label='RazorpayX salary']") do
+        expect(page).to have_text("Waiting for Accounts to confirm beneficiary credit.")
+        expect(page).to have_no_button("Record confirmed credit")
+        screenshot("razorpay-awaiting-credit-desktop")
+      end
+      expect(claim.reload).to be_approved
+
+      sign_in accounts
+      page.driver.resize(390, 1000)
+      visit "/payroll/#{run.id}"
+      within("[aria-label='RazorpayX salary']") do
+        expect(page).to have_no_button("Pay with RazorpayX")
+        fill_in "Actual INR credit", with: "63000.25"
+        fill_in "Credit date", with: "2026-12-05"
+        fill_in "Bank transaction reference", with: reference
+        click_button "Record confirmed credit"
+        expect(page).to have_css("[role='status']", text: "Beneficiary credit confirmed and payroll items settled.")
+        expect(page).to have_no_text(reference)
+        expect(page).to have_no_button("Record confirmed credit")
+        screenshot("razorpay-confirmed-credit-mobile")
+      end
+      expect(PayrollIndiaCredit.where(payroll_razorpay_payout_id: payout.id).sole.actor).to eq(accounts)
+      expect(claim.reload).to be_paid
+      expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth + 1")).to be(true)
+      expect(a_request(:any, /razorpay/)).not_to have_been_made
+    end
+  end
+
   it "lets accounts resolve an unknown email before the owner retries just the unsent attempt" do
     handoff = Payroll::IndiaHandoff.new(run).create!(actor: owner, employment_id: employment.id,
       expected_digest: @revision.digest, accounts_email: mailbox, bank_confirmed: true, expected_bank_digest: synthetic_india_bank_digest)

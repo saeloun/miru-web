@@ -14,6 +14,7 @@ class PayrollRazorpayPayout < ApplicationRecord
   belongs_to :prepared_by, class_name: "User"
   belongs_to :submitted_by, class_name: "User", optional: true
   belongs_to :name_confirmed_by, class_name: "User", optional: true
+  has_one :bank_credit, class_name: "PayrollIndiaCredit", dependent: :restrict_with_exception
 
   attr_readonly :company_id, :payroll_run_id, :payroll_revision_id, :employment_id,
     :consultant_compensation_id, :prepared_by_id, :amount_minor, :bank_details_digest,
@@ -39,7 +40,11 @@ class PayrollRazorpayPayout < ApplicationRecord
     account_number = provider.payout_account_number.to_s
     return unless mode && account_number.match?(/\A\d{5,30}\z/)
 
-    Payroll::MercurySetup.digest(["razorpay_payout_source", provider.company_id, provider.id, mode, account_number])
+    key = ActiveRecord::Encryption.config.deterministic_key
+    return unless key.is_a?(String) && key.present?
+
+    payload = JSON.generate(["payroll_razorpay_payout_source:v1", provider.company_id, provider.id, mode, account_number])
+    OpenSSL::HMAC.hexdigest("SHA256", key, payload)
   end
 
   def source_matches?(provider)
@@ -56,6 +61,24 @@ class PayrollRazorpayPayout < ApplicationRecord
 
   def sent?
     submission_unknown? || razorpay_payout_id.present? || payout_status != "unsent"
+  end
+
+  def bank_credit_status
+    return "reversed_review" if payout_status == "reversed" && settled_at.present?
+    return unless payout_status == "processed"
+    return "confirmed" if credit_settled_at.present?
+
+    bank_credit ? "settlement_review" : "awaiting_confirmation"
+  end
+
+  def observe_provider_status!(external_id:, status:, failure_code:)
+    return unless provider_transition_allowed?(status)
+
+    update!(razorpay_payout_id: external_id, payout_status: status, failure_code:,
+      settled_at: status == "processed" ? (settled_at || Time.current) : settled_at)
+    if status == "reversed" && credit_settled_at.present?
+      Payroll::PtoRecovery.returned!(payroll_run, employment_id, payroll_revision_id:)
+    end
   end
 
   def submission_unknown?

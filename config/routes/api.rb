@@ -485,6 +485,7 @@ namespace :api, defaults: { format: "json" } do
           post :confirm_name
           post :submit
           post :refresh
+          post :record_credit
         end
       end
       resources :india_handoffs, only: [:index, :create], controller: "payroll_india_handoffs" do

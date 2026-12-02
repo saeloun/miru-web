@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_101600) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_101800) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -1653,7 +1653,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_101600) do
 
   create_table "payroll_india_credits", force: :cascade do |t|
     t.bigint "company_id", null: false
-    t.bigint "payroll_india_handoff_id", null: false
+    t.bigint "payroll_india_handoff_id"
     t.bigint "actor_id", null: false
     t.bigint "amount_minor", null: false
     t.date "credited_on", null: false
@@ -1661,11 +1661,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_101600) do
     t.string "reference_digest", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "payroll_razorpay_payout_id"
     t.index ["actor_id"], name: "index_payroll_india_credits_on_actor_id"
     t.index ["company_id", "reference_digest"], name: "payroll_india_credit_reference", unique: true
     t.index ["company_id"], name: "index_payroll_india_credits_on_company_id"
     t.index ["payroll_india_handoff_id"], name: "index_payroll_india_credits_on_payroll_india_handoff_id"
+    t.index ["payroll_razorpay_payout_id"], name: "payroll_india_credit_razorpay_payout", unique: true, where: "(payroll_razorpay_payout_id IS NOT NULL)"
     t.check_constraint "amount_minor > 0", name: "payroll_india_credit_positive"
+    t.check_constraint "num_nonnulls(payroll_india_handoff_id, payroll_razorpay_payout_id) = 1", name: "payroll_india_credit_one_source"
   end
 
   create_table "payroll_india_deliveries", force: :cascade do |t|
@@ -2065,6 +2068,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_101600) do
     t.datetime "updated_at", null: false
     t.string "source_context_digest"
     t.string "validated_fund_account_id"
+    t.datetime "credit_settled_at"
     t.index ["company_id"], name: "index_payroll_razorpay_payouts_on_company_id"
     t.index ["consultant_compensation_id"], name: "index_payroll_razorpay_payouts_on_consultant_compensation_id"
     t.index ["employment_id"], name: "index_payroll_razorpay_payouts_on_employment_id"
@@ -3129,6 +3133,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_101600) do
   add_foreign_key "payroll_expense_reservations", "payroll_runs"
   add_foreign_key "payroll_india_credits", "companies"
   add_foreign_key "payroll_india_credits", "payroll_india_handoffs"
+  add_foreign_key "payroll_india_credits", "payroll_razorpay_payouts"
   add_foreign_key "payroll_india_credits", "users", column: "actor_id"
   add_foreign_key "payroll_india_deliveries", "payroll_india_handoffs"
   add_foreign_key "payroll_india_deliveries", "users", column: "reviewed_by_id"

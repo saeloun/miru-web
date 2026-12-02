@@ -32,6 +32,14 @@ class Api::V1::PayrollRazorpayPayoutsController < Api::V1::PayrollBaseController
     render_review
   end
 
+  def record_credit
+    authorize @payroll_run, :record_razorpay_credit?
+    credit = params.expect(razorpay_credit: [:expected_digest, :amount, :credited_on, :reference])
+    Payroll::RazorpayCredit.new(@payroll_run).record!(actor: current_user, payout_id: params[:id],
+      expected_digest: credit[:expected_digest], amount: credit[:amount], credited_on: credit[:credited_on], reference: credit[:reference])
+    render_review
+  end
+
   private
 
     def workflow
@@ -39,6 +47,9 @@ class Api::V1::PayrollRazorpayPayoutsController < Api::V1::PayrollBaseController
     end
 
     def render_review
-      render json: { razorpay_salary: workflow.review }
+      permissions = policy(@payroll_run)
+      render json: { razorpay_salary: workflow.review.merge(permissions: {
+        manage: permissions.manage_razorpay_payouts?, record_credit: permissions.record_razorpay_credit?
+      }) }
     end
 end

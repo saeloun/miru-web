@@ -157,7 +157,10 @@ RSpec.describe PaymentProviders::RazorpayPayoutWebhookFulfillment do
 
     before do
       allow(PayrollRazorpayPayout).to receive(:find_by).with(razorpay_payout_id: "pout_salary").and_return(salary)
-      allow(salary).to receive(:with_lock).and_yield
+      run = instance_double(PayrollRun)
+      allow(run).to receive(:with_lock).and_yield
+      allow(salary).to receive(:payroll_run).and_return(run)
+      allow(salary).to receive(:lock!)
       allow(salary).to receive(:source_matches?).with(provider).and_return(true)
     end
 

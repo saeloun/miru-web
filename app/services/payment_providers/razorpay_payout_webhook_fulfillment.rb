@@ -88,19 +88,14 @@ module PaymentProviders
         return fail_with("Razorpay webhook secret is not configured") if salary_provider&.webhook_secret.blank?
         return fail_with("Invalid Razorpay webhook signature", :invalid_signature) unless salary_signature_valid?
 
-        salary_payout.with_lock do
+        salary_payout.payroll_run.with_lock do
+          salary_payout.lock!
           unless salary_identity_matches?
             return fail_with("Razorpay salary payout does not match the approved payment")
           end
           status = salary_status
-          if salary_payout.provider_transition_allowed?(status)
-            salary_payout.update!(
-              razorpay_payout_id: payout_entity["id"],
-              payout_status: status,
-              failure_code: status == "failed" ? failure_reason.to_s.first(200).presence : nil,
-              settled_at: status == "processed" ? (salary_payout.settled_at || Time.current) : salary_payout.settled_at
-            )
-          end
+          salary_payout.observe_provider_status!(external_id: payout_entity["id"], status:,
+            failure_code: status == "failed" ? failure_reason.to_s.first(200).presence : nil)
         end
         true
       end

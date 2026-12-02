@@ -92,15 +92,15 @@ module Payroll
         employment = Employment.find_by(id: line["employment_id"], company_id: @run.company_id)
         return unless employment
 
+        payout = open_payout(employment.id)
         prepared = IndiaHandoff.new(@run).preview(employment_id: employment.id)
-        return if prepared[:blockers].include?("funding_not_india")
+        return if prepared[:blockers].include?("funding_not_india") && !payout&.sent?
 
         details = IndiaReport.bank_details(employment)
-        payout = open_payout(employment.id)
         {
           "employment_id" => employment.id, "name" => employment.user.full_name,
           "amount_minor" => line.dig("amounts", "net_minor"),
-          "account_mask" => mask(details["bank_account_number"]),
+          "account_mask" => payout&.account_mask || mask(details["bank_account_number"]),
           "bank_digest" => head && IndiaReport.bank_complete?(details) ? MercurySetup.digest(details.sort.to_h) : nil,
           "blockers" => prepared[:blockers] + india_handoff_blockers(employment), "payout" => payout && payout_json(payout)
         }
@@ -111,6 +111,7 @@ module Payroll
           "id" => payout.id, "validation_status" => payout.validation_status, "name_match" => payout.name_match,
           "registered_name" => payout.registered_name,
           "payout_status" => payout.submission_unknown? ? "submission_unknown" : payout.payout_status,
+          "bank_credit_status" => payout.bank_credit_status,
           "retryable" => payout.retryable?,
           "razorpay_payout_id" => payout.razorpay_payout_id, "failure_code" => payout.failure_code,
           "account_mask" => payout.account_mask, "amount_minor" => payout.amount_minor
@@ -205,6 +206,9 @@ module Payroll
       end
 
       def reserve_submission!(payout, actor, source)
+        unless payout.payroll_revision_id == @run.current_revision.id
+          conflict!("Payout was prepared on an earlier revision; check the bank account again")
+        end
         ready_to_pay!(payout, prepared_line!(payout.employment))
         ensure_writable!(source)
         payload = payout_payload(payout, source)
@@ -233,16 +237,10 @@ module Payroll
           return payout
         end
 
-        return payout unless payout.provider_transition_allowed?(mapped)
-
         details = body["status_details"]
         description = details["description"] if details.is_a?(Hash)
-        payout.update!(
-          razorpay_payout_id: id,
-          payout_status: mapped,
-          failure_code: mapped == "failed" ? description.to_s.first(200).presence : nil,
-          settled_at: mapped == "processed" ? (payout.settled_at || Time.current) : payout.settled_at
-        )
+        payout.observe_provider_status!(external_id: id, status: mapped,
+          failure_code: mapped == "failed" ? description.to_s.first(200).presence : nil)
         payout
       end
 

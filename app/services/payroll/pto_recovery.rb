@@ -57,8 +57,10 @@ module Payroll
       end
     end
 
-    def returned!(run, employment_id)
-      PayrollPtoRecovery.heads.where(payroll_run: run, employment_id:, kind: "settled").each { |entry| append(entry, "returned_review") }
+    def returned!(run, employment_id, payroll_revision_id: nil)
+      settled = PayrollPtoRecovery.heads.where(payroll_run: run, employment_id:, kind: "settled")
+      settled = settled.where(payroll_revision_id:) if payroll_revision_id
+      settled.each { |entry| append(entry, "returned_review") }
     end
 
     def resolve_review!(review, actor:, reason:, expected_recovery_id:)
@@ -142,10 +144,18 @@ module Payroll
         handoff.payroll_india_credits.sum(:amount_minor) >= handoff.entitlement_minor &&
           handoff.payroll_india_deliveries.where(state: "sent").exists? && handoff.line_digest == IndiaHandoff.line_digest(line)
       end
-      india || PayrollPaymentGroup.where(payroll_run: run, employment_id: recovery.employment_id).any? do |group|
+      india || razorpay_confirms_credit?(run, recovery, line) || PayrollPaymentGroup.where(payroll_run: run, employment_id: recovery.employment_id).any? do |group|
         group_confirms_credit?(group, recovery, line)
       end
     end
+
+    def razorpay_confirms_credit?(run, recovery, line)
+      PayrollRazorpayPayout.open.joins(:bank_credit).where(company_id: run.company_id, payroll_run: run,
+        employment_id: recovery.employment_id, payroll_revision_id: recovery.payroll_revision_id,
+        payout_status: "processed", amount_minor: line.dig("amounts", "net_minor"))
+        .where("payroll_india_credits.amount_minor = payroll_razorpay_payouts.amount_minor").exists?
+    end
+    private_class_method :razorpay_confirms_credit?
 
     def group_confirms_credit?(group, recovery, line)
       return false unless group.line_digest == PayrollPaymentGroup.line_digest(line) && group.fully_credited?
