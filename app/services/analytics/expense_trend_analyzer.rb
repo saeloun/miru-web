@@ -34,7 +34,7 @@ module Analytics
 
       def summary
         {
-          total_expenses: scoped_expenses.sum(:amount).to_f.round(2),
+          total_expenses: scoped_expenses.base_currency_total(company.base_currency).to_f.round(2),
           expense_count: scoped_expenses.count,
           category_count: category_trends.size,
           project_count: project_trends.size,
@@ -85,7 +85,7 @@ module Analytics
         grouped = relation.group(
           Arel.sql(label_sql),
           Arel.sql("DATE_TRUNC('month', expenses.date)")
-        ).sum(:amount)
+        ).base_currency_total(company.base_currency)
 
         grouped_by_name = grouped.each_with_object(Hash.new { |hash, key| hash[key] = {} }) do |((name, month), amount), values|
           values[name][month.to_date.beginning_of_month] = amount.to_f

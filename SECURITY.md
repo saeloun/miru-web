@@ -50,7 +50,7 @@ these steps:
 
 The project currently supports the following versions:
 
-- Version 0.20.0 (Latest Release)
+- Version 0.20.0
 
 Security issues will be addressed in the latest supported version. If you are
 using an older version, it is recommended to upgrade to the latest release.

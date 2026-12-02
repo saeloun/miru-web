@@ -129,6 +129,18 @@ RSpec.describe Expense, type: :model do
     end
   end
 
+  describe ".base_currency_total" do
+    it "handles rows recorded before base currency amounts existed" do
+      company = create(:company, base_currency: "USD")
+      allow(CurrencyConversionService).to receive(:get_exchange_rate).and_return(0.0125)
+      create(:expense, company:, amount: 100, currency: "USD").update_columns(base_currency_amount: nil)
+      create(:expense, company:, amount: 8_000, currency: "INR").update_columns(base_currency_amount: nil)
+      create(:expense, company:, amount: 8_000, currency: "INR")
+
+      expect(company.expenses.base_currency_total("USD")).to eq(200)
+    end
+  end
+
   describe "validate enum" do
     it do
       expect(subject).to define_enum_for(:expense_type)

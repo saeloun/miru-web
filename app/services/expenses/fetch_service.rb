@@ -94,18 +94,10 @@ class Expenses::FetchService
 
       {
         base_currency:,
-        total_amount: base_currency_total(expenses, base_currency),
-        business_amount: base_currency_total(expenses.business, base_currency),
-        personal_amount: base_currency_total(expenses.personal, base_currency)
+        total_amount: expenses.base_currency_total(base_currency),
+        business_amount: expenses.business.base_currency_total(base_currency),
+        personal_amount: expenses.personal.base_currency_total(base_currency)
       }
-    end
-
-    def base_currency_total(scope, base_currency)
-      expression = ActiveRecord::Base.sanitize_sql_array(
-        ["CASE WHEN currency = ? THEN amount ELSE COALESCE(base_currency_amount, 0) END", base_currency]
-      )
-
-      scope.sum(Arel.sql(expression))
     end
 
     def expense_categories

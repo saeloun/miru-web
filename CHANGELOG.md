@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.11.10] - 2026-11-30
+
+### Fixed
+
+- Fix a critical WebSocket vulnerability that could corrupt messages or interrupt service.
+
 ## [3.11.1] - 2026-11-29
 
 ### Fixed
