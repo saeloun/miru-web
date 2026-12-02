@@ -8,7 +8,7 @@ class TaxDeclarationPolicy < ApplicationPolicy
   alias_method :create?, :index?
 
   def estimate?
-    index? && Payroll::Entitlement.enabled?(user.current_workspace_id)
+    index? && PayrollRunPolicy.new(user, PayrollRun).active_member? && Payroll::Entitlement.enabled?(user.current_workspace_id)
   end
 
   def manage?
