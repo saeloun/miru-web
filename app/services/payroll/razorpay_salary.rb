@@ -2,7 +2,7 @@
 
 module Payroll
   class RazorpaySalary
-    PAYOUT_STATUSES = %w[queued pending processing processed reversed cancelled].freeze
+    PAYOUT_STATUSES = %w[queued pending processing processed failed reversed cancelled].freeze
 
     def initialize(run)
       @run = run
@@ -78,7 +78,7 @@ module Payroll
         source = ensure_configured!(provider(include_disabled: true))
         require_source!(payout, source)
         payout = refresh_validation!(payout, source) if payout.validation_id.present? && payout.validation_status == "pending"
-        payout.razorpay_payout_id.present? ? refresh_payout!(payout, source) : payout
+        refresh_payout!(payout, source) if payout.razorpay_payout_id.present? || payout.submission_unknown?
       end
     rescue PaymentProviders::RazorpayClient::Error => error
       conflict!(error.message.to_s.truncate(300))
@@ -231,18 +231,25 @@ module Payroll
         return payout unless matches_payout_response?(payout, body)
         id = body["id"]
 
-        status = body["status"].to_s
-        mapped = status == "rejected" ? "failed" : status
-        unless mapped.in?(PAYOUT_STATUSES) || mapped == "failed"
+        status = normalized_payout_status(body["status"])
+        unless status
           payout.update!(razorpay_payout_id: id, failure_code: "unrecognized_status") if payout.submission_unknown?
           return payout
         end
 
         details = body["status_details"]
         description = details["description"] if details.is_a?(Hash)
-        payout.observe_provider_status!(external_id: id, status: mapped,
-          failure_code: mapped == "failed" ? description.to_s.first(200).presence : nil)
+        payout.observe_provider_status!(external_id: id, status:,
+          failure_code: status == "failed" ? description.to_s.first(200).presence : nil)
         payout
+      end
+
+      def normalized_payout_status(status)
+        case status
+        when "initiated" then "processing"
+        when "rejected" then "failed"
+        else status if status.in?(PAYOUT_STATUSES)
+        end
       end
 
       def matches_payout_response?(payout, body)
@@ -262,7 +269,26 @@ module Payroll
       end
 
       def refresh_payout!(payout, source)
+        return recover_unknown_payout!(payout, source) if payout.razorpay_payout_id.blank?
+
         apply_payout!(payout, client(source).fetch_bank_payout(payout.razorpay_payout_id))
+      end
+
+      def recover_unknown_payout!(payout, source)
+        blocked!("submission_outcome_unknown") if payout.validated_fund_account_id.blank?
+
+        result = client(source).find_bank_payouts(reference_id: payout.provider_reference, fund_account_id: payout.validated_fund_account_id)
+        items = result["items"] if result.is_a?(Hash) && result["entity"] == "collection" && result["count"].eql?(1)
+        blocked!("submission_outcome_unknown") unless items.is_a?(Array) && items.size == 1 && matches_recovered_payout?(payout, items.first)
+
+        apply_payout!(payout, items.first)
+      rescue PaymentProviders::RazorpayClient::Error
+        blocked!("submission_outcome_unknown")
+      end
+
+      def matches_recovered_payout?(payout, body)
+        matches_payout_response?(payout, body) && body.values_at("entity", "mode", "purpose") == %w[payout NEFT salary] &&
+          normalized_payout_status(body["status"]).present?
       end
 
       def validation_payload(employment, details, source)

@@ -81,6 +81,10 @@ module PaymentProviders
       banking_request(:get, "/v1/payouts/#{payout_id}")
     end
 
+    def find_bank_payouts(reference_id:, fund_account_id:)
+      banking_request(:get, "/v1/payouts", { account_number: provider.payout_account_number, reference_id:, fund_account_id:, count: 2 })
+    end
+
     def verify_payment_link_signature(attributes)
       with_sdk do
         Razorpay::Utility.verify_payment_link_signature(payment_link_signature_attributes(attributes))

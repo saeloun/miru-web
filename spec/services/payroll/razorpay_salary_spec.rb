@@ -50,7 +50,7 @@ RSpec.describe Payroll::RazorpaySalary do
     end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("bank_name_needs_review") }
 
     service.confirm_name!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
-    allow(client).to receive(:create_bank_payout).and_return(payout_response(payout))
+    allow(client).to receive(:create_bank_payout).and_return(payout_response(payout, status: "initiated"))
     paid = service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
 
     expect(paid.payout_status).to eq("processing")
@@ -195,6 +195,52 @@ RSpec.describe Payroll::RazorpaySalary do
     expect(payout.reload).to be_submission_unknown
     expect(payout).not_to be_retryable
     expect(service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)).to eq(payout)
+  end
+
+  describe "refreshing an unconfirmed submission" do
+    let(:revision) { approve_revision }
+    let(:payout) { service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest) }
+    let(:lookup_params) { { reference_id: payout.provider_reference, fund_account_id: payout.validated_fund_account_id } }
+    let(:listed_payout) { payout_response(payout).merge("entity" => "payout") }
+
+    before do
+      allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+      expect(client).to receive(:create_bank_payout).once.and_raise(PaymentProviders::RazorpayClient::Error, "timed out")
+      service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end
+
+    it "recovers the exact payout and uses its ID on later refreshes" do
+      expect(client).to receive(:find_bank_payouts).with(**lookup_params).once
+        .and_return("entity" => "collection", "count" => 1, "items" => [listed_payout])
+      expect(client).to receive(:fetch_bank_payout).with("pout_synthetic").once
+        .and_return(payout_response(payout, status: "processed"))
+
+      service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+      expect(payout.reload).to have_attributes(razorpay_payout_id: "pout_synthetic", payout_status: "processing")
+      service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+      expect(payout.reload.payout_status).to eq("processed")
+    end
+
+    it "keeps the hold when the lookup has no single exact, valid payout" do
+      collection = { "entity" => "collection", "count" => 1 }
+      results = [
+        collection.merge("count" => 0, "items" => []),
+        collection.merge("count" => 2, "items" => [listed_payout, listed_payout.merge("id" => "pout_other")]),
+        collection.merge("items" => [nil, listed_payout]),
+        collection.merge("items" => [listed_payout.merge("reference_id" => "different")]),
+        collection.merge("items" => [listed_payout.except("mode")]),
+        collection.merge("items" => [listed_payout.merge("status" => "unrecognized")])
+      ]
+
+      results.each do |result|
+        allow(client).to receive(:find_bank_payouts).with(**lookup_params).and_return(result)
+        expect do
+          service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+        end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("submission_outcome_unknown") }
+      end
+      expect(payout.reload).to be_submission_unknown
+      expect(payout).to have_attributes(razorpay_payout_id: nil, released_at: nil)
+    end
   end
 
   it "does not trust a terminal response for a different amount" do
