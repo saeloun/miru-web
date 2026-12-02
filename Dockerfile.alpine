@@ -62,7 +62,7 @@ ENV BUNDLE_DEPLOYMENT=1 \
 FROM base AS rav1e-tools
 RUN apk --no-network --repositories-file /dev/null info -v | sort > /vendor-runtime-apk.txt && \
     test -s /vendor-runtime-apk.txt && \
-    apk add --no-cache abuild=3.17.0-r0 build-base cargo cargo-c cargo-auditable nasm git binutils diffutils ffmpeg=8.1.3-r0 && \
+    apk add --no-cache abuild=3.17.0-r0 build-base cargo cargo-c cargo-auditable nasm git binutils diffutils ffmpeg=8.1.4-r0 && \
     adduser -D -G abuild builder
 COPY scripts/ci/rav1e_vendor /opt/rav1e
 
