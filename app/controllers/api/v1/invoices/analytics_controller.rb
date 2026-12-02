@@ -11,7 +11,7 @@ class Api::V1::Invoices::AnalyticsController < Api::V1::ApplicationController
 
     invoices = current_company.invoices
       .kept
-      .where.not(status: :draft)
+      .where(status: :paid)
       .where(issue_date: start_date..end_date)
 
     monthly_data = {}
