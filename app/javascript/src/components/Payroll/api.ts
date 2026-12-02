@@ -411,6 +411,7 @@ export interface RazorpaySalaryPayout {
   name_match: "pending" | "matched" | "review";
   registered_name: string | null;
   payout_status: string;
+  bank_credit_recorded: boolean;
   bank_credit_status:
     | "awaiting_confirmation"
     | "confirmed"

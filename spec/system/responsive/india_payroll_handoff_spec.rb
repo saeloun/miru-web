@@ -157,8 +157,26 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
         expect(page).to have_no_text(reference)
         expect(page).to have_no_button("Record confirmed credit")
         screenshot("razorpay-confirmed-credit-mobile")
+        click_button "View NEFT documents"
+        within("[aria-label='Domestic NEFT documents']") do
+          expect(page).to have_select("Bank document type", options: ["NEFT bank credit advice"])
+          attach_file "Bank-issued file", Rails.root.join("spec/support/fixtures/pdf-file.pdf")
+          fill_in "Document note / correction reason", with: "Synthetic beneficiary bank confirmation"
+          click_button "Save bank document"
+          expect(page).to have_css("button", text: "Download NEFT bank credit advice")
+          expect(page).to have_text("Synthetic beneficiary bank confirmation")
+          screenshot("razorpay-neft-advice-mobile")
+          document = PayrollRemittanceDocument.where(payroll_razorpay_payout_id: payout.id).sole
+          Dir.mktmpdir("synthetic-neft-advice-download") do |directory|
+            downloads = page.driver.browser.downloads
+            downloads.set_behavior(save_path: directory)
+            expect(downloads.wait(10) { click_button "Download NEFT bank credit advice ##{document.id}" }).to be(true)
+            expect(Digest::SHA256.file(Dir[File.join(directory, "*.pdf")].sole).hexdigest).to eq(document.details.dig("file", "sha256"))
+          end
+        end
       end
       expect(PayrollIndiaCredit.where(payroll_razorpay_payout_id: payout.id).sole.actor).to eq(accounts)
+      expect(PayrollRemittanceDocument.where(payroll_razorpay_payout_id: payout.id).sole.document_kind).to eq("neft_credit_advice")
       expect(claim.reload).to be_paid
       expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth + 1")).to be(true)
       expect(a_request(:any, /razorpay/)).not_to have_been_made

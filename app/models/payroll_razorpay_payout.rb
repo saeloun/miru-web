@@ -32,6 +32,8 @@ class PayrollRazorpayPayout < ApplicationRecord
       .or(where(payout_status: "unsent").where.not(submitted_at: nil))
       .or(where(payout_status: %w[cancelled reversed]).where.not(settled_at: nil)).open
   }
+  after_update_commit :enqueue_consultant_invoice,
+    if: -> { saved_change_to_credit_settled_at? && credit_settled_at_before_last_save.nil? && credit_settled_at.present? }
 
   def self.source_digest(provider)
     return unless provider&.id && provider.name == PaymentsProvider::RAZORPAY_PROVIDER
@@ -94,4 +96,10 @@ class PayrollRazorpayPayout < ApplicationRecord
     next_rank = ACTIVE_STATUS_RANK[next_status]
     !current_rank || !next_rank || next_rank > current_rank
   end
+
+  private
+
+    def enqueue_consultant_invoice
+      PayrollConsultantInvoiceIssueJob.enqueue_safely(payroll_run_id, employment_id)
+    end
 end

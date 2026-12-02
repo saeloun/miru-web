@@ -112,6 +112,7 @@ module Payroll
           "registered_name" => payout.registered_name,
           "payout_status" => payout.submission_unknown? ? "submission_unknown" : payout.payout_status,
           "bank_credit_status" => payout.bank_credit_status,
+          "bank_credit_recorded" => payout.bank_credit.present?,
           "retryable" => payout.retryable?,
           "razorpay_payout_id" => payout.razorpay_payout_id, "failure_code" => payout.failure_code,
           "account_mask" => payout.account_mask, "amount_minor" => payout.amount_minor

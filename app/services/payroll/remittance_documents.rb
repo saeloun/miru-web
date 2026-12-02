@@ -1,19 +1,19 @@
 # frozen_string_literal: true
 
 class Payroll::RemittanceDocuments
-  def initialize(instruction, actor:)
-    @instruction, @actor = instruction, actor
+  def initialize(payment, actor:)
+    @payment, @actor = payment, actor
   end
 
   def summary
     authorize!(:show?)
     records = documents.includes(:uploader).order(id: :desc).to_a
-    invoice = PayrollConsultantInvoice.find_by(company_id: @instruction.company_id, payroll_run_id: @instruction.payroll_run_id,
-      employment_id: @instruction.employment_id, payroll_payment_group_id: @instruction.payroll_payment_group_id)
-    { id: @instruction.id.to_s, period: @instruction.payroll_run.period.strftime("%Y-%m"), beneficiary: @instruction.beneficiary,
-      credit_state: @instruction.credit_state, payment_state: @instruction.display_state, status: records.empty? ? "missing" : "received",
-      follow_up_required: records.empty? && %w[partial credited shortfall_resolved].include?(@instruction.credit_state) &&
-        PayrollPaymentInstruction::CREDIT_BARRED_TRANSACTIONS.exclude?(@instruction.transaction_status),
+    invoice = PayrollConsultantInvoice.find_by(**invoice_source, company_id: @payment.company_id,
+      payroll_run_id: @payment.payroll_run_id, employment_id: @payment.employment_id)
+    { **payment_summary, id: @payment.id.to_s, period: @payment.payroll_run.period.strftime("%Y-%m"),
+      source: razorpay? ? "razorpay" : "mercury", document_kinds:,
+      status: records.empty? ? "missing" : "received",
+      follow_up_required: records.empty? && awaiting_evidence?,
       can_upload: policy.create?, invoice_id: invoice&.id&.to_s,
       documents: records.map { |entry| receipt(entry) } }
   end
@@ -22,7 +22,8 @@ class Payroll::RemittanceDocuments
     authorize!(:create?)
     validate_input!(kind, reason, expected_document_id, idempotency_key)
     descriptor = Payroll::BillingEvidence.file_descriptor(file)
-    command = Payroll::ConsultantInvoicePreparation.digest([@instruction.id, kind, reason, expected_document_id.to_s, descriptor])
+    identity = razorpay? ? ["razorpay", @payment.id] : [@payment.id]
+    command = Payroll::ConsultantInvoicePreparation.digest([*identity, kind, reason, expected_document_id.to_s, descriptor])
     existing = locked { replay(idempotency_key, command) || (check_head!(kind, expected_document_id); nil) }
     return existing if existing
 
@@ -30,7 +31,7 @@ class Payroll::RemittanceDocuments
     locked do
       replay(idempotency_key, command) || begin
         head = check_head!(kind, expected_document_id)
-        documents.create!(company_id: @instruction.company_id, uploader: @actor, previous_document: head, blob: staged, document_kind: kind,
+        documents.create!(uploader: @actor, previous_document: head, blob: staged, document_kind: kind,
           idempotency_key:, command_digest: command, details: { "reason" => reason.strip, "file" => descriptor.merge("checksum" => staged.checksum) })
       end
     end
@@ -51,33 +52,65 @@ class Payroll::RemittanceDocuments
   private
 
     def documents
-      PayrollRemittanceDocument.where(payroll_payment_instruction_id: @instruction.id)
+      PayrollRemittanceDocument.where(**document_source, company_id: @payment.company_id)
+    end
+
+    def razorpay?
+      @payment.is_a?(PayrollRazorpayPayout)
+    end
+
+    def document_source
+      razorpay? ? { payroll_razorpay_payout_id: @payment.id } : { payroll_payment_instruction_id: @payment.id }
+    end
+
+    def invoice_source
+      razorpay? ? document_source : { payroll_payment_group_id: @payment.payroll_payment_group_id }
+    end
+
+    def document_kinds
+      razorpay? ? PayrollRemittanceDocument::RAZORPAY_KINDS : PayrollRemittanceDocument::KINDS
+    end
+
+    def payment_summary
+      if razorpay?
+        { beneficiary: "primary", credit_state: @payment.payout_status == "processed" ? "credited" : "reversed_review",
+          payment_state: @payment.payout_status }
+      else
+        { beneficiary: @payment.beneficiary, credit_state: @payment.credit_state, payment_state: @payment.display_state }
+      end
+    end
+
+    def awaiting_evidence?
+      return @payment.payout_status == "processed" && @payment.released_at.nil? if razorpay?
+
+      %w[partial credited shortfall_resolved].include?(@payment.credit_state) &&
+        PayrollPaymentInstruction::CREDIT_BARRED_TRANSACTIONS.exclude?(@payment.transaction_status)
     end
 
     def policy
-      PayrollRemittanceDocumentPolicy.new(@actor, @instruction)
+      PayrollRemittanceDocumentPolicy.new(@actor, @payment)
     end
 
     def authorize!(action)
-      @instruction.reload
+      @payment.reload
       raise Payroll::Workflow::NotAuthorized, "Remittance evidence is unavailable in this workspace" unless policy.public_send(action)
     end
 
     def locked
-      @instruction.payroll_run.with_lock do
-        @instruction.employment.with_lock do
-          @instruction.with_lock do
-            authorize!(:create?)
-            yield
-          end
-        end
+      @payment.payroll_run.with_lock do
+        locks = razorpay? ? [@payment, @payment.employment] : [@payment.employment, @payment]
+        locks.each(&:lock!)
+        authorize!(:create?)
+        yield
       end
     end
 
     def replay(key, command)
-      existing = PayrollRemittanceDocument.find_by(company_id: @instruction.company_id, uploader_id: @actor.id, idempotency_key: key)
+      existing = PayrollRemittanceDocument.find_by(company_id: @payment.company_id, uploader_id: @actor.id, idempotency_key: key)
       return unless existing
-      raise Payroll::Workflow::Conflict, "This upload command changed; refresh before retrying" unless existing.command_digest == command && existing.payroll_payment_instruction_id == @instruction.id
+      unless existing.command_digest == command && document_source.all? { |column, id| existing[column] == id }
+        raise Payroll::Workflow::Conflict, "This upload command changed; refresh before retrying"
+      end
 
       existing
     end
@@ -90,7 +123,7 @@ class Payroll::RemittanceDocuments
     end
 
     def validate_input!(kind, reason, expected, key)
-      unless PayrollRemittanceDocument::KINDS.include?(kind) && reason.is_a?(String) && reason.strip.length.between?(1, 1000) && !reason.match?(/[\x00-\x1f\x7f]/) &&
+      unless document_kinds.include?(kind) && reason.is_a?(String) && reason.strip.length.between?(1, 1000) && !reason.match?(/[\x00-\x1f\x7f]/) &&
           expected.is_a?(String) && expected.match?(/\A(?:|[1-9]\d{0,18})\z/) && key.is_a?(String) && key.match?(/\A[A-Za-z0-9_-]{1,100}\z/)
         raise Payroll::ConsultantReview::InvalidInput, "Choose a bank document type, a reason, and the current document version"
       end

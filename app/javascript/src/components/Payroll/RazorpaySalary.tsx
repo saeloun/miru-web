@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 
 import { RazorpaySalary as SalaryReview, payrollApi } from "./api";
 import BankCreditForm from "./BankCreditForm";
+import RemittanceDocuments from "./RemittanceDocuments";
 import { errorMessage } from "./paymentLabels";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -88,6 +89,7 @@ const RazorpaySalaryPanel = ({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [documentsPayoutId, setDocumentsPayoutId] = useState<number>();
   const generation = useRef(0);
 
   useEffect(() => {
@@ -344,6 +346,27 @@ const RazorpaySalaryPanel = ({
                     amount credited.
                   </BankCreditForm>
                 )}
+              {payout?.bank_credit_recorded && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-expanded={documentsPayoutId === payout.id}
+                    onClick={() =>
+                      setDocumentsPayoutId(current =>
+                        current === payout.id ? undefined : payout.id
+                      )
+                    }
+                  >
+                    {documentsPayoutId === payout.id
+                      ? "Hide NEFT documents"
+                      : "View NEFT documents"}
+                  </Button>
+                  {documentsPayoutId === payout.id && (
+                    <RemittanceDocuments razorpayPayoutId={String(payout.id)} />
+                  )}
+                </>
+              )}
             </div>
           );
         })}

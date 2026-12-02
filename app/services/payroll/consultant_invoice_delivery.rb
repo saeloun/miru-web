@@ -65,6 +65,8 @@ class Payroll::ConsultantInvoiceDelivery
     return true if PayrollPtoRecovery.heads.exists?(company_id: invoice.company_id, payroll_run_id: invoice.payroll_run_id,
       employment_id: invoice.employment_id, kind: "returned_review")
 
+    return !razorpay_credit_intact?(invoice) if invoice.payroll_razorpay_payout_id
+
     source = invoice.payroll_payment_group&.reload || invoice.payroll_india_handoff&.reload
     return true unless source && [source.company_id, source.payroll_run_id, source.employment_id] == [invoice.company_id, invoice.payroll_run_id, invoice.employment_id] &&
       source.entitlement_minor == invoice.snapshot.dig("amounts", "net_minor") && source.fully_credited_at
@@ -75,6 +77,22 @@ class Payroll::ConsultantInvoiceDelivery
       source.released_at.present? || source.credited_minor < source.entitlement_minor || source.payroll_india_credits.sum(:amount_minor) != source.credited_minor
     end
   end
+
+  def self.razorpay_credit_intact?(invoice)
+    payout = invoice.payroll_razorpay_payout&.reload
+    return false unless payout&.payout_status == "processed" && payout.released_at.nil? && payout.credit_settled_at
+    return false unless [payout.company_id, payout.payroll_run_id, payout.employment_id] == [invoice.company_id, invoice.payroll_run_id, invoice.employment_id]
+
+    snapshot = invoice.snapshot
+    return false unless payout.id == snapshot["razorpay_payout_id"] && payout.credit_settled_at.iso8601(6) == snapshot["fully_credited_at"]
+    return false unless Payroll::ConsultantInvoiceIssue.revision_intact?(invoice.payroll_run, payout.payroll_revision)
+
+    credit = payout.bank_credit
+    amount = snapshot.dig("amounts", "net_minor")
+    credit && credit.id == snapshot["razorpay_credit_id"] && credit.company_id == payout.company_id &&
+      credit.payroll_razorpay_payout_id == payout.id && credit.amount_minor == amount && payout.amount_minor == amount
+  end
+  private_class_method :razorpay_credit_intact?
 
   def self.identity!(invoice)
     preparation = invoice.preparation

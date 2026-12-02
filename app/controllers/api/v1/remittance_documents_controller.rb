@@ -3,25 +3,15 @@
 class Api::V1::RemittanceDocumentsController < Api::V1::PayrollBaseController
   def index
     authorize current_company, :index?, policy_class: PayrollRemittanceDocumentPolicy
-    scope = PayrollPaymentInstruction.where(company_id: payroll_workspace_id, submission_state: "accepted")
-    if params[:payment_instruction_id].present?
-      scope = scope.where(id: exact_id(params[:payment_instruction_id]))
-      authorize scope.first!, :show?, policy_class: PayrollRemittanceDocumentPolicy
-    elsif params[:invoice_id].present?
-      invoice = PayrollConsultantInvoice.where(company_id: payroll_workspace_id).find(exact_id(params[:invoice_id]))
-      authorize invoice, :show?, policy_class: PayrollConsultantInvoicePolicy
-      scope = scope.where(payroll_payment_group_id: invoice.payroll_payment_group_id, payroll_run_id: invoice.payroll_run_id, employment_id: invoice.employment_id)
-    else
-      scope = scope.where(employment_id: Employment.kept.where(company_id: payroll_workspace_id, user_id: current_user.id).select(:id))
-    end
+    scope = listing_scope
     pages = [(scope.count / 20.0).ceil, 1].max
     page = [exact_id(params[:page] || "1"), pages].min
     rows = scope.order(id: :desc).limit(21).offset((page - 1) * 20).to_a
-    render json: { payments: rows.first(20).map { |leg| service(leg).summary }, page:, has_more: rows.size > 20 }
+    render json: { payments: rows.first(20).map { |payment| service(payment).summary }, page:, has_more: rows.size > 20 }
   end
 
   def create
-    leg = payment_instruction
+    leg = payment_source
     authorize leg, :create?, policy_class: PayrollRemittanceDocumentPolicy
     input = params.require(:remittance_document)
     allowed = %w[kind reason expected_document_id idempotency_key file]
@@ -33,7 +23,7 @@ class Api::V1::RemittanceDocumentsController < Api::V1::PayrollBaseController
   end
 
   def download
-    leg = payment_instruction
+    leg = payment_source
     authorize leg, :show?, policy_class: PayrollRemittanceDocumentPolicy
     bytes, type, filename = service(leg).download(exact_id(params[:id]))
     with_download_workspace do
@@ -60,8 +50,55 @@ class Api::V1::RemittanceDocumentsController < Api::V1::PayrollBaseController
       value.to_i
     end
 
-    def payment_instruction
-      PayrollPaymentInstruction.where(company_id: payroll_workspace_id).find(exact_id(params[:payment_instruction_id]))
+    def listing_scope
+      filter = selected_filter
+      case filter
+      when :invoice_id then invoice_payments
+      when :payment_instruction_id, :razorpay_payout_id
+        scope = filter == :razorpay_payout_id ? razorpay_payouts : mercury_payments.where(submission_state: "accepted")
+        scope = scope.where(id: exact_id(params[filter]))
+        authorize scope.first!, :show?, policy_class: PayrollRemittanceDocumentPolicy
+        scope
+      else
+        scope = params[:source] == "razorpay" ? razorpay_payouts : mercury_payments.where(submission_state: "accepted")
+        scope.where(employment_id: Employment.kept.where(company_id: payroll_workspace_id, user_id: current_user.id).select(:id))
+      end
+    end
+
+    def invoice_payments
+      invoice = PayrollConsultantInvoice.where(company_id: payroll_workspace_id).find(exact_id(params[:invoice_id]))
+      authorize invoice, :show?, policy_class: PayrollConsultantInvoicePolicy
+      scope = if invoice.payroll_razorpay_payout_id
+        razorpay_payouts.where(id: invoice.payroll_razorpay_payout_id)
+      else
+        mercury_payments.where(payroll_payment_group_id: invoice.payroll_payment_group_id, submission_state: "accepted")
+      end
+      scope.where(payroll_run_id: invoice.payroll_run_id, employment_id: invoice.employment_id)
+    end
+
+    def selected_filter
+      filters = %i[payment_instruction_id razorpay_payout_id invoice_id source].select { |key| params.key?(key) }
+      if filters.size > 1 || (filters.first == :source && !%w[mercury razorpay].include?(params[:source]))
+        raise Payroll::ConsultantReview::InvalidInput, "Choose one remittance payment source"
+      end
+
+      filters.first
+    end
+
+    def payment_source
+      case selected_filter
+      when :payment_instruction_id then mercury_payments.find(exact_id(params[:payment_instruction_id]))
+      when :razorpay_payout_id then razorpay_payouts.find(exact_id(params[:razorpay_payout_id]))
+      else raise Payroll::ConsultantReview::InvalidInput, "Choose a remittance payment"
+      end
+    end
+
+    def mercury_payments
+      PayrollPaymentInstruction.where(company_id: payroll_workspace_id)
+    end
+
+    def razorpay_payouts
+      PayrollRazorpayPayout.joins(:bank_credit).where(company_id: payroll_workspace_id)
     end
 
     def service(leg)
