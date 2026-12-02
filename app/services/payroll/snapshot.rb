@@ -28,12 +28,13 @@ module Payroll
     end
 
     def valid?
-      valid_structure? && current_sources?
+      valid_structure? && current_sources?(unprotected_lines)
     end
 
     def approval_issues
       return ["invalid_snapshot"] unless valid_structure?
-      return ["invalid_snapshot", *stale_terms_issues, *billing_identity_issues].uniq unless current_sources?
+      lines = unprotected_lines
+      return ["invalid_snapshot", *stale_terms_issues, *billing_identity_issues(lines)].uniq unless current_sources?(lines)
 
       issues = @payload["exceptions"].dup
       POLICIES.each do |kind|
@@ -42,11 +43,7 @@ module Payroll
           issues << "missing_or_ineffective_#{kind}_policy"
         end
       end
-      @payload["lines"].each do |line|
-        next if MercuryRevisionGuard.new(@run).protected_line?(line)
-
-        issues.concat(line_approval_issues(line))
-      end
+      lines.each { |line| issues.concat(line_approval_issues(line)) }
       issues
     end
 
@@ -73,19 +70,21 @@ module Payroll
         valid_population?(lines)
       end
 
-      def current_sources?
-        @payload["lines"].all? { |line| MercuryRevisionGuard.new(@run).protected_line?(line) || valid_source_snapshot?(line) } && billing_identity_issues.empty?
+      def unprotected_lines
+        guard = MercuryRevisionGuard.new(@run)
+        @payload.fetch("lines").reject { |line| guard.protected_line?(line) }
       end
 
-      def billing_identity_issues
-        @payload["lines"].filter_map do |line|
+      def current_sources?(lines)
+        lines.all? { |line| valid_source_snapshot?(line) } && billing_identity_issues(lines).empty?
+      end
+
+      def billing_identity_issues(lines)
+        lines.filter_map do |line|
           next unless line["pay_type"] == "consultant"
 
           employment = Employment.find_by(id: line["employment_id"], company_id: @run.company_id)
           next if employment && BillingIdentity.new(employment).valid_binding?(line.dig("preparation", "billing_identity"))
-          # Retained bank lines keep their approved financial history; outbound paths require current review.
-          next if MercuryRevisionGuard.new(@run).protected_line?(line)
-
           "billing_identity_review_required"
         end.uniq
       end

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 
 import { RazorpaySalary as SalaryReview, payrollApi } from "./api";
+import BankCreditForm from "./BankCreditForm";
+import RemittanceDocuments from "./RemittanceDocuments";
 import { errorMessage } from "./paymentLabels";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -8,6 +10,15 @@ import { Card, CardContent, CardHeader } from "../ui/card";
 
 const rupees = (minor: number | null | undefined) =>
   typeof minor === "number" ? `₹${(minor / 100).toFixed(2)}` : "—";
+
+const creditMessages = {
+  awaiting_confirmation: "Waiting for Accounts to confirm beneficiary credit.",
+  confirmed: "Beneficiary credit confirmed and payroll items settled.",
+  settlement_review:
+    "Bank credit recorded. Review the reserved payroll items, then retry with the same evidence.",
+  reversed_review:
+    "The bank reversed this payout. Review the expense and PTO records before paying again.",
+};
 
 const issueLabel = (code: string) =>
   ({
@@ -18,7 +29,9 @@ const issueLabel = (code: string) =>
     razorpay_key_environment_unknown:
       "The Razorpay key must start with rzp_test_ or rzp_live_.",
     razorpayx_account_missing:
-      "Enter the RazorpayX current-account number in Payment settings.",
+      "Enter the RazorpayX funding account number in Payment settings.",
+    razorpay_payout_source_changed:
+      "Reconcile any existing payout with its original funding account before sending another.",
     bank_not_validated:
       "Check this bank account with RazorpayX before sending salary.",
     bank_validation_pending:
@@ -37,7 +50,9 @@ const issueLabel = (code: string) =>
       "A RazorpayX payout already started for the previous bank details. Do not send another.",
     bank_already_paid: "A RazorpayX payout already exists for this person.",
     razorpay_salary_activity:
-      "A RazorpayX salary payout is in progress. Wait for it to finish or fail before sending another payment.",
+      "Reconcile the existing RazorpayX payout before sending another payment.",
+    submission_outcome_unknown:
+      "RazorpayX has not confirmed the payout. Check its status before taking further action.",
     approved_amount_changed:
       "The approved amount changed. Check the account again on the current revision.",
     bank_validation_not_active:
@@ -47,6 +62,18 @@ const issueLabel = (code: string) =>
     funding_not_india: "This consultant is not funded from the India account.",
     bank_profile_incomplete:
       "Complete the consultant's India bank profile before checking the account.",
+    credit_amount_invalid:
+      "Enter the exact INR amount credited to the beneficiary.",
+    credit_amount_mismatch:
+      "The confirmed credit must match the approved INR payout amount.",
+    credit_date_invalid: "Enter the credit date shown on the bank statement.",
+    credit_reference_invalid: "Enter the bank transaction reference.",
+    credit_payout_not_processed:
+      "Ask the payroll owner to refresh the payout status before confirming credit.",
+    credit_payout_line_changed:
+      "The payout needs reconciliation against its original approved payroll revision.",
+    razorpay_credit_requires_live_source:
+      "Verify the payout against its original live RazorpayX funding account.",
   }[code] || code.replace(/_/g, " "));
 
 const RazorpaySalaryPanel = ({
@@ -62,6 +89,7 @@ const RazorpaySalaryPanel = ({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [documentsPayoutId, setDocumentsPayoutId] = useState<number>();
   const generation = useRef(0);
 
   useEffect(() => {
@@ -101,8 +129,12 @@ const RazorpaySalaryPanel = ({
       const response = await action();
       setData(response.data.razorpay_salary);
       setNotice("RazorpayX salary status updated.");
+
+      return true;
     } catch (reason) {
       setActionError(errorMessage(reason, issueLabel));
+
+      return false;
     } finally {
       setBusy(false);
     }
@@ -116,7 +148,7 @@ const RazorpaySalaryPanel = ({
             <h2 className="text-lg font-semibold">Salary via RazorpayX</h2>
             <p className="text-sm text-muted-foreground">
               India consultant net pay is sent by NEFT after RazorpayX confirms
-              the bank account. Invoice collection is unchanged.
+              the bank account. Validation requires RazorpayX Lite in live mode.
             </p>
           </div>
           <Badge variant="outline">
@@ -127,7 +159,24 @@ const RazorpaySalaryPanel = ({
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        {loadError && <p className="text-sm text-destructive">{loadError}</p>}
+        {loadError && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-sm text-destructive">
+              {loadError}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setLoadError("");
+                setRefresh(value => value + 1);
+              }}
+            >
+              Retry loading payouts
+            </Button>
+          </div>
+        )}
         {actionError && (
           <p className="text-sm text-destructive">{actionError}</p>
         )}
@@ -145,6 +194,7 @@ const RazorpaySalaryPanel = ({
         )}
         {data?.lines.map(line => {
           const payout = line.payout;
+          const creditStatus = payout?.bank_credit_status;
           const blocked = line.blockers.length > 0;
 
           return (
@@ -161,7 +211,9 @@ const RazorpaySalaryPanel = ({
                   </p>
                 </div>
                 <Badge variant="outline">
-                  {payout
+                  {payout?.payout_status === "submission_unknown"
+                    ? "Awaiting payout confirmation"
+                    : payout
                     ? `${payout.validation_status} · ${payout.payout_status}`
                     : "Not checked"}
                 </Badge>
@@ -173,7 +225,7 @@ const RazorpaySalaryPanel = ({
               )}
               {payout?.failure_code && (
                 <p className="text-sm text-destructive">
-                  {payout.failure_code}
+                  {issueLabel(payout.failure_code)}
                 </p>
               )}
               {blocked && (
@@ -181,86 +233,74 @@ const RazorpaySalaryPanel = ({
                   {line.blockers.map(code => issueLabel(code)).join(" ")}
                 </p>
               )}
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={
-                    busy ||
-                    blocked ||
-                    !data?.revision_digest ||
-                    (payout?.validation_status === "active" &&
-                      !["failed", "cancelled", "reversed"].includes(
-                        payout.payout_status
-                      ))
-                  }
-                  onClick={() =>
-                    perform(() =>
-                      payrollApi.validateRazorpayAccount(runId, companyId, {
-                        employment_id: line.employment_id,
-                        expected_digest: data?.revision_digest,
-                      })
-                    )
-                  }
-                >
-                  Check account
-                </Button>
-                {payout?.name_match === "review" && (
+              {creditStatus && (
+                <p className="text-sm" role="status">
+                  {creditMessages[creditStatus]}
+                </p>
+              )}
+              {data.permissions?.manage && (
+                <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={busy}
+                    disabled={
+                      busy ||
+                      blocked ||
+                      !data?.writes_enabled ||
+                      data.environment !== "live" ||
+                      !data?.revision_digest ||
+                      (payout &&
+                        payout.payout_status !== "unsent" &&
+                        !payout.retryable)
+                    }
                     onClick={() =>
                       perform(() =>
-                        payrollApi.razorpayPayoutAction(
-                          runId,
-                          payout.id,
-                          "confirm_name",
-                          companyId,
-                          { expected_digest: data?.revision_digest }
-                        )
+                        payrollApi.validateRazorpayAccount(runId, companyId, {
+                          employment_id: line.employment_id,
+                          expected_digest: data?.revision_digest,
+                        })
                       )
                     }
                   >
-                    Confirm registered name
+                    Check account
                   </Button>
-                )}
-                <Button
-                  type="button"
-                  disabled={
-                    busy ||
-                    !payout ||
-                    payout.validation_status !== "active" ||
-                    payout.name_match !== "matched" ||
-                    payout.payout_status !== "unsent"
-                  }
-                  onClick={() =>
-                    perform(() =>
-                      payrollApi.razorpayPayoutAction(
-                        runId,
-                        payout!.id,
-                        "submit",
-                        companyId,
-                        {
-                          expected_digest: data?.revision_digest,
-                        }
-                      )
-                    )
-                  }
-                >
-                  Pay with RazorpayX
-                </Button>
-                {payout && (
+                  {payout?.name_match === "review" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() =>
+                        perform(() =>
+                          payrollApi.razorpayPayoutAction(
+                            runId,
+                            payout.id,
+                            "confirm_name",
+                            companyId,
+                            { expected_digest: data?.revision_digest }
+                          )
+                        )
+                      }
+                    >
+                      Confirm registered name
+                    </Button>
+                  )}
                   <Button
                     type="button"
-                    variant="outline"
-                    disabled={busy}
+                    disabled={
+                      busy ||
+                      blocked ||
+                      !data?.writes_enabled ||
+                      !payout ||
+                      payout.validation_status !== "active" ||
+                      payout.name_match !== "matched" ||
+                      payout.payout_status !== "unsent"
+                    }
                     onClick={() =>
                       perform(() =>
                         payrollApi.razorpayPayoutAction(
                           runId,
-                          payout.id,
-                          "refresh",
+                          payout!.id,
+                          "submit",
                           companyId,
                           {
                             expected_digest: data?.revision_digest,
@@ -269,10 +309,82 @@ const RazorpaySalaryPanel = ({
                       )
                     }
                   >
-                    Refresh
+                    Pay with RazorpayX
                   </Button>
+                  {payout && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() =>
+                        perform(() =>
+                          payrollApi.razorpayPayoutAction(
+                            runId,
+                            payout.id,
+                            "refresh",
+                            companyId,
+                            {
+                              expected_digest: data?.revision_digest,
+                            }
+                          )
+                        )
+                      }
+                    >
+                      Refresh
+                    </Button>
+                  )}
+                </div>
+              )}
+              {payout &&
+                data.permissions?.record_credit &&
+                data.revision_digest &&
+                ((creditStatus === "awaiting_confirmation" &&
+                  data.environment !== "test") ||
+                  creditStatus === "settlement_review") && (
+                  <BankCreditForm
+                    busy={busy}
+                    record={credit =>
+                      perform(() =>
+                        payrollApi.razorpayPayoutAction(
+                          runId,
+                          payout.id,
+                          "record_credit",
+                          companyId,
+                          {
+                            razorpay_credit: {
+                              expected_digest: data.revision_digest,
+                              ...credit,
+                            },
+                          }
+                        )
+                      )
+                    }
+                  >
+                    Match the bank statement to this payout and enter the full
+                    amount credited.
+                  </BankCreditForm>
                 )}
-              </div>
+              {payout?.bank_credit_recorded && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-expanded={documentsPayoutId === payout.id}
+                    onClick={() =>
+                      setDocumentsPayoutId(current =>
+                        current === payout.id ? undefined : payout.id
+                      )
+                    }
+                  >
+                    {documentsPayoutId === payout.id
+                      ? "Hide NEFT documents"
+                      : "View NEFT documents"}
+                  </Button>
+                  {documentsPayoutId === payout.id && (
+                    <RemittanceDocuments razorpayPayoutId={String(payout.id)} />
+                  )}
+                </>
+              )}
             </div>
           );
         })}

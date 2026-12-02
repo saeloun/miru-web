@@ -372,4 +372,48 @@ RSpec.describe "Consultant paid invoice issuance" do
       expect(invoice.snapshot.fetch("company_bank_costs")).to eq([])
     end
   end
+
+  context "RazorpayX funding" do
+    let(:invoice_funding) { "india" }
+
+    it "requires full settled beneficiary credit and freezes only safe evidence" do
+      preparation = prepare_consultant_invoice
+      grant_invoice_consent
+      payout = razorpay_invoice_payout(confirmed: false)
+      expect(issuer.issue!).to eq(preparation)
+      expect(preparation.reload.state).to eq("waiting_credit")
+
+      record_credit = -> {
+        Payroll::RazorpayCredit.new(run).record!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest,
+          amount: format("%.2f", BigDecimal(payout.amount_minor) / 100), credited_on: "2026-12-05", reference: "PRIVATE-NEFT-REFERENCE")
+      }
+      clear_enqueued_jobs
+      expect(&record_credit).to have_enqueued_job(PayrollConsultantInvoiceIssueJob).with(run.id, employment.id).once
+      expect(&record_credit).not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+      perform_enqueued_jobs(only: PayrollConsultantInvoiceIssueJob)
+      receipt = payout.reload.bank_credit
+      invoice = PayrollConsultantInvoice.sole
+      expect(invoice.payroll_razorpay_payout).to eq(payout)
+      expect(invoice.snapshot).to include("razorpay_payout_id" => payout.id, "razorpay_credit_id" => receipt.id,
+        "fully_credited_at" => payout.reload.credit_settled_at.iso8601(6))
+      expect(invoice.snapshot.fetch("settlements")).to eq([{ "rail" => "razorpay", "id" => receipt.id, "currency" => "INR",
+        "credited_minor" => receipt.amount_minor, "credited_on" => "2026-12-05" }])
+      expect(invoice.snapshot.to_json).not_to include("PRIVATE-NEFT-REFERENCE", "123456789")
+    end
+
+    it "discards an invoice candidate when its Razorpay payout reverses during rendering" do
+      preparation = prepare_consultant_invoice
+      grant_invoice_consent
+      payout = razorpay_invoice_payout
+      allow_any_instance_of(Payroll::ConsultantInvoicePdf).to receive(:render).and_wrap_original do |method|
+        result = method.call
+        payout.update!(payout_status: "reversed")
+        result
+      end
+
+      expect(issuer.issue!).to eq(preparation)
+      expect(preparation.reload.error_code).to eq("waiting_credit")
+      expect(PayrollConsultantInvoice.count).to eq(0)
+    end
+  end
 end

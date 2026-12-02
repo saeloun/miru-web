@@ -70,31 +70,49 @@ module PaymentProviders
       end
 
       def salary_payout
-        return if payout_entity["id"].blank?
+        id = payout_entity["id"]
+        return unless id.is_a?(String) && id.match?(/\Apout_[A-Za-z0-9]+\z/)
 
-        @_salary_payout ||= PayrollRazorpayPayout.find_by(razorpay_payout_id: payout_entity["id"].to_s)
+        @_salary_payout ||= PayrollRazorpayPayout.find_by(razorpay_payout_id: id) || unresolved_salary_payout
+      end
+
+      def unresolved_salary_payout
+        reference = payout_entity["reference_id"]
+        return unless reference.is_a?(String) && reference.match?(/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/)
+
+        PayrollRazorpayPayout.open.where(payout_status: "unsent", razorpay_payout_id: nil)
+          .where.not(submitted_at: nil).find_by(idempotency_key: reference)
       end
 
       def process_salary
         return fail_with("Razorpay webhook secret is not configured") if salary_provider&.webhook_secret.blank?
         return fail_with("Invalid Razorpay webhook signature", :invalid_signature) unless salary_signature_valid?
 
-        salary_payout.with_lock do
-          status = salary_status
-          current = salary_payout.payout_status
-          if salary_transition_allowed?(current, status)
-            salary_payout.update!(
-              payout_status: status,
-              failure_code: status == "failed" ? failure_reason.to_s.first(200).presence : nil,
-              settled_at: status == "processed" ? (salary_payout.settled_at || Time.current) : salary_payout.settled_at
-            )
+        salary_payout.payroll_run.with_lock do
+          salary_payout.lock!
+          unless salary_identity_matches?
+            return fail_with("Razorpay salary payout does not match the approved payment")
           end
+          status = salary_status
+          salary_payout.observe_provider_status!(external_id: payout_entity["id"], status:,
+            failure_code: status == "failed" ? failure_reason.to_s.first(200).presence : nil)
         end
         true
       end
 
+      def salary_identity_matches?
+        salary_payout.source_matches?(salary_provider) &&
+          salary_payout.provider_reference == payout_entity["reference_id"] &&
+          salary_payout.validated_fund_account_id.present? &&
+          salary_payout.validated_fund_account_id == payout_entity["fund_account_id"] &&
+          salary_payout.amount_minor == payout_entity["amount"] && payout_entity["currency"] == "INR" &&
+          payout_entity["mode"] == "NEFT" && payout_entity["purpose"] == "salary" &&
+          (salary_payout.razorpay_payout_id == payout_entity["id"] ||
+            (salary_payout.razorpay_payout_id.nil? && salary_payout.submission_unknown?))
+      end
+
       def salary_provider
-        salary_payout.company.payments_providers.find_by(name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true)
+        @salary_provider ||= salary_payout.company.payments_providers.find_by(name: PaymentsProvider::RAZORPAY_PROVIDER)
       end
 
       def salary_signature_valid?
@@ -111,15 +129,6 @@ module PaymentProviders
         value = "processing" if value == "initiated"
         value = "failed" if value == "rejected"
         value if PayrollRazorpayPayout::PAYOUT_STATUSES.include?(value)
-      end
-
-      def salary_transition_allowed?(current, status)
-        return false if status.blank? || current == status || current == "reversed"
-        return status == "reversed" if current == "processed"
-        return false if %w[failed cancelled].include?(current)
-        return false if STATUS_RANK.key?(current) && STATUS_RANK.key?(status) && STATUS_RANK.fetch(status) <= STATUS_RANK.fetch(current)
-
-        true
       end
 
       def payout_entity

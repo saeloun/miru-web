@@ -16,12 +16,18 @@ import { label } from "../paymentLabels";
 import {
   documentKinds,
   remittanceApi,
+  targetParam,
   type DocumentKind,
   type RemittancePayment,
   type RemittancePage,
+  type RemittanceSource,
 } from "./api";
 
-type Target = { paymentId?: string; invoiceId?: string };
+type Target = {
+  paymentId?: string;
+  invoiceId?: string;
+  razorpayPayoutId?: string;
+};
 const errorMessage = (error: unknown) =>
   axios.isAxiosError(error) && typeof error.response?.data?.errors === "string"
     ? error.response.data.errors
@@ -38,7 +44,7 @@ export default function RemittanceDocuments(props: Target) {
     <ScopedDocuments
       key={`${companyId}:${user?.id}:${user?.current_workspace_id}:${
         props.paymentId || ""
-      }:${props.invoiceId || ""}`}
+      }:${props.invoiceId || ""}:${props.razorpayPayoutId || ""}`}
       {...props}
       companyId={companyId}
     />
@@ -49,12 +55,16 @@ function ScopedDocuments({
   companyId,
   paymentId,
   invoiceId,
+  razorpayPayoutId,
 }: Target & { companyId: string }) {
   const [data, setData] = useState<RemittancePage>();
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [source, setSource] = useState<RemittanceSource>("mercury");
+  const sourceId = useId();
+  const targeted = Boolean(paymentId || invoiceId || razorpayPayoutId);
   const controller = useRef<AbortController>();
   useLayoutEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
@@ -66,6 +76,10 @@ function ScopedDocuments({
     if (paymentId) filters.payment_instruction_id = paymentId;
 
     if (invoiceId) filters.invoice_id = invoiceId;
+
+    if (razorpayPayoutId) filters.razorpay_payout_id = razorpayPayoutId;
+
+    if (!targeted) filters.source = source;
     remittanceApi
       .list(companyId, filters, active.signal)
       .then(response => {
@@ -87,16 +101,52 @@ function ScopedDocuments({
       });
 
     return () => active.abort();
-  }, [companyId, paymentId, invoiceId, page, refresh]);
+  }, [
+    companyId,
+    paymentId,
+    invoiceId,
+    razorpayPayoutId,
+    page,
+    refresh,
+    source,
+    targeted,
+  ]);
   const currentData = data?.page === page ? data : undefined;
+  const domestic =
+    Boolean(razorpayPayoutId) ||
+    (!targeted && source === "razorpay") ||
+    currentData?.payments[0]?.source === "razorpay";
+
+  const heading = domestic
+    ? "Domestic NEFT documents"
+    : "Bank remittance documents";
   if (invoiceId && currentData?.payments.length === 0) return null;
 
   return (
     <section
       className="min-w-0 space-y-3 rounded-lg border p-3"
-      aria-label="Bank remittance documents"
+      aria-label={heading}
     >
-      <h3 className="font-semibold">Bank remittance documents</h3>
+      <h3 className="font-semibold">{heading}</h3>
+      {!targeted && (
+        <div className="space-y-1">
+          <Label htmlFor={sourceId}>Payment method</Label>
+          <select
+            id={sourceId}
+            className="w-full rounded-md border bg-background p-2 text-sm sm:w-auto"
+            value={source}
+            onChange={event => {
+              controller.current?.abort();
+              setData(undefined);
+              setPage(1);
+              setSource(event.target.value as RemittanceSource);
+            }}
+          >
+            <option value="mercury">Mercury international wire</option>
+            <option value="razorpay">RazorpayX domestic NEFT</option>
+          </select>
+        </div>
+      )}
       <Button
         type="button"
         variant="outline"
@@ -106,9 +156,9 @@ function ScopedDocuments({
         Refresh remittance history
       </Button>
       <p className="text-sm text-muted-foreground">
-        Upload bank-issued FIRC, FIRA or inward-remittance advice. Uploads are
-        declared evidence, not verification of authenticity. A Mercury receipt
-        is not a FIRC. Document receipt does not change payment credit.
+        {domestic
+          ? "Upload bank-issued NEFT credit advice for this domestic transfer. Payment credit is recorded separately by Accounts."
+          : "Upload bank-issued FIRC, FIRA or inward-remittance advice. Uploads are declared evidence, not verification of authenticity. A Mercury receipt is not a FIRC. Document receipt does not change payment credit."}
       </p>
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -119,11 +169,15 @@ function ScopedDocuments({
         <p role="status">Loading private remittance history…</p>
       )}
       {currentData?.payments.length === 0 && (
-        <p className="text-sm">No submitted Mercury transfers are available.</p>
+        <p className="text-sm">
+          {domestic
+            ? "No confirmed RazorpayX credits are available."
+            : "No submitted Mercury transfers are available."}
+        </p>
       )}
       {currentData?.payments.map(payment => (
         <PaymentDocuments
-          key={payment.id}
+          key={`${payment.source}:${payment.id}`}
           companyId={companyId}
           payment={payment}
           refresh={() => setRefresh(value => value + 1)}
@@ -163,7 +217,10 @@ function PaymentDocuments({
   refresh: () => void;
 }) {
   const formId = useId();
-  const [kind, setKind] = useState<DocumentKind>("firc");
+  const kinds =
+    payment.document_kinds ||
+    (["firc", "fira", "inward_remittance_advice"] as const);
+  const [kind, setKind] = useState<DocumentKind>(kinds[0]);
   const [reason, setReason] = useState("");
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
@@ -189,7 +246,7 @@ function PaymentDocuments({
     }
     const body = new FormData();
     body.append("company_id", companyId);
-    body.append("payment_instruction_id", payment.id);
+    body.append(targetParam(payment.source), payment.id);
     Object.entries({
       kind,
       reason,
@@ -223,7 +280,7 @@ function PaymentDocuments({
     try {
       const response = await remittanceApi.download(
         companyId,
-        payment.id,
+        payment,
         document.id,
         active.current.signal
       );
@@ -253,7 +310,11 @@ function PaymentDocuments({
     >
       <h4 className="font-medium">
         {payment.period} ·{" "}
-        {payment.beneficiary === "spouse" ? "Spouse" : "Consultant"} transfer
+        {payment.source === "razorpay"
+          ? "RazorpayX NEFT"
+          : `${
+              payment.beneficiary === "spouse" ? "Spouse" : "Consultant"
+            } transfer`}
       </h4>
       <p className="text-sm">Payment: {label(payment.payment_state)}</p>
       <p className="text-sm">
@@ -304,9 +365,9 @@ function PaymentDocuments({
               onChange={event => setKind(event.target.value as DocumentKind)}
               className="w-full rounded-md border bg-background p-2 text-sm"
             >
-              {Object.entries(documentKinds).map(([value, title]) => (
+              {kinds.map(value => (
                 <option key={value} value={value}>
-                  {title}
+                  {documentKinds[value]}
                 </option>
               ))}
             </select>

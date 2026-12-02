@@ -53,6 +53,7 @@ class PayrollRunPolicy < ApplicationPolicy
   def record_india_credit?
     show? && record.accounts_reviewer_id == user.id
   end
+  alias_method :record_razorpay_credit?, :record_india_credit?
 
   def roles
     user.roles.where(resource_type: "Company", resource_id: workspace_id, name: %w[owner admin book_keeper])
