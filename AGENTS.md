@@ -29,6 +29,13 @@ Keep this file short. Treat it as a router for repo-specific rules.
 - On SPA pages, prefer settled route checks over generic `networkidle` when background requests stay alive.
 - If a user reports a live production bug, reproduce it on the real domain when practical before declaring root cause.
 
+## Parallel release work
+
+- Start independent work in parallel on this machine for multi-PR releases and substantial fixes. Keep up to three useful delegates active alongside the Codex coordinator, within available slots, local capacity, and included quotas. Refill freed slots from the release queue and keep working while delegates run.
+- Use Antigravity (`agy` / Gemini Neon) for the first bounded implementation, Claude Code for separate implementation or independent review, and GLM (Z.AI through OpenCode) and Kimi for parallel CI triage, backlog investigation, and review. Use local Qwen or Inkling for focused tasks or when a subscribed provider is unavailable. Follow `~/.codex/docs/coding-agents.md` for the installed routes. Use existing subscriptions only and continue with available providers when a route fails.
+- Give each delegate a concrete deliverable, base SHA, checks, and a time limit. Give each writer a linked worktree and distinct file ownership. Give reviewers the exact diff and use a different worker from the author. Keep customer data and credentials out of delegate prompts.
+- Codex owns integration, independent tests, and publication. Run CI and production readiness checks alongside fixes, merge eligible PRs as they clear review and CI, and verify the deployed revision and smoke tests through the existing production workflow.
+
 ## gstack
 
 - gstack is required for AI-assisted work in this repo. If `~/.claude/skills/gstack/bin` is missing, stop and ask the user to install it with `git clone --depth 1 https://github.com/garrytan/gstack.git ~/.claude/skills/gstack && cd ~/.claude/skills/gstack && ./setup --team`.
