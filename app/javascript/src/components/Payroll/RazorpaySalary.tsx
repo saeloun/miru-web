@@ -19,6 +19,8 @@ const issueLabel = (code: string) =>
       "The Razorpay key must start with rzp_test_ or rzp_live_.",
     razorpayx_account_missing:
       "Enter the RazorpayX funding account number in Payment settings.",
+    razorpay_payout_source_changed:
+      "Reconcile any existing payout with its original funding account before sending another.",
     bank_not_validated:
       "Check this bank account with RazorpayX before sending salary.",
     bank_validation_pending:

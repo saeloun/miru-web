@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_101600) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -2063,6 +2063,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_180000) do
     t.datetime "released_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "source_context_digest"
+    t.string "validated_fund_account_id"
     t.index ["company_id"], name: "index_payroll_razorpay_payouts_on_company_id"
     t.index ["consultant_compensation_id"], name: "index_payroll_razorpay_payouts_on_consultant_compensation_id"
     t.index ["employment_id"], name: "index_payroll_razorpay_payouts_on_employment_id"
@@ -2072,6 +2074,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_180000) do
     t.index ["payroll_run_id", "employment_id"], name: "index_payroll_razorpay_payouts_one_open", unique: true, where: "(released_at IS NULL)"
     t.index ["payroll_run_id"], name: "index_payroll_razorpay_payouts_on_payroll_run_id"
     t.index ["prepared_by_id"], name: "index_payroll_razorpay_payouts_on_prepared_by_id"
+    t.index ["razorpay_payout_id"], name: "index_payroll_razorpay_payouts_on_provider_payout", unique: true, where: "(razorpay_payout_id IS NOT NULL)"
     t.index ["submitted_by_id"], name: "index_payroll_razorpay_payouts_on_submitted_by_id"
     t.check_constraint "amount_minor > 0", name: "payroll_razorpay_payout_amount"
     t.check_constraint "name_match::text = ANY (ARRAY['pending'::character varying, 'matched'::character varying, 'review'::character varying]::text[])", name: "payroll_razorpay_payout_name_match"

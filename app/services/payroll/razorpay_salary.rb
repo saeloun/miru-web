@@ -12,10 +12,11 @@ module Payroll
       Entitlement.require!(@run.company_id)
       head = @run.current_revision
       lines = head&.payroll_payload&.fetch("lines", []) || []
+      source = provider
       {
-        writes_enabled: writes_enabled?,
-        environment: key_environment,
-        source_account_configured: provider&.payout_account_number.present? || false,
+        writes_enabled: writes_enabled?(source),
+        environment: key_environment(source),
+        source_account_configured: source&.payout_account_number.present? || false,
         revision_digest: head&.digest,
         lines: lines.filter_map { |line| line_review(line, head) }
       }
@@ -28,16 +29,17 @@ module Payroll
         require_current_digest!(expected_digest)
         employment = employment!(employment_id)
         prepared = prepared_line!(employment)
+        source = ensure_configured!(provider)
         payout = open_payout(employment.id)
-        release_stale!(payout, prepared) if payout
+        release_stale!(payout, prepared, source) if payout
         payout = open_payout(employment.id)
         return payout if payout&.validation_status == "active"
-        return refresh_validation!(payout) if payout&.validation_id.present? && payout.validation_status == "pending"
+        return refresh_validation!(payout, source) if payout&.validation_id.present? && payout.validation_status == "pending"
 
-        payout ||= create_payout!(actor, employment, prepared)
-        blocked!("bank_already_paid") if payout.razorpay_payout_id.present?
-        ensure_writable!
-        apply_validation!(payout, client.validate_bank_account(validation_payload(employment, prepared.fetch(:details))))
+        blocked!("bank_already_paid") if payout&.razorpay_payout_id.present?
+        ensure_writable!(source)
+        payout ||= create_payout!(actor, employment, prepared, source)
+        apply_validation!(payout, client(source).validate_bank_account(validation_payload(employment, prepared.fetch(:details), source)))
       end
     rescue PaymentProviders::RazorpayClient::Error => error
       conflict!(error.message.to_s.truncate(300))
@@ -46,6 +48,7 @@ module Payroll
     def confirm_name!(actor:, payout_id:, expected_digest:)
       mutate(payout_id, expected_digest) do |payout|
         authorize!(actor)
+        require_source!(payout, ensure_configured!(provider))
         prepared = prepared_line!(payout.employment)
         blocked!("bank_details_changed") unless payout.bank_details_digest == prepared.dig(:report, "bank_digest")
         blocked!("bank_validation_not_active") unless payout.validation_status == "active"
@@ -56,24 +59,23 @@ module Payroll
 
     def submit!(actor:, payout_id:, expected_digest:)
       Entitlement.require!(@run.company_id)
-      payout, payload = @run.with_lock do
+      payout, payload, source = @run.with_lock do
         authorize!(actor)
         require_current_digest!(expected_digest)
         payout = open_payouts.lock.find(record_id(payout_id, "payout_id_invalid"))
-        if payout.razorpay_payout_id.present?
-          ensure_configured!
-          return refresh_payout!(payout)
-        end
+        source = ensure_configured!(provider)
+        require_source!(payout, source)
+        return refresh_payout!(payout, source) if payout.razorpay_payout_id.present?
         blocked!("submission_outcome_unknown") if payout.submission_unknown?
 
         prepared = prepared_line!(payout.employment)
         ready_to_pay!(payout, prepared)
-        ensure_writable!
-        payload = payout_payload(payout, prepared)
+        ensure_writable!(source)
+        payload = payout_payload(payout, source)
         payout.update!(submitted_by: actor, submitted_at: Time.current, failure_code: "submission_outcome_unknown")
-        [payout, payload]
+        [payout, payload, source]
       end
-      dispatch_payout!(payout, payload)
+      dispatch_payout!(payout, payload, source)
     rescue PaymentProviders::RazorpayClient::Error => error
       conflict!(error.message.to_s.truncate(300))
     end
@@ -81,9 +83,10 @@ module Payroll
     def refresh!(actor:, payout_id:, expected_digest:)
       mutate(payout_id, expected_digest) do |payout|
         authorize!(actor)
-        ensure_configured!
-        payout = refresh_validation!(payout) if payout.validation_id.present? && payout.validation_status == "pending"
-        payout.razorpay_payout_id.present? ? refresh_payout!(payout) : payout
+        source = ensure_configured!(provider(include_disabled: true))
+        require_source!(payout, source)
+        payout = refresh_validation!(payout, source) if payout.validation_id.present? && payout.validation_status == "pending"
+        payout.razorpay_payout_id.present? ? refresh_payout!(payout, source) : payout
       end
     rescue PaymentProviders::RazorpayClient::Error => error
       conflict!(error.message.to_s.truncate(300))
@@ -141,19 +144,20 @@ module Payroll
         ["india_handoff_activity"]
       end
 
-      def create_payout!(actor, employment, prepared)
+      def create_payout!(actor, employment, prepared, source)
         report = prepared.fetch(:report)
         open_payouts.create!(
           company_id: @run.company_id, payroll_revision: @run.current_revision, employment:,
           consultant_compensation_id: report["terms_id"], prepared_by: actor, amount_minor: prepared.fetch(:amount),
           bank_details_digest: report["bank_digest"], account_mask: mask(prepared.dig(:details, "bank_account_number")),
-          idempotency_key: SecureRandom.uuid
+          idempotency_key: SecureRandom.uuid, source_context_digest: PayrollRazorpayPayout.source_digest(source)
         )
       end
 
-      def release_stale!(payout, prepared)
+      def release_stale!(payout, prepared, source)
+        require_source!(payout, source) if payout.sent?
         return if payout.bank_details_digest == prepared.dig(:report, "bank_digest") &&
-          payout.payroll_revision_id == @run.current_revision.id && !payout.retryable?
+          payout.payroll_revision_id == @run.current_revision.id && payout.source_matches?(source) && !payout.retryable?
         blocked!("bank_details_changed_after_payout") if payout.sent? && !payout.retryable?
 
         payout.update!(released_at: Time.current)
@@ -166,7 +170,8 @@ module Payroll
         blocked!("bank_account_invalid") if payout.validation_status == "invalid"
         blocked!("bank_validation_failed") if payout.validation_status == "failed"
         blocked!("bank_name_needs_review") if payout.name_match == "review"
-        blocked!("bank_not_validated") unless payout.validation_status == "active" && payout.name_match == "matched"
+        blocked!("bank_not_validated") unless payout.validation_status == "active" && payout.name_match == "matched" &&
+          payout.validated_fund_account_id.present?
       end
 
       def apply_validation!(payout, body, expected_id: nil)
@@ -179,7 +184,9 @@ module Payroll
         results = body["validation_results"]
         account_status = results["account_status"]
         registered = results["registered_name"].strip if results["registered_name"].is_a?(String)
-        if body["status"] == "completed" && account_status == "active" && registered.blank?
+        fund_account_id = body.dig("fund_account", "id") if body["fund_account"].is_a?(Hash)
+        if body["status"] == "completed" && account_status == "active" &&
+            (registered.blank? || !fund_account_id.is_a?(String) || !fund_account_id.match?(/\Afa_[A-Za-z0-9]+\z/))
           blocked!("bank_validation_response_invalid")
         end
         validation_status = if body["status"] == "completed" && account_status == "active"
@@ -193,12 +200,13 @@ module Payroll
         end
         name_match = validation_status == "active" && names_match?(registered, payout.employment) ? "matched" : (validation_status == "active" ? "review" : "pending")
         payout.update!(validation_id: body["id"], validation_status:, name_match:,
+          validated_fund_account_id: validation_status == "active" ? fund_account_id : nil,
           registered_name: registered.presence, validated_at: Time.current, failure_code: nil)
         payout
       end
 
-      def dispatch_payout!(payout, payload)
-        body = client.create_bank_payout(payload, idempotency_key: payout.idempotency_key)
+      def dispatch_payout!(payout, payload, source)
+        body = client(source).create_bank_payout(payload, idempotency_key: payout.idempotency_key)
         payout.with_lock do
           apply_payout!(payout, body) if payout.submission_unknown? && payout.razorpay_payout_id.blank?
         end
@@ -210,7 +218,9 @@ module Payroll
       def apply_payout!(payout, body)
         return payout unless body.is_a?(Hash)
         return payout unless body["amount"].is_a?(Integer) && body["amount"] == payout.amount_minor && body["currency"] == "INR" &&
-          body["reference_id"] == payout_reference(payout)
+          body["reference_id"] == payout.provider_reference && body["fund_account_id"] == payout.validated_fund_account_id &&
+          body.fetch("entity", "payout") == "payout" && body.fetch("mode", "NEFT") == "NEFT" &&
+          body.fetch("purpose", "salary") == "salary"
 
         id = body["id"]
         return payout unless id.is_a?(String) && id.match?(/\Apout_[A-Za-z0-9]+\z/)
@@ -236,33 +246,29 @@ module Payroll
         payout
       end
 
-      def refresh_validation!(payout)
+      def refresh_validation!(payout, source)
         return payout unless payout.validation_id.present?
 
-        apply_validation!(payout, client.fetch_bank_validation(payout.validation_id), expected_id: payout.validation_id)
+        apply_validation!(payout, client(source).fetch_bank_validation(payout.validation_id), expected_id: payout.validation_id)
       end
 
-      def refresh_payout!(payout)
-        apply_payout!(payout, client.fetch_bank_payout(payout.razorpay_payout_id))
+      def refresh_payout!(payout, source)
+        apply_payout!(payout, client(source).fetch_bank_payout(payout.razorpay_payout_id))
       end
 
-      def validation_payload(employment, details)
+      def validation_payload(employment, details, source)
         {
-          account_number: provider.payout_account_number,
+          account_number: source.payout_account_number,
           fund_account: fund_account(employment, details)
         }
       end
 
-      def payout_payload(payout, prepared)
+      def payout_payload(payout, source)
         {
-          account_number: provider.payout_account_number, amount: payout.amount_minor, currency: "INR", mode: "NEFT",
-          purpose: "salary", fund_account: fund_account(payout.employment, prepared.fetch(:details)),
-          queue_if_low_balance: true, reference_id: payout_reference(payout), narration: "Salary"
+          account_number: source.payout_account_number, amount: payout.amount_minor, currency: "INR", mode: "NEFT",
+          purpose: "salary", fund_account_id: payout.validated_fund_account_id,
+          queue_if_low_balance: true, reference_id: payout.provider_reference, narration: "Salary"
         }
-      end
-
-      def payout_reference(payout)
-        "salary-#{payout.id}"
       end
 
       def fund_account(employment, details)
@@ -292,31 +298,37 @@ module Payroll
         end
       end
 
-      def ensure_writable!
-        ensure_configured!
-        blocked!("razorpay_writes_disabled") unless writes_enabled?
+      def ensure_writable!(source)
+        blocked!("razorpay_writes_disabled") unless writes_enabled?(source)
       end
 
-      def ensure_configured!
-        blocked!("razorpayx_not_configured") unless provider&.razorpay_configured?
-        blocked!("razorpay_key_environment_unknown") unless key_environment
-        blocked!("razorpayx_account_missing") unless provider.payout_account_number.to_s.match?(/\A\d{5,30}\z/)
+      def ensure_configured!(source)
+        blocked!("razorpayx_not_configured") unless source&.razorpay_configured?
+        blocked!("razorpay_key_environment_unknown") unless key_environment(source)
+        blocked!("razorpayx_account_missing") unless source.payout_account_number.to_s.match?(/\A\d{5,30}\z/)
+        source
       end
 
-      def writes_enabled?
-        RazorpayWrites.enabled?(@run.company_id, key_environment)
+      def require_source!(payout, source)
+        blocked!("razorpay_payout_source_changed") unless payout.source_matches?(source)
       end
 
-      def key_environment
-        RazorpayWrites.environment_for(provider&.key_id)
+      def writes_enabled?(source)
+        RazorpayWrites.enabled?(@run.company_id, key_environment(source))
       end
 
-      def provider
-        @provider ||= PaymentsProvider.find_by(company_id: @run.company_id, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true)
+      def key_environment(source)
+        RazorpayWrites.environment_for(source&.key_id)
       end
 
-      def client
-        PaymentProviders::RazorpayClient.new(provider:)
+      def provider(include_disabled: false)
+        scope = PaymentsProvider.where(company_id: @run.company_id, name: PaymentsProvider::RAZORPAY_PROVIDER)
+        scope = scope.where(enabled: true) unless include_disabled
+        scope.first
+      end
+
+      def client(source)
+        PaymentProviders::RazorpayClient.new(provider: source)
       end
 
       def open_payout(employment_id)

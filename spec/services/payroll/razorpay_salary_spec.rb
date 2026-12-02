@@ -7,6 +7,10 @@ RSpec.describe Payroll::RazorpaySalary do
 
   let(:service) { described_class.new(run) }
   let(:client) { instance_double(PaymentProviders::RazorpayClient) }
+  let(:provider) do
+    create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_test_salary", key_secret: "secret", payout_account_number: "2323230003049615" })
+  end
 
   around { |example| travel_to(Time.utc(2026, 12, 5, 12)) { example.run } }
 
@@ -17,18 +21,19 @@ RSpec.describe Payroll::RazorpaySalary do
     configure_synthetic_pto_policy
     record_synthetic_pto_treatment
     allow(ENV).to receive(:[]).with("MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT").and_return("test")
-    create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
-      settings: { key_id: "rzp_test_salary", key_secret: "secret", payout_account_number: "2323230003049615" })
+    provider
     allow(PaymentProviders::RazorpayClient).to receive(:new).and_return(client)
   end
 
-  def validation(name, id: "fav_synthetic", status: "completed")
+  def validation(name, id: "fav_synthetic", status: "completed", fund_account_id: "fa_synthetic")
     { "id" => id, "entity" => "fund_account.validation", "status" => status,
-      "validation_results" => { "account_status" => ("active" if status == "completed"), "registered_name" => name } }
+      "validation_results" => { "account_status" => ("active" if status == "completed"), "registered_name" => name },
+      "fund_account" => { "id" => fund_account_id } }
   end
 
   def payout_response(payout, id: "pout_synthetic", status: "processing", amount: payout.amount_minor)
-    { "id" => id, "status" => status, "amount" => amount, "currency" => "INR", "reference_id" => "salary-#{payout.id}" }
+    { "id" => id, "status" => status, "amount" => amount, "currency" => "INR", "reference_id" => payout.idempotency_key,
+      "fund_account_id" => payout.validated_fund_account_id, "mode" => "NEFT", "purpose" => "salary" }
   end
 
   it "pays the approved INR net by NEFT only after the registered name matches" do
@@ -39,6 +44,7 @@ RSpec.describe Payroll::RazorpaySalary do
 
     expect(payout.name_match).to eq("review")
     expect(payout.validation_status).to eq("active")
+    expect(payout.validated_fund_account_id).to eq("fa_synthetic")
     expect do
       service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
     end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("bank_name_needs_review") }
@@ -50,7 +56,8 @@ RSpec.describe Payroll::RazorpaySalary do
     expect(paid.payout_status).to eq("processing")
     expect(paid.razorpay_payout_id).to eq("pout_synthetic")
     expect(client).to have_received(:create_bank_payout).with(
-      hash_including(account_number: "2323230003049615", amount: 6_250_000, currency: "INR", mode: "NEFT", purpose: "salary"),
+      hash_including(account_number: "2323230003049615", fund_account_id: "fa_synthetic", amount: 6_250_000,
+        currency: "INR", mode: "NEFT", purpose: "salary", reference_id: payout.idempotency_key),
       idempotency_key: payout.idempotency_key
     )
     expect(client).to have_received(:validate_bank_account).with(
@@ -90,6 +97,69 @@ RSpec.describe Payroll::RazorpaySalary do
       service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
     end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("bank_validation_response_invalid") }
     expect(service.review[:lines].first["payout"]).to be_nil
+  end
+
+  it "cannot activate a validation without a provider fund account ID" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant", fund_account_id: nil))
+
+    expect do
+      service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("bank_validation_response_invalid") }
+    expect(service.review[:lines].first["payout"]).to be_nil
+  end
+
+  it "rejects cross-mode reuse and validates the unsent line again under the new source" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Different Person"), validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    provider.update!(settings: provider.settings.merge("key_id" => "rzp_live_synthetic"))
+    allow(ENV).to receive(:[]).with("MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT").and_return("live")
+    expect(client).not_to receive(:create_bank_payout)
+
+    expect do
+      service.confirm_name!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_payout_source_changed") }
+    expect do
+      service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_payout_source_changed") }
+
+    replacement = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    expect(payout.reload.released_at).to be_present
+    expect(replacement.source_context_digest).not_to eq(payout.source_context_digest)
+    expect(replacement.source_matches?(provider)).to be(true)
+  end
+
+  it "allows same-source credential rotation and read-only refresh after disablement" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    provider.update!(settings: provider.settings.merge("key_id" => "rzp_test_rotated", "key_secret" => "rotated-synthetic"))
+    allow(client).to receive(:create_bank_payout).and_return(payout_response(payout))
+    service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+
+    provider.update!(enabled: false)
+    allow(client).to receive(:fetch_bank_payout).with("pout_synthetic").and_return(payout_response(payout, status: "processed"))
+    expect(service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest).payout_status).to eq("processed")
+  end
+
+  it "holds legacy and changed-source unresolved submissions" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    expect(client).to receive(:create_bank_payout).once.and_raise(PaymentProviders::RazorpayClient::Error)
+    service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    provider.update!(settings: provider.settings.merge("payout_account_number" => "2323230003049620"))
+
+    expect do
+      service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_payout_source_changed") }
+    PayrollRazorpayPayout.where(id: payout.id).update_all(source_context_digest: nil)
+    expect do
+      service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_payout_source_changed") }
+    expect(PayrollRazorpayPayout.bank_activity).to exist(id: payout.id)
+    expect(payout.reload.released_at).to be_nil
   end
 
   it "keeps a timed-out salary submission reserved across retries, revisions and manual handoffs" do
@@ -137,6 +207,18 @@ RSpec.describe Payroll::RazorpaySalary do
 
     expect(payout.reload).to be_submission_unknown
     expect(payout).not_to be_retryable
+  end
+
+  it "does not trust a payout response for a different fund account" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    allow(client).to receive(:create_bank_payout).and_return(payout_response(payout, status: "processed").merge("fund_account_id" => "fa_other"))
+
+    service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+
+    expect(payout.reload).to be_submission_unknown
+    expect(payout.razorpay_payout_id).to be_nil
   end
 
   it "does not create a payout after the same entitlement enters the manual handoff" do

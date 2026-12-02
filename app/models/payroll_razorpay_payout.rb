@@ -17,7 +17,7 @@ class PayrollRazorpayPayout < ApplicationRecord
 
   attr_readonly :company_id, :payroll_run_id, :payroll_revision_id, :employment_id,
     :consultant_compensation_id, :prepared_by_id, :amount_minor, :bank_details_digest,
-    :account_mask, :idempotency_key
+    :account_mask, :idempotency_key, :source_context_digest
 
   validates :amount_minor, numericality: { only_integer: true, greater_than: 0 }
   validates :validation_status, inclusion: { in: VALIDATION_STATUSES }
@@ -31,6 +31,24 @@ class PayrollRazorpayPayout < ApplicationRecord
       .or(where(payout_status: "unsent").where.not(submitted_at: nil))
       .or(where(payout_status: %w[cancelled reversed]).where.not(settled_at: nil)).open
   }
+
+  def self.source_digest(provider)
+    return unless provider&.id && provider.name == PaymentsProvider::RAZORPAY_PROVIDER
+
+    mode = Payroll::RazorpayWrites.environment_for(provider.key_id)
+    account_number = provider.payout_account_number.to_s
+    return unless mode && account_number.match?(/\A\d{5,30}\z/)
+
+    Payroll::MercurySetup.digest(["razorpay_payout_source", provider.company_id, provider.id, mode, account_number])
+  end
+
+  def source_matches?(provider)
+    source_context_digest.present? && provider&.company_id == company_id && source_context_digest == self.class.source_digest(provider)
+  end
+
+  def provider_reference
+    idempotency_key
+  end
 
   def retryable?
     payout_status.in?(%w[cancelled reversed]) && settled_at.nil?
