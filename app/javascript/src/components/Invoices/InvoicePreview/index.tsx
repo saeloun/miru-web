@@ -249,9 +249,12 @@ const InvoicePreview: React.FC<InvoicePreviewProps> = ({
         toast.error(error.response.data.error);
       } else if (error.response?.data?.errors) {
         const errors = error.response.data.errors;
-        const errorMessage = Array.isArray(errors)
-          ? errors.join(", ")
-          : Object.values(errors).flat().join(", ");
+        const errorMessage =
+          typeof errors === "string"
+            ? errors
+            : Array.isArray(errors)
+            ? errors.join(", ")
+            : Object.values(errors).flat().join(", ");
         toast.error(errorMessage);
       } else if (error.message) {
         toast.error(error.message);
