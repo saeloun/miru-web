@@ -162,6 +162,22 @@ RSpec.describe Payroll::RazorpaySalary do
     expect(payout.reload.released_at).to be_nil
   end
 
+  it "requires revalidation after a new approval even when the payout amount is unchanged" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    current = approve_revision(parent: revision.digest)
+    expect(client).not_to receive(:create_bank_payout)
+
+    expect do
+      service.submit!(actor: owner, payout_id: payout.id, expected_digest: current.digest)
+    end.to raise_error(Payroll::Workflow::Conflict, /prepared on an earlier revision/)
+
+    replacement = service.validate!(actor: owner, employment_id: employment.id, expected_digest: current.digest)
+    expect(replacement).to have_attributes(payroll_revision_id: current.id, amount_minor: payout.amount_minor)
+    expect(payout.reload).to have_attributes(released_at: be_present, submitted_at: nil)
+  end
+
   it "keeps a timed-out salary submission reserved across retries, revisions and manual handoffs" do
     revision = approve_revision
     allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
