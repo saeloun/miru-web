@@ -36,10 +36,7 @@ module Payroll
         return payout if payout&.validation_status == "active"
         return refresh_validation!(payout, source) if payout&.validation_id.present? && payout.validation_status == "pending"
 
-        blocked!("bank_already_paid") if payout&.razorpay_payout_id.present?
-        ensure_writable!(source)
-        payout ||= create_payout!(actor, employment, prepared, source)
-        apply_validation!(payout, client(source).validate_bank_account(validation_payload(employment, prepared.fetch(:details), source)))
+        request_validation!(payout, actor, employment, prepared, source)
       end
     rescue PaymentProviders::RazorpayClient::Error => error
       conflict!(error.message.to_s.truncate(300))
@@ -68,12 +65,7 @@ module Payroll
         return refresh_payout!(payout, source) if payout.razorpay_payout_id.present?
         blocked!("submission_outcome_unknown") if payout.submission_unknown?
 
-        prepared = prepared_line!(payout.employment)
-        ready_to_pay!(payout, prepared)
-        ensure_writable!(source)
-        payload = payout_payload(payout, source)
-        payout.update!(submitted_by: actor, submitted_at: Time.current, failure_code: "submission_outcome_unknown")
-        [payout, payload, source]
+        [payout, reserve_submission!(payout, actor, source), source]
       end
       dispatch_payout!(payout, payload, source)
     rescue PaymentProviders::RazorpayClient::Error => error
@@ -174,35 +166,50 @@ module Payroll
           payout.validated_fund_account_id.present?
       end
 
+      def request_validation!(payout, actor, employment, prepared, source)
+        blocked!("bank_already_paid") if payout&.razorpay_payout_id.present?
+        ensure_writable!(source)
+        payout ||= create_payout!(actor, employment, prepared, source)
+        body = client(source).validate_bank_account(validation_payload(employment, prepared.fetch(:details), source))
+        apply_validation!(payout, body)
+      end
+
       def apply_validation!(payout, body, expected_id: nil)
+        status = validation_status!(body, expected_id)
+        name = body.dig("validation_results", "registered_name")
+        name = name.is_a?(String) ? name.strip.presence : nil
+        fund_account_id = body.dig("fund_account", "id") if body["fund_account"].is_a?(Hash)
+        if status == "active" && (name.blank? || !fund_account_id.is_a?(String) || !fund_account_id.match?(/\Afa_[A-Za-z0-9]+\z/))
+          blocked!("bank_validation_response_invalid")
+        end
+        match = status == "active" ? (names_match?(name, payout.employment) ? "matched" : "review") : "pending"
+        payout.update!(validation_id: body["id"], validation_status: status, name_match: match,
+          validated_fund_account_id: status == "active" ? fund_account_id : nil,
+          registered_name: name, validated_at: Time.current, failure_code: nil)
+        payout
+      end
+
+      def validation_status!(body, expected_id)
         unless body.is_a?(Hash) && body["entity"] == "fund_account.validation" &&
             body["id"].is_a?(String) && body["id"].match?(/\Afav_[A-Za-z0-9]+\z/) &&
-            (expected_id.nil? || body["id"] == expected_id) && body["validation_results"].is_a?(Hash) &&
-            body["status"].in?(%w[created completed failed])
+            (expected_id.nil? || body["id"] == expected_id) && body["validation_results"].is_a?(Hash)
           blocked!("bank_validation_response_invalid")
         end
-        results = body["validation_results"]
-        account_status = results["account_status"]
-        registered = results["registered_name"].strip if results["registered_name"].is_a?(String)
-        fund_account_id = body.dig("fund_account", "id") if body["fund_account"].is_a?(Hash)
-        if body["status"] == "completed" && account_status == "active" &&
-            (registered.blank? || !fund_account_id.is_a?(String) || !fund_account_id.match?(/\Afa_[A-Za-z0-9]+\z/))
-          blocked!("bank_validation_response_invalid")
+
+        case body["status"]
+        when "completed" then body.dig("validation_results", "account_status") == "active" ? "active" : "invalid"
+        when "failed" then "failed"
+        when "created" then "pending"
+        else blocked!("bank_validation_response_invalid")
         end
-        validation_status = if body["status"] == "completed" && account_status == "active"
-          "active"
-        elsif body["status"] == "completed"
-          "invalid"
-        elsif body["status"] == "failed"
-          "failed"
-        else
-          "pending"
-        end
-        name_match = validation_status == "active" && names_match?(registered, payout.employment) ? "matched" : (validation_status == "active" ? "review" : "pending")
-        payout.update!(validation_id: body["id"], validation_status:, name_match:,
-          validated_fund_account_id: validation_status == "active" ? fund_account_id : nil,
-          registered_name: registered.presence, validated_at: Time.current, failure_code: nil)
-        payout
+      end
+
+      def reserve_submission!(payout, actor, source)
+        ready_to_pay!(payout, prepared_line!(payout.employment))
+        ensure_writable!(source)
+        payload = payout_payload(payout, source)
+        payout.update!(submitted_by: actor, submitted_at: Time.current, failure_code: "submission_outcome_unknown")
+        payload
       end
 
       def dispatch_payout!(payout, payload, source)
@@ -216,15 +223,8 @@ module Payroll
       end
 
       def apply_payout!(payout, body)
-        return payout unless body.is_a?(Hash)
-        return payout unless body["amount"].is_a?(Integer) && body["amount"] == payout.amount_minor && body["currency"] == "INR" &&
-          body["reference_id"] == payout.provider_reference && body["fund_account_id"] == payout.validated_fund_account_id &&
-          body.fetch("entity", "payout") == "payout" && body.fetch("mode", "NEFT") == "NEFT" &&
-          body.fetch("purpose", "salary") == "salary"
-
+        return payout unless matches_payout_response?(payout, body)
         id = body["id"]
-        return payout unless id.is_a?(String) && id.match?(/\Apout_[A-Za-z0-9]+\z/)
-        return payout if payout.razorpay_payout_id.present? && payout.razorpay_payout_id != id
 
         status = body["status"].to_s
         mapped = status == "rejected" ? "failed" : status
@@ -244,6 +244,16 @@ module Payroll
           settled_at: mapped == "processed" ? (payout.settled_at || Time.current) : payout.settled_at
         )
         payout
+      end
+
+      def matches_payout_response?(payout, body)
+        return false unless body.is_a?(Hash)
+        id = body["id"]
+        id.is_a?(String) && id.match?(/\Apout_[A-Za-z0-9]+\z/) && (payout.razorpay_payout_id.nil? || payout.razorpay_payout_id == id) &&
+          body["amount"].is_a?(Integer) && body["amount"] == payout.amount_minor && body["currency"] == "INR" &&
+          body["reference_id"] == payout.provider_reference && body["fund_account_id"] == payout.validated_fund_account_id &&
+          body.fetch("entity", "payout") == "payout" && body.fetch("mode", "NEFT") == "NEFT" &&
+          body.fetch("purpose", "salary") == "salary"
       end
 
       def refresh_validation!(payout, source)
