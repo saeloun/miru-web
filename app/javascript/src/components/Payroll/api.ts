@@ -411,6 +411,7 @@ export interface RazorpaySalaryPayout {
   name_match: "pending" | "matched" | "review";
   registered_name: string | null;
   payout_status: string;
+  retryable: boolean;
   razorpay_payout_id: string | null;
   failure_code: string | null;
   account_mask: string;

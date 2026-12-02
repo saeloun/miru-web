@@ -18,7 +18,7 @@ const issueLabel = (code: string) =>
     razorpay_key_environment_unknown:
       "The Razorpay key must start with rzp_test_ or rzp_live_.",
     razorpayx_account_missing:
-      "Enter the RazorpayX current-account number in Payment settings.",
+      "Enter the RazorpayX funding account number in Payment settings.",
     bank_not_validated:
       "Check this bank account with RazorpayX before sending salary.",
     bank_validation_pending:
@@ -37,7 +37,9 @@ const issueLabel = (code: string) =>
       "A RazorpayX payout already started for the previous bank details. Do not send another.",
     bank_already_paid: "A RazorpayX payout already exists for this person.",
     razorpay_salary_activity:
-      "A RazorpayX salary payout is in progress. Wait for it to finish or fail before sending another payment.",
+      "Reconcile the existing RazorpayX payout before sending another payment.",
+    submission_outcome_unknown:
+      "RazorpayX has not confirmed the payout. Check its status before taking further action.",
     approved_amount_changed:
       "The approved amount changed. Check the account again on the current revision.",
     bank_validation_not_active:
@@ -116,7 +118,7 @@ const RazorpaySalaryPanel = ({
             <h2 className="text-lg font-semibold">Salary via RazorpayX</h2>
             <p className="text-sm text-muted-foreground">
               India consultant net pay is sent by NEFT after RazorpayX confirms
-              the bank account. Invoice collection is unchanged.
+              the bank account. Validation requires RazorpayX Lite in live mode.
             </p>
           </div>
           <Badge variant="outline">
@@ -161,7 +163,9 @@ const RazorpaySalaryPanel = ({
                   </p>
                 </div>
                 <Badge variant="outline">
-                  {payout
+                  {payout?.payout_status === "submission_unknown"
+                    ? "Awaiting payout confirmation"
+                    : payout
                     ? `${payout.validation_status} · ${payout.payout_status}`
                     : "Not checked"}
                 </Badge>
@@ -173,7 +177,7 @@ const RazorpaySalaryPanel = ({
               )}
               {payout?.failure_code && (
                 <p className="text-sm text-destructive">
-                  {payout.failure_code}
+                  {issueLabel(payout.failure_code)}
                 </p>
               )}
               {blocked && (
@@ -188,11 +192,11 @@ const RazorpaySalaryPanel = ({
                   disabled={
                     busy ||
                     blocked ||
+                    !data?.writes_enabled ||
+                    data.environment !== "live" ||
                     !data?.revision_digest ||
                     (payout?.validation_status === "active" &&
-                      !["failed", "cancelled", "reversed"].includes(
-                        payout.payout_status
-                      ))
+                      !payout.retryable)
                   }
                   onClick={() =>
                     perform(() =>
@@ -229,6 +233,8 @@ const RazorpaySalaryPanel = ({
                   type="button"
                   disabled={
                     busy ||
+                    blocked ||
+                    !data?.writes_enabled ||
                     !payout ||
                     payout.validation_status !== "active" ||
                     payout.name_match !== "matched" ||

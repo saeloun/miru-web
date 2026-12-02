@@ -60,7 +60,13 @@ module PaymentProviders
     end
 
     def validate_bank_account(payload)
-      banking_request(:post, "/v1/fund_accounts/validations", JSON.generate(payload))
+      unless provider.key_id.to_s.start_with?("rzp_live_")
+        raise NotSent, "Bank account validation requires RazorpayX Lite in live mode"
+      end
+
+      validation = { source_account_number: payload.fetch(:account_number), validation_type: "penniless",
+        fund_account: payload.fetch(:fund_account) }
+      banking_request(:post, "/v1/fund_accounts/validations", JSON.generate(validation))
     end
 
     def fetch_bank_validation(validation_id)
