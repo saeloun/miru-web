@@ -510,6 +510,8 @@ RSpec.describe "Uploaded documents for signing", type: :system, js: true do
     check "Read-only"
     click_button "Save changes"
     expect(page).to have_css('[role="status"]', text: "All changes saved")
+    expect(page).to have_css('[data-pdf-ready="true"]')
+    expect(page).not_to have_content("Loading PDF preview…")
     click_button "Invite for review"
     expect(page).to have_content("Review invitation queued")
     record = SignatureRequest.find_by!(title: "Synthetic uploaded agreement")
@@ -557,6 +559,75 @@ RSpec.describe "Uploaded documents for signing", type: :system, js: true do
     expect(page).to have_content("This review link is unavailable")
     expect(page).not_to have_content("INR 12345")
     expect(@console_errors).to be_empty
+  end
+
+  it "reinitializes same-tab invitations and clears review state before showing an expired link" do
+    record = prepare_manual_approval
+    first = record.current_revision.review_invitations.create!(invited_by: admin,
+      recipient_id: record.current_revision.recipients.first.fetch("id"), expires_at: 1.day.from_now)
+    visit "/document-review##{first.access_token}"
+    expect(page).to have_content("Review this document")
+    click_button "Approve this version"
+    expect(page).to have_content("Review approved")
+    fill_in "Review comment", with: "Unsent old-version comment"
+    record.with_lock { record.revise!(actor: admin, attributes: { title: "Replacement invitation version" }) }
+    second = record.current_revision.review_invitations.create!(invited_by: admin,
+      recipient_id: record.current_revision.recipients.first.fetch("id"), expires_at: 1.day.from_now)
+    dismiss_confirm { page.execute_script("window.location.hash = arguments[0]", second.access_token) }
+    expect(page).to have_content("Synthetic uploaded agreement")
+    expect(page).not_to have_content("Replacement invitation version")
+    expect(page).to have_field("Review comment", with: "Unsent old-version comment")
+    expect(page.evaluate_script("window.location.hash.slice(1) === arguments[0]", second.access_token)).to be(true)
+    page.save_screenshot(Rails.root.join("tmp/capybara/signature-review-switch-cancel.png"), full: true)
+    accept_confirm { page.execute_script("window.location.reload()") }
+    expect(page).to have_content("Replacement invitation version")
+    expect(page).not_to have_content("Review approved")
+    expect(page).to have_field("Review comment", with: "")
+    expect(page.evaluate_script("window.location.hash")).to eq("")
+    expect(page.evaluate_script("document.querySelector('meta[name=referrer]').content")).to eq("no-referrer")
+    page.save_screenshot(Rails.root.join("tmp/capybara/signature-review-switch-current.png"), full: true)
+    second.update!(expires_at: 1.minute.ago)
+    page.execute_script("window.location.hash = arguments[0]", second.access_token)
+    expect(page).to have_content("This review link is unavailable")
+    expect(page).not_to have_content("Replacement invitation version")
+    expect(page).not_to have_field("Review comment")
+    expect(page.evaluate_script("window.location.hash")).to eq("")
+    page.save_screenshot(Rails.root.join("tmp/capybara/signature-review-switch-expired.png"), full: true)
+    expect(@console_errors).to be_empty
+  end
+
+  it "abandons a pending review when a different invitation opens in the same tab" do
+    record = prepare_manual_approval
+    first = record.current_revision.review_invitations.create!(invited_by: admin,
+      recipient_id: record.current_revision.recipients.first.fetch("id"), expires_at: 1.day.from_now)
+    script = page.driver.browser.page.command("Page.addScriptToEvaluateOnNewDocument", source: <<~JS)
+      if (location.hash.slice(1) === #{first.access_token.to_json}) {
+        const fetch = window.fetch.bind(window);
+        window.fetch = (...args) => args[0] === '/document-review/open'
+          ? fetch(...args).then(response => new Promise(resolve => {
+              window.pendingReviewReady = true;
+              window.releasePendingReview = () => resolve(response);
+            }))
+          : fetch(...args);
+      }
+    JS
+    visit "/document-review##{first.access_token}"
+    expect(page).to have_content("Loading document…")
+    page.document.synchronize do
+      raise Capybara::ExpectationNotMet unless page.evaluate_script("window.pendingReviewReady === true")
+    end
+    first.update!(revoked_at: Time.current)
+    second = record.current_revision.review_invitations.create!(invited_by: admin,
+      recipient_id: record.current_revision.recipients.first.fetch("id"), expires_at: 1.day.from_now)
+    page.execute_script("window.location.hash = arguments[0]", second.access_token)
+    expect(page).to have_content("Review this document")
+    expect(page.evaluate_script("window.releasePendingReview === undefined")).to be(true)
+    expect(page.evaluate_script("window.location.hash")).to eq("")
+    page.execute_script("window.reviewDocument = true; window.dispatchEvent(new HashChangeEvent('hashchange'))")
+    expect(page.evaluate_script("window.reviewDocument")).to be(true)
+    expect(@console_errors).to be_empty
+  ensure
+    page.driver.browser.page.command("Page.removeScriptToEvaluateOnNewDocument", identifier: script.fetch("identifier")) if script
   end
 
   it "renders the local-only review invitation email at desktop and mobile widths" do
