@@ -46,6 +46,7 @@ interface SidebarProps {
     avatar?: string;
     currentWorkspaceId?: number;
   };
+  workspaces?: any[];
 }
 
 const userInitials = (name: string) =>
@@ -246,9 +247,11 @@ const Sidebar: React.FC<SidebarProps> = ({
   className,
   logo,
   user,
+  workspaces: workspacesProp,
 }) => {
   const displayAvatarUrl = getDisplayAvatarUrl(user?.avatar, user?.email, 64);
-  const [workspaces, setWorkspaces] = React.useState<any[]>([]);
+  const [fetchedWorkspaces, setFetchedWorkspaces] = React.useState<any[]>([]);
+  const workspaces = workspacesProp ?? fetchedWorkspaces;
   const [isWorkspaceDialogOpen, setIsWorkspaceDialogOpen] =
     React.useState(false);
 
@@ -257,15 +260,27 @@ const Sidebar: React.FC<SidebarProps> = ({
   >(null);
 
   React.useEffect(() => {
-    if (!user) return;
+    if (!user || workspacesProp !== undefined) return;
+
+    let cancelled = false;
 
     const fetchWorkspaces = async () => {
-      const response = await WorkspaceApi.get();
-      setWorkspaces(response.data.workspaces || []);
+      try {
+        const response = await WorkspaceApi.get();
+        if (!cancelled) {
+          setFetchedWorkspaces(response.data.workspaces || []);
+        }
+      } catch {
+        // Keep current workspace list on transient failure
+      }
     };
 
     fetchWorkspaces();
-  }, [user?.id, user?.currentWorkspaceId]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.currentWorkspaceId, workspacesProp]);
 
   const currentWorkspace = React.useMemo(
     () =>
