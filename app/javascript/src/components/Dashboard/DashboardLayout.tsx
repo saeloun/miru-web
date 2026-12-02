@@ -302,12 +302,37 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({
       return t("employeeRecords.title");
     }
 
-    const item = filteredNavigation
-      .flatMap(group => group.items)
-      .find(navItem => location.pathname.startsWith(navItem.href));
+    const navItems = filteredNavigation.flatMap(group => group.items);
+    const currentParams = new URLSearchParams(location.search);
+    const exactQueryMatch = navItems.find(navItem => {
+      if (!navItem.href.includes("?")) {
+        return false;
+      }
+
+      const [hrefPath, hrefQuery = ""] = navItem.href.split("?");
+      if (location.pathname !== hrefPath) {
+        return false;
+      }
+
+      const hrefParams = new URLSearchParams(hrefQuery);
+
+      return Array.from(hrefParams.entries()).every(
+        ([key, value]) => currentParams.get(key) === value
+      );
+    });
+
+    if (exactQueryMatch) {
+      return exactQueryMatch.label;
+    }
+
+    const item = navItems.find(
+      navItem =>
+        !navItem.href.includes("?") &&
+        location.pathname.startsWith(navItem.href)
+    );
 
     return item?.label || t("nav.dashboard");
-  }, [location.pathname, filteredNavigation]);
+  }, [location.pathname, location.search, filteredNavigation]);
 
   const handleLogout = async () => {
     try {

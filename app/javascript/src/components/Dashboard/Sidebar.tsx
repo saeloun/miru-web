@@ -65,7 +65,36 @@ const SidebarItem: React.FC<{
   const location = useLocation();
   const [isExpanded, setIsExpanded] = React.useState(false);
 
-  const isActive = item.isActive ?? location.pathname === item.href;
+  const isHrefActive = (href: string) => {
+    if (href.includes("?")) {
+      const [hrefPath, hrefQuery = ""] = href.split("?");
+      if (location.pathname !== hrefPath) {
+        return false;
+      }
+
+      const currentParams = new URLSearchParams(location.search);
+      const hrefParams = new URLSearchParams(hrefQuery);
+
+      return Array.from(hrefParams.entries()).every(
+        ([key, value]) => currentParams.get(key) === value
+      );
+    }
+
+    if (location.pathname === href) {
+      if (href === "/settings/billing") {
+        const feature = new URLSearchParams(location.search).get("feature");
+        if (feature === "reports" || feature === "analytics") {
+          return false;
+        }
+      }
+
+      return true;
+    }
+
+    return href !== "/" && location.pathname.startsWith(`${href}/`);
+  };
+
+  const isActive = item.isActive ?? isHrefActive(item.href);
   const hasChildren = item.children && item.children.length > 0;
   const Icon = item.icon;
 
