@@ -244,16 +244,19 @@ approves the INR payable; a different assigned owner gives final approval in Mir
 The bank approver must also differ from the Mercury API token creator. These are
 separate approvals: approving in Miru does not release money from Mercury.
 
-For a small test, review the USD principal, fee and total company debit separately.
-[Mercury currently publishes a $15 OUR wire fee](https://support.mercury.com/hc/en-us/articles/28773111244436-Covering-recipient-fees-for-USD-international-wires),
-so a $1 principal can mean a $16 debit. Confirm the actual account fee before
-submission; receiving-bank charges and the final INR credit remain separate.
+Mercury's [dashboard instructions for international wires](https://support.mercury.com/hc/en-us/articles/40403130699028-Sending-international-payments)
+require a principal above $5. Confirm the minimum for the company's USD-to-India
+wire through the [Request Send Money API](https://docs.mercury.com/reference/requestsendmoney)
+before approving a live test amount. Review the USD principal, applicable fee, and
+total company debit. Mercury publishes a [$15 OUR fee for eligible USD wires](https://support.mercury.com/hc/en-us/articles/28773111244436-Covering-recipient-fees-for-USD-international-wires).
+Confirm the account's fee and any receiving-bank charges before submission.
 
-Miru derives the USD principal from the approved INR payable. There is no
-independent USD test-amount field. Keep a verification payment separate from
-regular compensation and resolve its payable classification first; do not change
-contractual fees or mark a monthly payable settled to force a $1 test. A passing
-mocked test does not verify a real beneficiary, account permission or bank credit.
+Miru derives the USD principal from the approved INR payable. Keep contractual
+fees and monthly payroll settlement tied to the actual compensation owed. Agree
+on the accounting classification for a separate verification payment before any
+live request. The [mocked $1 regression](https://github.com/saeloun/miru-web/pull/2546)
+covers approval-request handling. Live verification requires an eligible amount, a
+verified beneficiary, account permissions, and proof of the actual INR credit.
 
 ### If the outcome is unknown
 
