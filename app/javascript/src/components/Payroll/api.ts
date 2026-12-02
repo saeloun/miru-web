@@ -405,6 +405,45 @@ export interface IndiaHandoffs {
   }[];
 }
 
+export interface RazorpaySalaryPayout {
+  id: number;
+  validation_status: "pending" | "active" | "invalid" | "failed";
+  name_match: "pending" | "matched" | "review";
+  registered_name: string | null;
+  payout_status: string;
+  bank_credit_recorded: boolean;
+  bank_credit_status:
+    | "awaiting_confirmation"
+    | "confirmed"
+    | "settlement_review"
+    | "reversed_review"
+    | null;
+  retryable: boolean;
+  razorpay_payout_id: string | null;
+  failure_code: string | null;
+  account_mask: string;
+  amount_minor: number;
+}
+
+export interface RazorpaySalaryLine {
+  employment_id: number;
+  name: string;
+  amount_minor: number | null;
+  account_mask: string | null;
+  bank_digest: string | null;
+  blockers: string[];
+  payout: RazorpaySalaryPayout | null;
+}
+
+export interface RazorpaySalary {
+  writes_enabled: boolean;
+  environment: "test" | "live" | null;
+  source_account_configured: boolean;
+  revision_digest: string | null;
+  permissions: { manage: boolean; record_credit: boolean };
+  lines: RazorpaySalaryLine[];
+}
+
 type RequestSignal = InstanceType<typeof window.AbortController>["signal"];
 
 type Payload = Record<string, unknown>;
@@ -502,6 +541,34 @@ export const payrollApi = {
       `/payroll_runs/${encodeURIComponent(id)}/mercury_payments`,
       companyId,
       signal
+    ),
+  razorpaySalary: (id: string, companyId: string, signal: RequestSignal) =>
+    get(
+      `/payroll_runs/${encodeURIComponent(id)}/razorpay_payouts`,
+      companyId,
+      signal
+    ),
+  validateRazorpayAccount: (id: string, companyId: string, payload: Payload) =>
+    post(
+      `/payroll_runs/${encodeURIComponent(
+        id
+      )}/razorpay_payouts/validate_account`,
+      companyId,
+      payload
+    ),
+  razorpayPayoutAction: (
+    id: string,
+    payoutId: number,
+    action: "confirm_name" | "submit" | "refresh" | "record_credit",
+    companyId: string,
+    payload: Payload
+  ) =>
+    post(
+      `/payroll_runs/${encodeURIComponent(
+        id
+      )}/razorpay_payouts/${encodeURIComponent(payoutId)}/${action}`,
+      companyId,
+      payload
     ),
   indiaHandoffs: (id: string, companyId: string, signal: RequestSignal) =>
     get(

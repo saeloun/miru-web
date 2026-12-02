@@ -113,8 +113,10 @@ RSpec.describe "PTO recovery replacement and owner review" do
     expect(leg.payroll_payment_group.reload).to be_fully_credited
     expect(Payroll::ConsultantInvoiceDelivery.credit_review?(invoice)).to be(true)
     line = current.payroll_payload.fetch("lines").find { |entry| entry["employment_id"] == employment.id }
-    expect(Payroll::ConsultantInvoiceIssue.new(run, employment_id: employment.id).credited_source_for_review?(revision: current, line:,
-      group: leg.payroll_payment_group, legs: leg.payroll_payment_group.payroll_payment_instructions.reload.to_a, handoff: nil)).to be(false)
+    run.with_lock do
+      sources = Payroll::ConsultantInvoiceIssue.lock_settlement_sources(run, employment.id)
+      expect(Payroll::ConsultantInvoiceIssue.new(run, employment_id: employment.id).credited_source_for_review?(revision: current, line:, **sources)).to be(false)
+    end
     expect(Payroll::ConsultantInvoiceDelivery.pdf_bytes(invoice, kind: :paid)).to eq(bytes)
     expect(invoice.reload.snapshot.fetch("status")).to eq("Paid")
   end

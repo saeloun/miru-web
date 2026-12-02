@@ -2,8 +2,6 @@
 
 module Payroll
   class IndiaHandoff
-    MONEY_FORMAT = /\A\d{1,12}(?:\.\d{1,2})?\z/
-
     def self.line_digest(line)
       normalized = line.deep_dup
       normalized["source_snapshot"]&.delete("captured_at")
@@ -72,6 +70,7 @@ module Payroll
 
       prepared = preview(employment_id: handoff.employment_id)
       return prepared[:blockers].first if prepared[:blockers].any?
+      return "razorpay_salary_activity" if razorpay_salary_activity?(handoff.employment_id)
 
       current = prepared.fetch(:report)
       return "approved_line_changed" unless current["line_digest"] == handoff.line_digest
@@ -118,7 +117,7 @@ module Payroll
     def record_credit!(actor:, handoff_id:, amount:, credited_on:, reference:)
       mutate(handoff_id) do |handoff, attempt|
         authorize!(actor, "accounts")
-        values = credit_values(amount, credited_on, reference)
+        values = IndiaCredit.attributes(@run, amount:, credited_on:, reference:)
         existing = PayrollIndiaCredit.find_by(company_id: @run.company_id, reference_digest: values[:reference_digest])
         if existing
           unless existing.payroll_india_handoff_id == handoff.id && existing.amount_minor == values[:amount_minor] && existing.credited_on == values[:credited_on]
@@ -204,9 +203,14 @@ module Payroll
         codes
       end
 
+      def razorpay_salary_activity?(employment_id)
+        PayrollRazorpayPayout.bank_activity.exists?(company_id: @run.company_id, payroll_run_id: @run.id, employment_id:)
+      end
+
       def queue_report!(employment_id, accounts_email, expected_bank_digest)
         prepared = preview(employment_id:)
         blocked!(prepared[:blockers]) if prepared[:blockers].any?
+        blocked!("razorpay_salary_activity") if razorpay_salary_activity?(employment_id)
         report = prepared.fetch(:report)
         conflict!("Bank details changed; reload and verify the beneficiary again") unless expected_bank_digest == report["bank_digest"]
         report.merge("accounts_email" => accounts_email.strip)
@@ -223,72 +227,13 @@ module Payroll
         value.to_i
       end
 
-      def credit_minor(amount)
-        blocked!("credit_amount_invalid") unless amount.is_a?(String) && amount.match?(MONEY_FORMAT)
-        minor = (BigDecimal(amount) * 100).to_i
-        blocked!("credit_amount_invalid") unless minor.positive?
-        minor
-      end
-
-      def credit_date(value)
-        blocked!("credit_date_invalid") unless value.is_a?(String) && value.match?(/\A\d{4}-\d{2}-\d{2}\z/)
-        date = Date.iso8601(value)
-        blocked!("credit_date_invalid") if date > @run.company.resolved_time_zone.today || date < @run.period
-        date
-      rescue Date::Error
-        blocked!("credit_date_invalid")
-      end
-
-      def reference_digest(value)
-        # Session-key rotation must not make a recorded bank transfer look new.
-        key = ActiveRecord::Encryption.config.deterministic_key
-        unless key.is_a?(String) && key.present?
-          raise ActiveRecord::Encryption::Errors::Configuration, "A stable payroll reference key is required"
-        end
-        OpenSSL::HMAC.hexdigest("SHA256", key, "payroll_india_credit_reference:v1:#{value}")
-      end
-
-      def credit_values(amount, credited_on, reference)
-        normalized = reference.is_a?(String) ? reference.unicode_normalize(:nfkc).gsub(/[[:space:]]/, "").upcase : ""
-        blocked!("credit_reference_invalid") unless normalized.length.between?(1, 200) && !normalized.match?(/[\x00-\x1f\x7f]/)
-        { amount_minor: credit_minor(amount), credited_on: credit_date(credited_on), reference: normalized,
-          reference_digest: reference_digest(normalized) }
-      end
-
-      def settle!(handoff)
-        entries = handoff.report.fetch("line").fetch("reimbursements").filter_map do |entry|
-          id = ClaimReference.expense_id(entry["source_reference"])
-          [id, entry] if id
-        end
-        reservations = PayrollExpenseReservation.active.where(company_id: @run.company_id, payroll_run_id: @run.id,
-          employment_id: handoff.employment_id).order(:expense_id).lock.to_a
-        unless reservations.map(&:expense_id) == entries.map(&:first).sort
-          conflict!("Reserved reimbursements differ from the approved report")
-        end
-        entries.sort_by(&:first).each do |id, entry|
-          reservation = reservations.find { |item| item.expense_id == id && item.amount_minor == entry["amount_minor"] }
-          conflict!("A reserved reimbursement changed") unless reservation
-          next if reservation.settled_at
-          settle_reservation!(handoff, reservation, entry)
-        end
-        PtoRecovery.settle!(@run, handoff.employment_id)
-        handoff.update!(fully_credited_at: Time.current)
-      end
-
-      def settle_reservation!(handoff, reservation, entry)
-        expense = reservation.expense
-        expense.lock!
-        unless ClaimReference.current?(@run, expense, entry["source_reference"], handoff.employment)
-          conflict!("A reserved reimbursement changed; reconcile it before recording credit")
-        end
-        expense.mark_paid!(payroll_reservation: reservation)
-        reservation.update!(settled_at: Time.current)
-      end
-
       def settle_if_complete!(handoff)
         return unless handoff.settlement_blocked?
 
-        PayrollExpenseReservation.transaction(requires_new: true) { settle!(handoff) }
+        PayrollExpenseReservation.transaction(requires_new: true) do
+          IndiaCredit.settle!(@run, handoff.employment, handoff.report.fetch("line"))
+          handoff.update!(fully_credited_at: Time.current)
+        end
       rescue Workflow::Conflict, ActiveRecord::RecordNotFound, ActiveRecord::RecordInvalid
         # Actual bank credit remains recorded when reimbursement settlement needs review.
         handoff.reload

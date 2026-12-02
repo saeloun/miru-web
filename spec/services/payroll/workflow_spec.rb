@@ -125,7 +125,7 @@ RSpec.describe Payroll::Workflow do
     changed = payload.deep_dup
     changed["exceptions"] = ["needs_review"]
     expect { revise(changed) }.to raise_error(described_class::Conflict)
-    expect(PayrollRevision.count).to eq(1)
+    expect(run.payroll_revisions.count).to eq(1)
   end
 
   it "rejects stale edits and stale idempotent replays" do

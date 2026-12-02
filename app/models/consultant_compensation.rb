@@ -33,9 +33,11 @@ class ConsultantCompensation < ApplicationRecord
         .order(:id).lock.load
       india_activity = PayrollIndiaHandoff.active.joins(:payroll_run).where(employment_id:)
         .where("payroll_runs.period >= ?", effective_on.beginning_of_month).exists?
+      razorpay_activity = PayrollRazorpayPayout.bank_activity.joins(:payroll_run).where(employment_id:)
+        .where("payroll_runs.period >= ?", effective_on.beginning_of_month).exists?
       groups = PayrollPaymentGroup.joins(:payroll_run).where(employment_id:)
         .where("payroll_runs.period >= ?", effective_on.beginning_of_month)
-      return unless india_activity || groups.any? { |group| group.in_flight_legs.exists? }
+      return unless india_activity || razorpay_activity || groups.any? { |group| group.in_flight_legs.exists? }
 
       errors.add(:effective_on, "falls in a month with bank activity or an India handoff; start the new terms in a later month")
     end
