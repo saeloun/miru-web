@@ -32,6 +32,23 @@ RSpec.describe "Api::V1::Invoices::Analytics", type: :request do
           "trend"
         )
       end
+
+      it "includes only paid invoices in monthly revenue" do
+        create(:invoice, company:, client:, status: :paid, amount: 1000, issue_date: Date.current)
+        create(:invoice, company:, client:, status: :draft, amount: 500, issue_date: Date.current)
+        create(:invoice, company:, client:, status: :waived, amount: 200, issue_date: Date.current)
+
+        send_request :get, monthly_revenue_api_v1_invoices_analytics_path,
+          headers: auth_headers(user)
+
+        expect(response).to have_http_status(:ok)
+        current_month = json_response["chart_data"].find { |d| d["full_month"] == Date.current.strftime("%b %Y") }
+        expect(current_month["invoice_count"]).to eq(3)
+        expect(current_month["revenue"]).to eq(1000.0)
+        expect(json_response["statistics"]["current_month_revenue"]).to eq(1000.0)
+        expect(json_response["statistics"]["current_month_invoices"]).to eq(3)
+        expect(json_response["statistics"]["total_revenue"]).to eq(1000.0)
+      end
     end
 
     context "when user is a book_keeper" do
