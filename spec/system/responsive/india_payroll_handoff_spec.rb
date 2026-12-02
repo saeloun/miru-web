@@ -122,6 +122,56 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     end
   end
 
+  it "recovers a failed Razorpay list load and lets the owner recheck a changed unsent bank account" do
+    allow(ENV).to receive(:[]).with("MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT").and_return("live")
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    payout = PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: @revision, employment:,
+      consultant_compensation: employment.consultant_compensations.find_by!(payment_source: "india"),
+      prepared_by: owner, amount_minor: 6_300_025, bank_details_digest: synthetic_india_bank_digest, account_mask: "••••9012",
+      idempotency_key: SecureRandom.uuid, source_context_digest: PayrollRazorpayPayout.source_digest(provider),
+      validation_status: "active", name_match: "matched")
+    employment.employee_record.update!(private_details: bank_details.merge("bank_account_number" => "123456780043"))
+    failed_once = false
+    allow_any_instance_of(Payroll::RazorpaySalary).to receive(:review).and_wrap_original do |review|
+      unless failed_once
+        failed_once = true
+        raise Payroll::Workflow::Conflict, "Temporary payout list failure"
+      end
+      review.call
+    end
+    client = instance_double(PaymentProviders::RazorpayClient)
+    allow(PaymentProviders::RazorpayClient).to receive(:new).and_return(client)
+    allow(client).to receive(:validate_bank_account).and_return({
+      "id" => "fav_synthetic", "entity" => "fund_account.validation", "status" => "completed", "fund_account" => { "id" => "fa_synthetic" },
+      "validation_results" => { "account_status" => "active", "registered_name" => worker.full_name }
+    })
+
+    sign_in owner
+    page.driver.resize(390, 1000)
+    with_forgery_protection do
+      visit "/payroll/#{run.id}"
+      within("[aria-label='RazorpayX salary']") do
+        expect(page).to have_css("[role='alert']", text: "Temporary payout list failure")
+        click_button "Retry loading payouts"
+        expect(page).to have_text("••••9012")
+        click_button "Check account"
+        expect(page).to have_text("••••0043")
+        expect(page).to have_no_button("Retry loading payouts")
+        screenshot("razorpay-revalidated-mobile")
+      end
+
+      expect(payout.reload.released_at).to be_present
+      PayrollRazorpayPayout.open.sole.update!(submitted_at: Time.current, submitted_by: owner)
+      visit "/payroll/#{run.id}"
+      within("[aria-label='RazorpayX salary']") do
+        expect(page).to have_text("Awaiting payout confirmation")
+        expect(page).to have_button("Check account", disabled: true)
+      end
+      expect(client).to have_received(:validate_bank_account).once
+    end
+  end
+
   it "lets assigned Accounts confirm a processed Razorpay payout from actual bank credit" do
     provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
       settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })

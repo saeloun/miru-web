@@ -159,7 +159,24 @@ const RazorpaySalaryPanel = ({
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        {loadError && <p className="text-sm text-destructive">{loadError}</p>}
+        {loadError && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-sm text-destructive">
+              {loadError}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setLoadError("");
+                setRefresh(value => value + 1);
+              }}
+            >
+              Retry loading payouts
+            </Button>
+          </div>
+        )}
         {actionError && (
           <p className="text-sm text-destructive">{actionError}</p>
         )}
@@ -232,7 +249,8 @@ const RazorpaySalaryPanel = ({
                       !data?.writes_enabled ||
                       data.environment !== "live" ||
                       !data?.revision_digest ||
-                      (payout?.validation_status === "active" &&
+                      (payout &&
+                        payout.payout_status !== "unsent" &&
                         !payout.retryable)
                     }
                     onClick={() =>
