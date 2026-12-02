@@ -192,6 +192,7 @@ const AddEntryMobile = ({
                 >
                   <CustomInputText
                     autoFocus
+                    required
                     disabled={showClientList}
                     id="Client"
                     label={i18n.t("client")}
@@ -275,6 +276,7 @@ const AddEntryMobile = ({
                   }}
                 >
                   <CustomInputText
+                    required
                     disabled={showProjectList}
                     id="Project"
                     label={i18n.t("project")}

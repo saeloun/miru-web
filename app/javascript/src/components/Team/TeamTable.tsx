@@ -869,6 +869,9 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("contacts.firstName")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="invite-member-first-name"
@@ -884,6 +887,9 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("contacts.lastName")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="invite-member-last-name"
@@ -899,6 +905,9 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("email")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="invite-member-email"
@@ -915,6 +924,9 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("role")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <select
                 id="invite-member-role"
@@ -972,6 +984,9 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("contacts.firstName")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="edit-member-first-name"
@@ -987,6 +1002,9 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("contacts.lastName")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="edit-member-last-name"
@@ -1002,6 +1020,9 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("email")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="edit-member-email"
@@ -1018,6 +1039,9 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("role")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <select
                 id="edit-member-role"

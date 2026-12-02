@@ -1127,7 +1127,7 @@ const ExpensesTable: React.FC = () => {
           </DialogHeader>
           <fieldset disabled={isSaving} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="date" className="text-right">
+              <Label htmlFor="date" required className="text-right">
                 {i18n.t("date")}
               </Label>
               <div className="col-span-3 relative" ref={addDatePickerRef}>
@@ -1162,7 +1162,7 @@ const ExpensesTable: React.FC = () => {
               </div>
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="description" className="text-right">
+              <Label htmlFor="description" required className="text-right">
                 {i18n.t("description")}
               </Label>
               <Input
@@ -1176,7 +1176,7 @@ const ExpensesTable: React.FC = () => {
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="amount" className="text-right">
+              <Label htmlFor="amount" required className="text-right">
                 {i18n.t("amount")}
               </Label>
               <Input
@@ -1192,7 +1192,7 @@ const ExpensesTable: React.FC = () => {
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="currency" className="text-right">
+              <Label htmlFor="currency" required className="text-right">
                 {i18n.t("currency")}
               </Label>
               <Select
@@ -1214,7 +1214,7 @@ const ExpensesTable: React.FC = () => {
               </Select>
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="category" className="text-right">
+              <Label htmlFor="category" required className="text-right">
                 {i18n.t("expenses.category")}
               </Label>
               <Select
@@ -1249,7 +1249,11 @@ const ExpensesTable: React.FC = () => {
             </div>
             {selectedCategoryValue === "Other" && (
               <div className="grid grid-cols-4 items-center gap-4">
-                <Label htmlFor="custom-category" className="text-right">
+                <Label
+                  htmlFor="custom-category"
+                  required
+                  className="text-right"
+                >
                   {i18n.t("expenses.customCategory")}
                 </Label>
                 <Input
@@ -1401,7 +1405,7 @@ const ExpensesTable: React.FC = () => {
           </DialogHeader>
           <fieldset disabled={isSaving} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-date" className="text-right">
+              <Label htmlFor="edit-date" required className="text-right">
                 {i18n.t("date")}
               </Label>
               <div className="col-span-3 relative" ref={editDatePickerRef}>
@@ -1436,7 +1440,7 @@ const ExpensesTable: React.FC = () => {
               </div>
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-description" className="text-right">
+              <Label htmlFor="edit-description" required className="text-right">
                 {i18n.t("description")}
               </Label>
               <Input
@@ -1450,7 +1454,7 @@ const ExpensesTable: React.FC = () => {
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-amount" className="text-right">
+              <Label htmlFor="edit-amount" required className="text-right">
                 {i18n.t("amount")}
               </Label>
               <Input
@@ -1466,7 +1470,7 @@ const ExpensesTable: React.FC = () => {
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-currency" className="text-right">
+              <Label htmlFor="edit-currency" required className="text-right">
                 {i18n.t("currency")}
               </Label>
               <Select
@@ -1488,7 +1492,7 @@ const ExpensesTable: React.FC = () => {
               </Select>
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-category" className="text-right">
+              <Label htmlFor="edit-category" required className="text-right">
                 {i18n.t("expenses.category")}
               </Label>
               <Select
