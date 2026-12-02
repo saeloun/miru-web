@@ -91,12 +91,15 @@ class Expenses::FetchService
 
     def summary(expenses)
       base_currency = current_company.base_currency
+      today = (current_company.resolved_time_zone || Time.zone).today
+      current_month_range = today.beginning_of_month..today.end_of_month
 
       {
         base_currency:,
         total_amount: expenses.base_currency_total(base_currency),
         business_amount: expenses.business.base_currency_total(base_currency),
-        personal_amount: expenses.personal.base_currency_total(base_currency)
+        personal_amount: expenses.personal.base_currency_total(base_currency),
+        this_month_count: expenses.where(date: current_month_range).count
       }
     end
 

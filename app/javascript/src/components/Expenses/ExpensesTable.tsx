@@ -104,6 +104,7 @@ interface ExpensesData {
     totalAmount: string;
     businessAmount: string;
     personalAmount: string;
+    thisMonthCount: number;
     excludedCurrencyCount: number;
   };
   paginationDetails: {
@@ -173,6 +174,7 @@ const fetchExpenses = async (
       totalAmount: response.data.summary?.totalAmount ?? "0",
       businessAmount: response.data.summary?.businessAmount ?? "0",
       personalAmount: response.data.summary?.personalAmount ?? "0",
+      thisMonthCount: Number(response.data.summary?.thisMonthCount) || 0,
       excludedCurrencyCount:
         Number(response.data.summary?.excludedCurrencyCount) || 0,
     },
@@ -948,6 +950,7 @@ const ExpensesTable: React.FC = () => {
   const totalAmount = summary?.totalAmount || 0;
   const businessAmount = summary?.businessAmount || 0;
   const personalAmount = summary?.personalAmount || 0;
+  const thisMonthCount = summary?.thisMonthCount ?? 0;
   const excludedCurrencyCount = summary?.excludedCurrencyCount || 0;
   const summaryCaption =
     excludedCurrencyCount > 0
@@ -1033,7 +1036,7 @@ const ExpensesTable: React.FC = () => {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-semibold text-foreground">
-                {totalExpenseCount}
+                {thisMonthCount}
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 {i18n.t("expenses.expenseEntries")}
