@@ -132,13 +132,14 @@ module Payroll
           company_id: @run.company_id, payroll_revision: @run.current_revision, employment:,
           consultant_compensation_id: report["terms_id"], prepared_by: actor, amount_minor: prepared.fetch(:amount),
           bank_details_digest: report["bank_digest"], account_mask: mask(prepared.dig(:details, "bank_account_number")),
-          idempotency_key: idempotency_key(employment.id, report["bank_digest"])
+          idempotency_key: SecureRandom.uuid
         )
       end
 
       def release_stale!(payout, prepared)
-        return if payout.bank_details_digest == prepared.dig(:report, "bank_digest") && payout.payroll_revision_id == @run.current_revision.id
-        blocked!("bank_details_changed_after_payout") if payout.razorpay_payout_id.present?
+        return if payout.bank_details_digest == prepared.dig(:report, "bank_digest") &&
+          payout.payroll_revision_id == @run.current_revision.id && !payout.retryable?
+        blocked!("bank_details_changed_after_payout") if payout.razorpay_payout_id.present? && !payout.retryable?
 
         payout.update!(released_at: Time.current)
       end
@@ -274,10 +275,6 @@ module Payroll
 
       def open_payouts
         PayrollRazorpayPayout.open.where(company_id: @run.company_id, payroll_run_id: @run.id)
-      end
-
-      def idempotency_key(employment_id, digest)
-        OpenSSL::HMAC.hexdigest("SHA256", "payroll-razorpay-salary:v1", "#{@run.company_id}:#{@run.id}:#{employment_id}:#{digest}")
       end
 
       def mask(number)

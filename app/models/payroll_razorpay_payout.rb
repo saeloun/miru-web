@@ -25,6 +25,11 @@ class PayrollRazorpayPayout < ApplicationRecord
   validates :idempotency_key, :bank_details_digest, :account_mask, presence: true
 
   scope :open, -> { where(released_at: nil) }
+  scope :bank_activity, -> { open.where.not(payout_status: %w[unsent failed cancelled reversed]) }
+
+  def retryable?
+    payout_status.in?(%w[failed cancelled reversed])
+  end
 
   def sent?
     razorpay_payout_id.present? || !payout_status.in?(%w[unsent failed])

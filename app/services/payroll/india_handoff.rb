@@ -72,6 +72,7 @@ module Payroll
 
       prepared = preview(employment_id: handoff.employment_id)
       return prepared[:blockers].first if prepared[:blockers].any?
+      return "razorpay_salary_activity" if razorpay_salary_activity?(handoff.employment_id)
 
       current = prepared.fetch(:report)
       return "approved_line_changed" unless current["line_digest"] == handoff.line_digest
@@ -204,9 +205,14 @@ module Payroll
         codes
       end
 
+      def razorpay_salary_activity?(employment_id)
+        PayrollRazorpayPayout.bank_activity.exists?(company_id: @run.company_id, payroll_run_id: @run.id, employment_id:)
+      end
+
       def queue_report!(employment_id, accounts_email, expected_bank_digest)
         prepared = preview(employment_id:)
         blocked!(prepared[:blockers]) if prepared[:blockers].any?
+        blocked!("razorpay_salary_activity") if razorpay_salary_activity?(employment_id)
         report = prepared.fetch(:report)
         conflict!("Bank details changed; reload and verify the beneficiary again") unless expected_bank_digest == report["bank_digest"]
         report.merge("accounts_email" => accounts_email.strip)

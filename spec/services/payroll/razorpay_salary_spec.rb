@@ -63,4 +63,25 @@ RSpec.describe Payroll::RazorpaySalary do
       service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
     end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_writes_disabled") }
   end
+
+  it "replaces a failed payout with a new idempotency key and blocks a second India handoff" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    payout.update!(payout_status: "processing", razorpay_payout_id: "pout_failed")
+    payout.update!(payout_status: "failed", failure_code: "rejected")
+
+    replacement = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+
+    expect(payout.reload.released_at).to be_present
+    expect(replacement.id).not_to eq(payout.id)
+    expect(replacement.idempotency_key).not_to eq(payout.idempotency_key)
+    allow(client).to receive(:create_bank_payout).and_return({ "id" => "pout_retry", "status" => "processing" })
+    paid = service.submit!(actor: owner, payout_id: replacement.id, expected_digest: revision.digest)
+    expect(paid.payout_status).to eq("processing")
+    expect do
+      Payroll::IndiaHandoff.new(run).create!(actor: owner, employment_id: employment.id, expected_digest: revision.digest,
+        accounts_email: "synthetic-accounts@example.test", bank_confirmed: true, expected_bank_digest: synthetic_india_bank_digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_salary_activity") }
+  end
 end

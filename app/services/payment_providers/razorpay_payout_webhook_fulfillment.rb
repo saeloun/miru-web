@@ -79,10 +79,10 @@ module PaymentProviders
         return fail_with("Razorpay webhook secret is not configured") if salary_provider&.webhook_secret.blank?
         return fail_with("Invalid Razorpay webhook signature", :invalid_signature) unless salary_signature_valid?
 
-        status = salary_status
         salary_payout.with_lock do
+          status = salary_status
           current = salary_payout.payout_status
-          unless status.nil? || current == "reversed" || (current == "processed" && status != "reversed")
+          if salary_transition_allowed?(current, status)
             salary_payout.update!(
               payout_status: status,
               failure_code: status == "failed" ? failure_reason.to_s.first(200).presence : nil,
@@ -111,6 +111,15 @@ module PaymentProviders
         value = "processing" if value == "initiated"
         value = "failed" if value == "rejected"
         value if PayrollRazorpayPayout::PAYOUT_STATUSES.include?(value)
+      end
+
+      def salary_transition_allowed?(current, status)
+        return false if status.blank? || current == status || current == "reversed"
+        return status == "reversed" if current == "processed"
+        return false if %w[failed cancelled].include?(current)
+        return false if STATUS_RANK.key?(current) && STATUS_RANK.key?(status) && STATUS_RANK.fetch(status) <= STATUS_RANK.fetch(current)
+
+        true
       end
 
       def payout_entity

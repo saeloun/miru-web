@@ -81,6 +81,8 @@ const issueLabel = (code: string) =>
       "Complete the account holder, bank name, country code, account currency, account number and IFSC in Employee records, then refresh.",
     mercury_activity_exists:
       "A Mercury payment instruction exists. Resolve it before preparing an India payment.",
+    razorpay_salary_activity:
+      "A RazorpayX salary payout is already in progress for this consultant.",
     split_not_supported:
       "An active or pending spouse split exists. Withdraw it before using the India account; splits use Mercury.",
     creator_no_longer_authorized:

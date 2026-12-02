@@ -156,6 +156,23 @@ RSpec.describe PaymentProviders::RazorpayPayoutWebhookFulfillment do
     expect(payout.reload).to be_processing
   end
 
+  it "does not move a processing salary payout backward when a queued event arrives late" do
+    salary_payload = JSON.parse(payload)
+    salary_payload["event"] = "payout.queued"
+    salary_payload["payload"]["payout"]["entity"]["id"] = "pout_salary"
+    salary_payload["payload"]["payout"]["entity"]["status"] = "queued"
+    body = salary_payload.to_json
+    salary = instance_double(PayrollRazorpayPayout, company:, payout_status: "processing", settled_at: nil)
+    allow(PayrollRazorpayPayout).to receive(:find_by).with(razorpay_payout_id: "pout_salary").and_return(salary)
+    allow(salary).to receive(:with_lock).and_yield
+    expect(salary).not_to receive(:update!)
+
+    fulfillment = described_class.new(payload: body, signature: sign(body))
+
+    expect(fulfillment.process).to be(true)
+    expect(payout.reload).to be_processing
+  end
+
   it "rejects webhook deliveries for unknown payout ids" do
     missing_payout_payload = JSON.parse(payload)
     missing_payout_payload["payload"]["payout"]["entity"]["id"] = "pout_missing"

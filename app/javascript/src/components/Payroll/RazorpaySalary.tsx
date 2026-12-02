@@ -36,6 +36,8 @@ const issueLabel = (code: string) =>
     bank_details_changed_after_payout:
       "A RazorpayX payout already started for the previous bank details. Do not send another.",
     bank_already_paid: "A RazorpayX payout already exists for this person.",
+    razorpay_salary_activity:
+      "A RazorpayX salary payout is in progress. Wait for it to finish or fail before sending another payment.",
     approved_amount_changed:
       "The approved amount changed. Check the account again on the current revision.",
     bank_validation_not_active:
@@ -169,6 +171,11 @@ const RazorpaySalaryPanel = ({
                   Bank registered name: {payout.registered_name}
                 </p>
               )}
+              {payout?.failure_code && (
+                <p className="text-sm text-destructive">
+                  {payout.failure_code}
+                </p>
+              )}
               {blocked && (
                 <p className="text-sm text-destructive">
                   {line.blockers.map(code => issueLabel(code)).join(" ")}
@@ -182,7 +189,10 @@ const RazorpaySalaryPanel = ({
                     busy ||
                     blocked ||
                     !data?.revision_digest ||
-                    payout?.validation_status === "active"
+                    (payout?.validation_status === "active" &&
+                      !["failed", "cancelled", "reversed"].includes(
+                        payout.payout_status
+                      ))
                   }
                   onClick={() =>
                     perform(() =>
