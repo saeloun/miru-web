@@ -86,8 +86,12 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
     end
   end
 
-  it "lets an admin confirm deletion and removes the slip from the employee archive" do
+  it "identifies the exact slip before deleting it and preserves another slip for the same month" do
     slip = draft_slip
+    previous = employment.salary_slips.create!(uploaded_by: admin, source: "Original provider", pay_month: slip.pay_month,
+      file: { io: File.open(Rails.root.join("spec/support/fixtures/pdf-file.pdf")),
+              filename: "original.pdf", content_type: "application/pdf" })
+    previous.publish!(actor: admin)
     slip.publish!(actor: admin)
 
     with_forgery_protection do
@@ -99,8 +103,13 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
 
       sign_in(admin)
       visit "/salary-slips"
+      expect(page).to have_css("tbody tr", text: "original.pdf")
       within("tbody tr", text: "approved.pdf") { click_button "Delete", exact: true }
       within("[role='dialog']", text: "Delete salary slip") do
+        expect(page).to have_content("approved.pdf")
+        expect(page).to have_content("Approved provider")
+        expect(page).to have_content("Published")
+        expect(page).not_to have_content("original.pdf")
         expect(page).to have_content("Permanently delete this salary slip and its PDF")
         page.save_screenshot(Rails.root.join("tmp", "salary-slip-delete-confirmation.png"))
         click_button "Cancel"
@@ -112,7 +121,9 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
       within("[role='dialog']") { click_button "Confirm" }
       expect(page).not_to have_css("[role='dialog']")
       expect(page).not_to have_css("tbody tr", text: "approved.pdf")
+      expect(page).to have_css("tbody tr", text: "original.pdf")
       expect(SalarySlip.exists?(slip.id)).to be(false)
+      expect(previous.reload.status).to eq("withdrawn")
 
       sign_in(employee)
       visit "/salary-slips"

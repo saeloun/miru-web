@@ -511,6 +511,15 @@ const SalarySlipArchive = () => {
             {confirmation?.slip.employee_name} ·{" "}
             {confirmation?.slip.pay_month.slice(0, 7)}
           </p>
+          {confirmation?.action === "delete" && (
+            <div className="min-w-0 space-y-1 break-words text-sm">
+              <p className="font-medium">{confirmation.slip.filename}</p>
+              <p className="text-muted-foreground">
+                {confirmation.slip.source} ·{" "}
+                {t(`salarySlips.${confirmation.slip.status}`)}
+              </p>
+            </div>
+          )}
           {confirmation?.action === "email" && (
             <p className="break-all text-sm">
               {confirmation.slip.employee_email}
