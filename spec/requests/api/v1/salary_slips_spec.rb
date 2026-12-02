@@ -376,9 +376,10 @@ RSpec.describe "Salary slips", type: :request do
     file = Tempfile.new(["not-a-slip", ".pdf"])
     file.write("<html>This is not a salary slip</html>")
     file.rewind
-    import_slip(file: Rack::Test::UploadedFile.new(file.path, "application/pdf"))
+    expect do
+      import_slip(file: Rack::Test::UploadedFile.new(file.path, "application/pdf"))
+    end.not_to change(SalarySlip, :count)
     expect(response).to have_http_status(:unprocessable_entity)
-    expect(SalarySlip.count).to eq(0)
   ensure
     file&.close!
   end
@@ -387,33 +388,31 @@ RSpec.describe "Salary slips", type: :request do
     file = Tempfile.new(["large-slip", ".pdf"])
     file.write("%PDF-1.4\n" + (" " * 5.megabytes))
     file.rewind
-    import_slip(file: Rack::Test::UploadedFile.new(file.path, "application/pdf"))
+    expect do
+      import_slip(file: Rack::Test::UploadedFile.new(file.path, "application/pdf"))
+    end.not_to change(SalarySlip, :count)
     expect(response).to have_http_status(:unprocessable_entity)
-    expect(SalarySlip.count).to eq(0)
   ensure
     file&.close!
   end
 
   it "rejects public attachment storage" do
     allow(ActiveStorage::Blob.service).to receive(:public?).and_return(true)
-    import_slip
+    expect { import_slip }.not_to change(SalarySlip, :count)
     expect(response).to have_http_status(422)
-    expect(SalarySlip.count).to eq(0)
   end
 
   it "rejects blob identifiers instead of uploaded files" do
-    import_slip(file: "existing-blob-identifier")
+    expect { import_slip(file: "existing-blob-identifier") }.not_to change(SalarySlip, :count)
     expect(response).to have_http_status(422)
-    expect(SalarySlip.count).to eq(0)
   end
 
   it "rejects cookie-authenticated mutations without a CSRF token" do
     controller = Api::V1::SalarySlipsController
     original = controller.allow_forgery_protection
     controller.allow_forgery_protection = true
-    import_slip
+    expect { import_slip }.not_to change(SalarySlip, :count)
     expect(response).to have_http_status(422)
-    expect(SalarySlip.count).to eq(0)
   ensure
     controller.allow_forgery_protection = original
   end

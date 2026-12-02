@@ -105,12 +105,13 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
       visit "/salary-slips"
       expect(page).to have_css("tbody tr", text: "original.pdf")
       within("tbody tr", text: "approved.pdf") { click_button "Delete", exact: true }
-      within("[role='dialog']", text: "Delete salary slip") do
+      within("[role='dialog']", text: "Delete salary slip") do |dialog|
         expect(page).to have_content("approved.pdf")
         expect(page).to have_content("Approved provider")
         expect(page).to have_content("Published")
         expect(page).not_to have_content("original.pdf")
-        expect(page).to have_content("Permanently delete this salary slip and its PDF")
+        description_id = dialog["aria-describedby"]
+        expect(page).to have_css("[id='#{description_id}']", text: "Permanently delete this salary slip and its PDF")
         page.save_screenshot(Rails.root.join("tmp", "salary-slip-delete-confirmation.png"))
         click_button "Cancel"
       end
@@ -122,7 +123,7 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
       within("[role='dialog']") do
         expect(page).to have_content("approved.pdf")
         page.save_screenshot(Rails.root.join("tmp", "salary-slip-delete-confirmation-mobile.png"))
-        click_button "Confirm"
+        click_button "Delete salary slip", exact: true
       end
       expect(page).not_to have_css("[role='dialog']")
       expect(page).not_to have_css("tbody tr", text: "approved.pdf")

@@ -14,7 +14,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 
 type Slip = {
   id: number;
@@ -525,7 +531,7 @@ const SalarySlipArchive = () => {
               {confirmation.slip.employee_email}
             </p>
           )}
-          <p className="text-sm text-muted-foreground">
+          <DialogDescription>
             {t(
               confirmation?.action === "email"
                 ? "salarySlips.emailHelp"
@@ -535,7 +541,7 @@ const SalarySlipArchive = () => {
                 ? "salarySlips.deleteHelp"
                 : "salarySlips.publishHelp"
             )}
-          </p>
+          </DialogDescription>
           <div className="flex justify-end gap-2">
             <Button
               disabled={busy}
@@ -544,8 +550,18 @@ const SalarySlipArchive = () => {
             >
               {t("cancel")}
             </Button>
-            <Button disabled={busy} onClick={changeStatus}>
-              {t("confirm")}
+            <Button
+              disabled={busy}
+              variant={
+                confirmation?.action === "delete" ? "destructive" : "default"
+              }
+              onClick={changeStatus}
+            >
+              {t(
+                confirmation?.action === "delete"
+                  ? "salarySlips.delete"
+                  : "confirm"
+              )}
             </Button>
           </div>
         </DialogContent>
