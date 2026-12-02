@@ -472,6 +472,7 @@ const AddEntry: React.FC<Iprops> = ({
               <div className="space-y-2">
                 <Label
                   htmlFor="client"
+                  required
                   className="text-sm font-semibold text-foreground"
                 >
                   {i18n.t("client")}
@@ -514,6 +515,7 @@ const AddEntry: React.FC<Iprops> = ({
               <div className="space-y-2">
                 <Label
                   htmlFor="project"
+                  required
                   className="text-sm font-semibold text-foreground"
                 >
                   {i18n.t("project")}
@@ -587,6 +589,7 @@ const AddEntry: React.FC<Iprops> = ({
               <div className="space-y-2">
                 <Label
                   htmlFor="duration"
+                  required
                   className="text-sm font-semibold text-foreground"
                 >
                   {i18n.t("timeTracking.timeSpent")}

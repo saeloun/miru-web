@@ -152,7 +152,9 @@ const AddEditProject = ({
         </DialogHeader>
         <div className="flex flex-col space-y-5">
           <div className="space-y-2">
-            <Label htmlFor="client">{i18n.t("client")}</Label>
+            <Label htmlFor="client" required>
+              {i18n.t("client")}
+            </Label>
             <Select
               value={client ? client.toString() : ""}
               onValueChange={value => setClient(Number(value))}
@@ -175,7 +177,7 @@ const AddEditProject = ({
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="project-name">
+            <Label htmlFor="project-name" required>
               {i18n.t("projects.projectName")}
             </Label>
             <Input
@@ -188,7 +190,7 @@ const AddEditProject = ({
           </div>
 
           <div className="space-y-3">
-            <Label>{i18n.t("projects.projectType")}</Label>
+            <Label required>{i18n.t("projects.projectType")}</Label>
             <RadioGroup
               className="grid gap-3"
               value={projectType}

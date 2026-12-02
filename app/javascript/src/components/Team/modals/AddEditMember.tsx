@@ -163,6 +163,7 @@ const EditClient = ({ user = {}, isEdit = false }: Props) => {
                 <div className="mt-4 flex gap-4">
                   <div className="field w-1/2">
                     <InputField
+                      required
                       hasError={errors.firstName && touched.firstName}
                       id="firstName"
                       label={i18n.t("contacts.firstName")}
@@ -178,6 +179,7 @@ const EditClient = ({ user = {}, isEdit = false }: Props) => {
                   </div>
                   <div className="field w-1/2">
                     <InputField
+                      required
                       hasError={errors.lastName && touched.lastName}
                       id="lastName"
                       label={i18n.t("contacts.lastName")}
@@ -195,6 +197,7 @@ const EditClient = ({ user = {}, isEdit = false }: Props) => {
                 <div className="field">
                   <InputField
                     autoFocus
+                    required
                     hasError={errors.email && touched.email}
                     id="email"
                     label={i18n.t("email")}
@@ -210,6 +213,12 @@ const EditClient = ({ user = {}, isEdit = false }: Props) => {
                 <div className="field">
                   <label className="text-xs font-normal text-foreground">
                     {i18n.t("role")}
+                    <span
+                      aria-hidden="true"
+                      className="ml-0.5 text-destructive"
+                    >
+                      *
+                    </span>
                   </label>
                   <div className="mt-2 flex items-center gap-6">
                     <CustomRadioButton
