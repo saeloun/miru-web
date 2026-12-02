@@ -303,10 +303,23 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     }
 
     const navItems = filteredNavigation.flatMap(group => group.items);
-    const fullPath = `${location.pathname}${location.search}`;
-    const exactQueryMatch = navItems.find(
-      navItem => navItem.href.includes("?") && fullPath === navItem.href
-    );
+    const currentParams = new URLSearchParams(location.search);
+    const exactQueryMatch = navItems.find(navItem => {
+      if (!navItem.href.includes("?")) {
+        return false;
+      }
+
+      const [hrefPath, hrefQuery = ""] = navItem.href.split("?");
+      if (location.pathname !== hrefPath) {
+        return false;
+      }
+
+      const hrefParams = new URLSearchParams(hrefQuery);
+
+      return Array.from(hrefParams.entries()).every(
+        ([key, value]) => currentParams.get(key) === value
+      );
+    });
 
     if (exactQueryMatch) {
       return exactQueryMatch.label;

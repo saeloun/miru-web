@@ -57,8 +57,8 @@ RSpec.describe "Pro feature sidebar and page title navigation", type: :system, j
   end
 
   it "preserves Reports title, banner, and active sidebar link on direct load" do
-    visit "/settings/billing?feature=reports"
-    expect(page).to have_current_path("/settings/billing?feature=reports")
+    visit "/settings/billing?feature=reports&source=link"
+    expect(page).to have_current_path("/settings/billing?feature=reports&source=link")
     expect(page).to have_css("header h1", text: "Reports")
     expect(page).to have_text("Reports is a Pro feature")
     expect(desktop_sidebar).to have_css("a.text-primary", text: "Reports")

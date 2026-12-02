@@ -67,7 +67,17 @@ const SidebarItem: React.FC<{
 
   const isHrefActive = (href: string) => {
     if (href.includes("?")) {
-      return `${location.pathname}${location.search}` === href;
+      const [hrefPath, hrefQuery = ""] = href.split("?");
+      if (location.pathname !== hrefPath) {
+        return false;
+      }
+
+      const currentParams = new URLSearchParams(location.search);
+      const hrefParams = new URLSearchParams(hrefQuery);
+
+      return Array.from(hrefParams.entries()).every(
+        ([key, value]) => currentParams.get(key) === value
+      );
     }
 
     if (location.pathname === href) {
