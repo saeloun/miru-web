@@ -117,8 +117,13 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
       expect(page).to have_css("tbody tr", text: "approved.pdf")
       expect(SalarySlip.exists?(slip.id)).to be(true)
 
+      page.current_window.resize_to(390, 844)
       within("tbody tr", text: "approved.pdf") { click_button "Delete", exact: true }
-      within("[role='dialog']") { click_button "Confirm" }
+      within("[role='dialog']") do
+        expect(page).to have_content("approved.pdf")
+        page.save_screenshot(Rails.root.join("tmp", "salary-slip-delete-confirmation-mobile.png"))
+        click_button "Confirm"
+      end
       expect(page).not_to have_css("[role='dialog']")
       expect(page).not_to have_css("tbody tr", text: "approved.pdf")
       expect(page).to have_css("tbody tr", text: "original.pdf")
