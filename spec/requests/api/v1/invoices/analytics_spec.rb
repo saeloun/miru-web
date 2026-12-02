@@ -42,8 +42,11 @@ RSpec.describe "Api::V1::Invoices::Analytics", type: :request do
           headers: auth_headers(user)
 
         expect(response).to have_http_status(:ok)
+        current_month = json_response["chart_data"].find { |d| d["full_month"] == Date.current.strftime("%b %Y") }
+        expect(current_month["invoice_count"]).to eq(3)
+        expect(current_month["revenue"]).to eq(1000.0)
         expect(json_response["statistics"]["current_month_revenue"]).to eq(1000.0)
-        expect(json_response["statistics"]["current_month_invoices"]).to eq(1)
+        expect(json_response["statistics"]["current_month_invoices"]).to eq(3)
         expect(json_response["statistics"]["total_revenue"]).to eq(1000.0)
       end
     end
