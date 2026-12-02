@@ -10,9 +10,10 @@ totals, missing installs, and audit/network errors fail CI. No CVE is ignored in
 the package manifests. These are local remediation attestations, not upstream
 fix releases or a claim of zero audit findings.
 
-- [minimatch GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249):
+- [minimatch GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249) and [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4):
   backport the expansion bound and large-set deduplication bound from MIT
-  minimatch 11.0.3 to 10.2.6 in both CJS and ESM bundles. Preserve makeRe and
+  minimatch 11.0.3 and the leading `#`/`!` `escape()`/`unescape()` fix from MIT
+  minimatch 11.0.8 to 10.2.6 in both CJS and ESM bundles. Preserve makeRe and
   RegExp-based set entries required by older callers. Version 3.1.5 is included
   in the advisory database's broad version range but has neither the affected
   level-2 optimizer nor its preprocessing API; its exact source is attested and

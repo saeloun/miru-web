@@ -121,7 +121,7 @@ test("rejects an altered copy even when another installed copy is patched", () =
 
 test("rejects altered minimatch 11 runtime files even on a clean report", () => {
   const original = installed.find(
-    p => p.name === "minimatch" && p.version === "11.0.5"
+    p => p.name === "minimatch" && p.version === "11.0.8"
   );
   assert.ok(original, "docs must install the reviewed minimatch release");
   const clean = report();
@@ -160,11 +160,11 @@ test("does not excuse an advisory against upstream-fixed minimatch 11", () => {
     severity: "moderate",
     cves: ["CVE-2026-118764"],
     url: "https://github.com/advisories/GHSA-g3hv-75wg-m249",
-    findings: [{ version: "11.0.5", paths: [] }],
+    findings: [{ version: "11.0.8", paths: [] }],
   };
   raw.metadata.vulnerabilities.moderate = 1;
   assert.throws(
     () => verifyAudit(raw, installed),
-    /unreviewed advisory version: minimatch@11\.0\.5/
+    /unreviewed advisory version: minimatch@11\.0\.8/
   );
 });

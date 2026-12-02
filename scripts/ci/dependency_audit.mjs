@@ -18,8 +18,16 @@ const proofs = {
       "bb847ba240909c9a36d4eaeb4e0efdc3e31182aeef208c1611259a48f282ea75",
     "dist/commonjs/index.js":
       "f2855a5541ee9e0f2558e9743824735ab757fefc0033dc268051628e4075fa01",
+    "dist/commonjs/escape.js":
+      "951ec60f05bb2ce5b802a81a25608b08b8fc6e972351152477aff6af8425c6dd",
+    "dist/commonjs/unescape.js":
+      "62202d293ceb3484667a75ad0d0a72f4d418288809bed1abf8ecf226ab8146b4",
     "dist/esm/index.js":
       "3d607f6d6354ac3bbb9a8e0f6242be93537fd36617371270190aa0b531569534",
+    "dist/esm/escape.js":
+      "866b7036b62593530a94d0ba5e491ba35b9f41adbccf5cde6174638ad5377592",
+    "dist/esm/unescape.js":
+      "be743543d520b616a924c9f58c1ff34413cc3bbb39d1ea4f234ce53b16a5554b",
   },
   "minimatch@11.0.3": {
     "package.json":
@@ -49,6 +57,26 @@ const proofs = {
     "dist/esm/unescape.js":
       "2cd61ba96e616969f152445c61ec2ca129a0afd2028ea71309b862a4222304d6",
   },
+  "minimatch@11.0.8": {
+    "package.json":
+      "e041e4eea42d4e631dcc9ec8d3e0a1ee7a29a2873f6be55ad92b5567ef0d4177",
+    "dist/commonjs/index.js":
+      "3a05f12c52b1a5eddb16b770feb555cc0d9a5cee43672dc68198603ba706c4d2",
+    "dist/commonjs/assert-valid-pattern.js":
+      "fcd3b0e6efee67b11249804cc64bf4d22c883395491f79bfb484869d61823600",
+    "dist/commonjs/escape.js":
+      "951ec60f05bb2ce5b802a81a25608b08b8fc6e972351152477aff6af8425c6dd",
+    "dist/commonjs/unescape.js":
+      "62202d293ceb3484667a75ad0d0a72f4d418288809bed1abf8ecf226ab8146b4",
+    "dist/esm/index.js":
+      "93febcb588ba35a0052b3cfbb167fd3757bfadfd083731fa157b7a9fb62378de",
+    "dist/esm/assert-valid-pattern.js":
+      "90e8d3327d573b9d2391edf03dc7d50c1c0b468d720a4c0fb4a08a36ee5c50dc",
+    "dist/esm/escape.js":
+      "866b7036b62593530a94d0ba5e491ba35b9f41adbccf5cde6174638ad5377592",
+    "dist/esm/unescape.js":
+      "be743543d520b616a924c9f58c1ff34413cc3bbb39d1ea4f234ce53b16a5554b",
+  },
   "deepmerge@2.2.1": {
     "package.json":
       "db1a2767e638e6461dd154da0aa04ea47c66305c597da4a11a46975bdc889cc5",
@@ -73,6 +101,11 @@ const known = {
     "minimatch",
     "moderate",
     "CVE-2026-118764",
+  ],
+  "https://github.com/advisories/GHSA-c859-jr93-m5j4": [
+    "minimatch",
+    "moderate",
+    "CVE-2026-140006",
   ],
   "https://github.com/advisories/GHSA-gcqx-w48m-w2h4": [
     "deepmerge",
@@ -131,7 +164,10 @@ export function verifyAudit(report, installed) {
     for (const finding of advisory.findings) {
       const id = `${advisory.module_name}@${finding.version}`;
       assert.ok(
-        proofs[id] && !["minimatch@11.0.3", "minimatch@11.0.5"].includes(id),
+        proofs[id] &&
+          !["minimatch@11.0.3", "minimatch@11.0.5", "minimatch@11.0.8"].includes(
+            id
+          ),
         `unreviewed advisory version: ${id}`
       );
       assert.ok(verified.has(id), `no installed copy for ${id}`);

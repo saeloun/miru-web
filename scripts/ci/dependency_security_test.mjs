@@ -101,7 +101,7 @@ for (const pkg of copies.values()) {
     for (const format of ["commonjs", "esm"]) {
       test(`${label} ${format} bounds preprocessing and preserves matching`, async () => {
         const entry = resolve(pkg.path, `dist/${format}/index.js`);
-        const { Minimatch, minimatch, makeRe } =
+        const { Minimatch, minimatch, makeRe, escape, unescape } =
           format === "esm"
             ? await import(pathToFileURL(entry))
             : require(entry);
@@ -128,10 +128,25 @@ for (const pkg of copies.values()) {
         assert.equal(minimatch("src/file.ts", "**/*.{js,ts}"), true);
         assert.equal(minimatch("src/.hidden.ts", "**/*.{js,ts}"), false);
         assert.equal(makeRe("*.js").test("file.js"), true);
+        assert.equal(escape("!secret"), "\\!secret");
+        assert.equal(escape("#comment"), "\\#comment");
+        assert.equal(minimatch("!secret", escape("!secret")), true);
+        assert.equal(minimatch("other", escape("!secret")), false);
+        assert.equal(minimatch("#comment", escape("#comment")), true);
+        assert.equal(
+          escape("!secret", { windowsPathsNoEscape: true }),
+          "@(!)secret"
+        );
+        assert.equal(
+          unescape(escape("!secret", { windowsPathsNoEscape: true }), {
+            windowsPathsNoEscape: true,
+          }),
+          "!secret"
+        );
       });
     }
   }
-  if (pkg.name === "minimatch" && pkg.version === "11.0.5") {
+  if (pkg.name === "minimatch" && pkg.version === "11.0.8") {
     for (const format of ["commonjs", "esm"]) {
       test(`${label} ${format} rejects amplified patterns and preserves matching`, async () => {
         const entry = resolve(pkg.path, `dist/${format}/index.js`);
