@@ -86,6 +86,40 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
     end
   end
 
+  it "lets an admin confirm deletion and removes the slip from the employee archive" do
+    slip = draft_slip
+    slip.publish!(actor: admin)
+
+    with_forgery_protection do
+      sign_in(employee)
+      visit "/salary-slips"
+      within("tbody tr", text: "approved.pdf") do
+        expect(page).not_to have_button("Delete")
+      end
+
+      sign_in(admin)
+      visit "/salary-slips"
+      within("tbody tr", text: "approved.pdf") { click_button "Delete", exact: true }
+      within("[role='dialog']", text: "Delete salary slip") do
+        expect(page).to have_content("Permanently delete this salary slip and its PDF")
+        page.save_screenshot(Rails.root.join("tmp", "salary-slip-delete-confirmation.png"))
+        click_button "Cancel"
+      end
+      expect(page).to have_css("tbody tr", text: "approved.pdf")
+      expect(SalarySlip.exists?(slip.id)).to be(true)
+
+      within("tbody tr", text: "approved.pdf") { click_button "Delete", exact: true }
+      within("[role='dialog']") { click_button "Confirm" }
+      expect(page).not_to have_css("[role='dialog']")
+      expect(page).not_to have_css("tbody tr", text: "approved.pdf")
+      expect(SalarySlip.exists?(slip.id)).to be(false)
+
+      sign_in(employee)
+      visit "/salary-slips"
+      expect(page).not_to have_css("tbody tr", text: "approved.pdf")
+    end
+  end
+
   it "shows a competing withdrawal's publication error inside the still-open confirmation" do
     slip = draft_slip
     sign_in(admin)
