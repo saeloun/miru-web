@@ -103,6 +103,8 @@ const en = {
       "Save or cancel your employee record changes before uploading documents.",
     bank_ifsc: "IFSC",
     bank_swift: "SWIFT (optional)",
+    bank_routing_number: "US routing number",
+    bank_account_type: "US account type",
     family: "Family members",
     noFamily: "No family members recorded.",
     familyMember: "Family member %{number}",
@@ -335,7 +337,11 @@ const en = {
     recalculateHelp: "Inputs changed. Recalculate to update the estimates.",
     failed:
       "Unable to complete this action. Please review the inputs and try again.",
-    sources: { india: "India account", mercury_us: "US Mercury account" },
+    sources: {
+      india: "India account",
+      mercury_us: "US Mercury international wire",
+      us_mercury: "US bank (ACH)",
+    },
     weekday: {
       "1": "Mon",
       "2": "Tue",

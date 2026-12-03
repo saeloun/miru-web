@@ -2,7 +2,7 @@
 
 class EmployeeRecord < ApplicationRecord
   SALARY_KEYS = %w[salary_amount salary_currency salary_frequency salary_effective_on].freeze
-  BANK_KEYS = %w[bank_account_name bank_name bank_branch bank_country bank_account_currency bank_account_number bank_ifsc bank_swift].freeze
+  BANK_KEYS = %w[bank_account_name bank_name bank_branch bank_country bank_account_currency bank_account_number bank_routing_number bank_account_type bank_ifsc bank_swift].freeze
   TEXT_KEYS = (%w[emergency_contact_name emergency_contact_phone] + BANK_KEYS).freeze
   DETAIL_KEYS = (TEXT_KEYS + SALARY_KEYS + ["family_members"]).freeze
   FAMILY_KEYS = %w[name date_of_birth gender relationship].freeze
@@ -157,8 +157,13 @@ class EmployeeRecord < ApplicationRecord
     # Checks declared codes independently; bank country does not determine account currency or payment rail.
     def validate_bank(details)
       validate_format(details["bank_account_number"], "bank_account_number", /\A\d{1,34}\z/)
+      validate_format(details["bank_routing_number"], "bank_routing_number", /\A\d{9}\z/)
       validate_format(details["bank_ifsc"], "bank_ifsc", /\A[A-Z]{4}0[A-Z0-9]{6}\z/)
       validate_format(details["bank_swift"], "bank_swift", /\A[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?\z/)
+      account_type = details["bank_account_type"]
+      if optional_value?(account_type) && !%w[checking savings].include?(account_type)
+        errors.add(:private_details, "bank_account_type must be checking or savings")
+      end
       country = details["bank_country"]
       if optional_value?(country) && !self.class.supported_country?(country)
         errors.add(:private_details, "bank_country must be a valid uppercase country code")

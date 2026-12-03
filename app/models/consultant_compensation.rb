@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class ConsultantCompensation < ApplicationRecord
-  SOURCES = %w[india mercury_us].freeze
+  SOURCES = %w[india mercury_us us_mercury].freeze
   belongs_to :employment
   belongs_to :created_by, class_name: "User"
   has_one :company, through: :employment
