@@ -497,6 +497,30 @@ export const payrollApi = {
       companyId,
       payload
     ),
+  mercuryUsd: (id: string, companyId: string, signal: RequestSignal) =>
+    get(
+      `/payroll_runs/${encodeURIComponent(id)}/mercury_usd_payments`,
+      companyId,
+      signal
+    ),
+  linkMercuryUsd: (id: string, companyId: string, payload: Payload) =>
+    post(
+      `/payroll_runs/${encodeURIComponent(id)}/mercury_usd_payments`,
+      companyId,
+      payload
+    ),
+  mercuryUsdAction: (
+    id: string,
+    payoutId: string,
+    action: "submit" | "refresh",
+    companyId: string
+  ) =>
+    post(
+      `/payroll_runs/${encodeURIComponent(
+        id
+      )}/mercury_usd_payments/${encodeURIComponent(payoutId)}/${action}`,
+      companyId
+    ),
   mercury: (id: string, companyId: string, signal: RequestSignal) =>
     get(
       `/payroll_runs/${encodeURIComponent(id)}/mercury_payments`,

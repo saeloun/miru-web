@@ -159,6 +159,14 @@ const labels: Record<string, string> = {
   no_consultants_selected: "Include at least one consultant",
   funding_source_mismatch:
     "This consultant's funding source does not match the payroll run currency",
+  funding_not_us_mercury: "This consultant is not paid by US ACH",
+  recipient_mismatch:
+    "The Mercury recipient routing, account, name, or account type does not match the profile",
+  payout_in_progress: "An ACH payout is already open for this consultant",
+  mercury_writes_disabled: "Mercury writes are off for this environment",
+  payout_not_unsent: "This ACH payout was already sent",
+  request_missing: "Mercury has not accepted this payout yet",
+  run_not_usd: "Open the USD payroll run to pay by ACH",
   usd_reimbursement_unsupported:
     "USD ACH payroll cannot include an INR reimbursement",
   usd_pto_cash_unsupported:
