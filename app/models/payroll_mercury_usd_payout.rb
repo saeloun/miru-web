@@ -12,6 +12,7 @@ class PayrollMercuryUsdPayout < ApplicationRecord
   belongs_to :consultant_compensation
   belongs_to :prepared_by, class_name: "User"
   belongs_to :submitted_by, class_name: "User", optional: true
+  after_update_commit :enqueue_consultant_invoice, if: :newly_sent?
 
   validates :amount_minor, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 1_000_000_000 }
   validates :currency, inclusion: { in: ["USD"] }
@@ -33,4 +34,14 @@ class PayrollMercuryUsdPayout < ApplicationRecord
   def settled?
     released_at.nil? && payout_status == "sent" && settled_at.present? && provider_request_id.present?
   end
+
+  private
+
+    def newly_sent?
+      saved_change_to_payout_status? && settled?
+    end
+
+    def enqueue_consultant_invoice
+      PayrollConsultantInvoiceIssueJob.enqueue_safely(payroll_run_id, employment_id)
+    end
 end

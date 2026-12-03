@@ -35,7 +35,9 @@ class ConsultantCompensation < ApplicationRecord
         .where("payroll_runs.period >= ?", effective_on.beginning_of_month).exists?
       groups = PayrollPaymentGroup.joins(:payroll_run).where(employment_id:)
         .where("payroll_runs.period >= ?", effective_on.beginning_of_month)
-      return unless india_activity || groups.any? { |group| group.in_flight_legs.exists? }
+      usd_activity = PayrollMercuryUsdPayout.open.joins(:payroll_run).where(employment_id:)
+        .where("payroll_runs.period >= ?", effective_on.beginning_of_month).any? { |payout| !payout.retryable? }
+      return unless india_activity || usd_activity || groups.any? { |group| group.in_flight_legs.exists? }
 
       errors.add(:effective_on, "falls in a month with bank activity or an India handoff; start the new terms in a later month")
     end

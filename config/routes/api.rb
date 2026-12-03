@@ -465,6 +465,12 @@ namespace :api, defaults: { format: "json" } do
         post :revisions
         post :approvals
       end
+      resources :mercury_usd_payments, only: [:index, :create], controller: "payroll_mercury_usd_payments" do
+        member do
+          post :submit
+          post :refresh
+        end
+      end
       resources :mercury_payments, only: [:index, :create], controller: "payroll_mercury_payments" do
         member do
           post :submit
