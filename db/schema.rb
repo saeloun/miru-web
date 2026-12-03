@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -1790,6 +1790,48 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])", name: "payroll_recipient_beneficiary"
   end
 
+  create_table "payroll_mercury_usd_payouts", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_run_id", null: false
+    t.bigint "payroll_revision_id", null: false
+    t.bigint "employment_id", null: false
+    t.bigint "consultant_compensation_id", null: false
+    t.bigint "prepared_by_id", null: false
+    t.bigint "submitted_by_id"
+    t.integer "amount_minor", null: false
+    t.string "currency", default: "USD", null: false
+    t.string "environment", null: false
+    t.string "source_account_id", null: false
+    t.string "mercury_recipient_id", null: false
+    t.string "idempotency_key", null: false
+    t.string "account_mask", null: false
+    t.string "bank_details_digest", null: false
+    t.string "recipient_digest", null: false
+    t.string "line_digest", null: false
+    t.string "payment_method", default: "ach", null: false
+    t.string "payout_status", default: "unsent", null: false
+    t.string "request_status"
+    t.string "provider_request_id"
+    t.string "transaction_status"
+    t.string "provider_transaction_id"
+    t.string "failure_reason"
+    t.datetime "submitted_at"
+    t.datetime "settled_at"
+    t.datetime "released_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id"], name: "index_payroll_mercury_usd_payouts_on_company_id"
+    t.index ["consultant_compensation_id"], name: "idx_on_consultant_compensation_id_f9b3c51dd0"
+    t.index ["employment_id"], name: "index_payroll_mercury_usd_payouts_on_employment_id"
+    t.index ["idempotency_key"], name: "index_payroll_mercury_usd_payouts_on_idempotency_key", unique: true
+    t.index ["payroll_revision_id"], name: "index_payroll_mercury_usd_payouts_on_payroll_revision_id"
+    t.index ["payroll_run_id", "employment_id"], name: "one_open_mercury_usd_payout", unique: true, where: "(released_at IS NULL)"
+    t.index ["payroll_run_id"], name: "index_payroll_mercury_usd_payouts_on_payroll_run_id"
+    t.index ["prepared_by_id"], name: "index_payroll_mercury_usd_payouts_on_prepared_by_id"
+    t.index ["submitted_by_id"], name: "index_payroll_mercury_usd_payouts_on_submitted_by_id"
+    t.check_constraint "currency::text = 'USD'::text AND payment_method::text = 'ach'::text AND amount_minor > 0 AND amount_minor <= 1000000000 AND (environment::text = ANY (ARRAY['live'::character varying, 'sandbox'::character varying]::text[])) AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128 AND (payout_status::text = ANY (ARRAY['unsent'::character varying, 'pending_approval'::character varying, 'approved'::character varying, 'rejected'::character varying, 'cancelled'::character varying, 'sent'::character varying, 'failed'::character varying, 'reversed'::character varying]::text[]))", name: "mercury_usd_payout_values"
+  end
+
   create_table "payroll_payment_events", force: :cascade do |t|
     t.bigint "payroll_payment_instruction_id", null: false
     t.bigint "actor_id"
@@ -3100,6 +3142,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
   add_foreign_key "payroll_mercury_recipient_links", "employments"
   add_foreign_key "payroll_mercury_recipient_links", "payroll_split_arrangements", column: "split_arrangement_id"
   add_foreign_key "payroll_mercury_recipient_links", "users", column: "verified_by_id"
+  add_foreign_key "payroll_mercury_usd_payouts", "companies"
+  add_foreign_key "payroll_mercury_usd_payouts", "consultant_compensations"
+  add_foreign_key "payroll_mercury_usd_payouts", "employments"
+  add_foreign_key "payroll_mercury_usd_payouts", "payroll_revisions"
+  add_foreign_key "payroll_mercury_usd_payouts", "payroll_runs"
+  add_foreign_key "payroll_mercury_usd_payouts", "users", column: "prepared_by_id"
+  add_foreign_key "payroll_mercury_usd_payouts", "users", column: "submitted_by_id"
   add_foreign_key "payroll_payment_events", "payroll_payment_instructions"
   add_foreign_key "payroll_payment_events", "users", column: "actor_id"
   add_foreign_key "payroll_payment_groups", "companies"
