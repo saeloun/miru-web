@@ -36,6 +36,8 @@ const issueLabel = (code: string) =>
     bank_details_changed_after_payout:
       "A RazorpayX payout already started for the previous bank details. Do not send another.",
     bank_already_paid: "A RazorpayX payout already exists for this person.",
+    india_handoff_open:
+      "An India payment report is open for this consultant. Void that report before paying with RazorpayX.",
     razorpay_salary_activity:
       "A RazorpayX salary payout is in progress. Wait for it to finish or fail before sending another payment.",
     approved_amount_changed:
@@ -229,6 +231,7 @@ const RazorpaySalaryPanel = ({
                   type="button"
                   disabled={
                     busy ||
+                    blocked ||
                     !payout ||
                     payout.validation_status !== "active" ||
                     payout.name_match !== "matched" ||

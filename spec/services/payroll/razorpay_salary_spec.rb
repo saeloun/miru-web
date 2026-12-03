@@ -84,4 +84,22 @@ RSpec.describe Payroll::RazorpaySalary do
         accounts_email: "synthetic-accounts@example.test", bank_confirmed: true, expected_bank_digest: synthetic_india_bank_digest)
     end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_salary_activity") }
   end
+
+  it "releases an unsent account check for the India handoff and then refuses another RazorpayX payout" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    expect(payout.payout_status).to eq("unsent")
+
+    handoff = Payroll::IndiaHandoff.new(run).create!(actor: owner, employment_id: employment.id, expected_digest: revision.digest,
+      accounts_email: "synthetic-accounts@example.test", bank_confirmed: true, expected_bank_digest: synthetic_india_bank_digest)
+
+    expect(handoff).to be_persisted
+    expect(payout.reload.released_at).to be_present
+    expect(service.review[:lines].first["blockers"]).to include("india_handoff_open")
+    expect do
+      service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("india_handoff_open") }
+    expect(client).to have_received(:validate_bank_account).once
+  end
 end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_104000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -1608,6 +1608,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_180000) do
     t.bigint "authorization_id"
     t.bigint "payroll_payment_group_id"
     t.bigint "payroll_india_handoff_id"
+    t.bigint "payroll_razorpay_payout_id"
     t.bigint "pdf_blob_id", null: false
     t.bigint "original_blob_id"
     t.text "snapshot", null: false
@@ -1625,10 +1626,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_180000) do
     t.index ["original_blob_id"], name: "index_payroll_consultant_invoices_on_original_blob_id"
     t.index ["payroll_india_handoff_id"], name: "index_payroll_consultant_invoices_on_payroll_india_handoff_id"
     t.index ["payroll_payment_group_id"], name: "index_payroll_consultant_invoices_on_payroll_payment_group_id"
+    t.index ["payroll_razorpay_payout_id"], name: "idx_on_payroll_razorpay_payout_id_c608de4959"
     t.index ["payroll_revision_id"], name: "index_payroll_consultant_invoices_on_payroll_revision_id"
     t.index ["payroll_run_id"], name: "index_payroll_consultant_invoices_on_payroll_run_id"
     t.index ["pdf_blob_id"], name: "index_payroll_consultant_invoices_on_pdf_blob_id"
-    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_source"
+    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_razorpay_payout_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_source"
   end
 
   create_table "payroll_expense_reservations", force: :cascade do |t|
@@ -2916,6 +2918,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_180000) do
   add_foreign_key "payroll_consultant_invoices", "payroll_india_handoffs"
   add_foreign_key "payroll_consultant_invoices", "payroll_invoice_preparations", column: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "preparation_id"], primary_key: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "id"], name: "consultant_invoice_preparation_tenant"
   add_foreign_key "payroll_consultant_invoices", "payroll_payment_groups"
+  add_foreign_key "payroll_consultant_invoices", "payroll_razorpay_payouts"
   add_foreign_key "payroll_consultant_invoices", "payroll_revisions"
   add_foreign_key "payroll_consultant_invoices", "payroll_runs"
   add_foreign_key "payroll_consultant_invoices", "users", column: "issuer_id"

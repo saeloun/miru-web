@@ -206,10 +206,19 @@ module Payroll
       end
 
       def razorpay_salary_activity?(employment_id)
-        PayrollRazorpayPayout.bank_activity.exists?(company_id: @run.company_id, payroll_run_id: @run.id, employment_id:)
+        payout = PayrollRazorpayPayout.open.find_by(company_id: @run.company_id, payroll_run_id: @run.id, employment_id:)
+        payout.present? && !payout.retryable?
+      end
+
+      def release_unsent_razorpay_check!(employment_id)
+        payout = PayrollRazorpayPayout.open.lock.find_by(company_id: @run.company_id, payroll_run_id: @run.id, employment_id:)
+        return unless payout&.payout_status == "unsent" && payout.razorpay_payout_id.blank?
+
+        payout.update!(released_at: Time.current)
       end
 
       def queue_report!(employment_id, accounts_email, expected_bank_digest)
+        release_unsent_razorpay_check!(employment_id)
         prepared = preview(employment_id:)
         blocked!(prepared[:blockers]) if prepared[:blockers].any?
         blocked!("razorpay_salary_activity") if razorpay_salary_activity?(employment_id)

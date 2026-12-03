@@ -82,7 +82,7 @@ const issueLabel = (code: string) =>
     mercury_activity_exists:
       "A Mercury payment instruction exists. Resolve it before preparing an India payment.",
     razorpay_salary_activity:
-      "A RazorpayX salary payout is already in progress for this consultant.",
+      "A RazorpayX salary payout has already been sent for this consultant. Do not send another payment.",
     split_not_supported:
       "An active or pending spouse split exists. Withdraw it before using the India account; splits use Mercury.",
     creator_no_longer_authorized:

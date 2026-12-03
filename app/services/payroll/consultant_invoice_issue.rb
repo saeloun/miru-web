@@ -20,18 +20,12 @@ class Payroll::ConsultantInvoiceIssue
 
   # Preparation may use historical approvals only for this exact credited source.
   # The caller holds run → source/instruction locks before the employment lock.
-  def credited_source_for_review?(revision:, line:, group:, legs:, handoff:)
+  def credited_source_for_review?(revision:, line:, group:, legs:, handoff:, payout: nil)
     return false unless self.class.revision_intact?(@run, revision)
-    return false if PayrollPtoRecovery.heads.exists?(payroll_run: @run, employment_id: @employment_id, kind: "returned_review")
+
+    employment = @run.company.employments.find(@employment_id)
     open_legs = legs.select { |leg| leg.released_at.nil? }
-    return false if handoff && open_legs.any?
-    if handoff
-      india_facts!(handoff, line)
-    elsif group && open_legs.any?
-      mercury_facts!(group, open_legs, line)
-    else
-      return false
-    end
+    settlement_facts!(employment, group, open_legs, handoff, payout, line)
     true
   rescue Blocked, KeyError, ActiveRecord::RecordNotFound
     false
@@ -92,10 +86,11 @@ class Payroll::ConsultantInvoiceIssue
         group = PayrollPaymentGroup.where(company_id: @run.company_id, payroll_run: @run, employment_id: @employment_id).lock.first
         legs = group ? group.payroll_payment_instructions.order(:id).lock.to_a : []
         handoff = PayrollIndiaHandoff.active.where(company_id: @run.company_id, payroll_run: @run, employment_id: @employment_id).lock.first
+        payout = PayrollRazorpayPayout.open.where(company_id: @run.company_id, payroll_run: @run, employment_id: @employment_id).lock.first
         employment = @run.company.employments.find(@employment_id)
         employment.with_lock do
           preparation = PayrollInvoicePreparation.heads.where(company_id: @run.company_id, payroll_run: @run, employment:).lock.first
-          yield employment, preparation, { group:, legs:, handoff: }
+          yield employment, preparation, { group:, legs:, handoff:, payout: }
         end
       end
     end
@@ -149,14 +144,15 @@ class Payroll::ConsultantInvoiceIssue
     def create_invoice!(employment, current, candidate, staged)
       invoice = invoices.create!(payroll_revision: current.payroll_revision, preparation: current, issuer_id: employment.user_id,
         authorization_id: candidate["authorization_id"], payroll_payment_group_id: candidate["payment_group_id"],
-        payroll_india_handoff_id: candidate["india_handoff_id"], pdf_blob: staged, original_blob: current.original_blob,
+        payroll_india_handoff_id: candidate["india_handoff_id"], payroll_razorpay_payout_id: candidate["razorpay_payout_id"],
+        pdf_blob: staged, original_blob: current.original_blob,
         snapshot: candidate, mode: candidate["mode"], financial_year: candidate["financial_year"], number_digest: number_digest(candidate), issued_on: candidate["issued_on"])
       invoice.payroll_consultant_invoice_deliveries.create!(attempt_number: 1)
       current.update!(state: "completed", claim_token: nil, started_at: nil, error_code: nil)
       invoice
     end
 
-    def snapshot!(employment, preparation, group:, legs:, handoff:)
+    def snapshot!(employment, preparation, group:, legs:, handoff:, payout:)
       facts = reviewed_preparation_facts!(employment, preparation)
       revision = preparation.payroll_revision
       line = reviewed_line!(employment, revision, facts)
@@ -168,7 +164,7 @@ class Payroll::ConsultantInvoiceIssue
       terms = employment.consultant_compensations.find(line.fetch("preparation").fetch("terms_id"))
       raise Blocked, "contracting_entity_changed" unless facts.dig("billed_entity", "name") == terms.legal_entity_name
       open_legs = legs.select { |leg| leg.released_at.nil? }
-      settlements, source = settlement_facts!(employment, group, open_legs, handoff, line)
+      settlements, source = settlement_facts!(employment, group, open_legs, handoff, payout, line)
       date = issue_date!(facts)
       facts.slice(*Payroll::ConsultantInvoicePreparation::FIELDS).merge(source).merge(
         "version" => 1, "status" => "Paid", "issued_on" => date.iso8601, "accounts_email" => facts.fetch("accounts_email"),
@@ -201,13 +197,16 @@ class Payroll::ConsultantInvoiceIssue
       line
     end
 
-    def settlement_facts!(employment, group, open_legs, handoff, line)
-      raise Blocked, "ambiguous_settlement" if handoff && open_legs.any?
+    def settlement_facts!(employment, group, open_legs, handoff, payout, line)
+      razorpay_open = payout.present? && payout.released_at.nil? && !payout.retryable?
+      raise Blocked, "ambiguous_settlement" if [handoff.present?, open_legs.any?, razorpay_open].count(true) > 1
       raise Blocked, "waiting_credit" if PayrollPtoRecovery.heads.exists?(payroll_run: @run, employment:, kind: "returned_review")
       if handoff
         india_facts!(handoff, line)
       elsif group && open_legs.any?
         mercury_facts!(group, open_legs, line)
+      elsif payout.present? && payout.released_at.nil? && payout.payout_status == "processed"
+        razorpay_facts!(payout, line)
       else
         raise Blocked, "waiting_credit"
       end
@@ -245,6 +244,19 @@ class Payroll::ConsultantInvoiceIssue
 
       [credits.map { |credit| { "id" => credit.id, "currency" => "INR", "credited_minor" => credit.amount_minor, "credited_on" => credit.credited_on.iso8601, "reference" => credit.reference } },
        { "india_handoff_id" => handoff.id, "fully_credited_at" => handoff.fully_credited_at.iso8601(6) }]
+    end
+
+    def razorpay_facts!(payout, line)
+      retained = payout.payroll_revision.payroll_payload.fetch("lines").find { |entry| entry["employment_id"] == payout.employment_id }
+      raise Blocked, "waiting_credit" unless payout.released_at.nil? && payout.payout_status == "processed" && payout.settled_at &&
+        payout.razorpay_payout_id.present? && payout.amount_minor == line.dig("amounts", "net_minor")
+      raise Blocked, "settlement_basis_changed" unless self.class.revision_intact?(@run, payout.payroll_revision) && retained &&
+        payout.company_id == @run.company_id && payout.payroll_run_id == @run.id && payout.employment_id == line["employment_id"] &&
+        Payroll::IndiaHandoff.line_digest(retained) == Payroll::IndiaHandoff.line_digest(line)
+
+      [[{ "id" => payout.id, "currency" => "INR", "credited_minor" => payout.amount_minor,
+         "credited_on" => payout.settled_at.in_time_zone("Asia/Kolkata").to_date.iso8601, "reference" => payout.razorpay_payout_id }],
+       { "razorpay_payout_id" => payout.id, "fully_credited_at" => payout.settled_at.iso8601(6) }]
     end
 
     def source_digest(snapshot)

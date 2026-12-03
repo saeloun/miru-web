@@ -96,12 +96,14 @@ module Payroll
 
         details = IndiaReport.bank_details(employment)
         payout = open_payout(employment.id)
+        blockers = Array(prepared[:blockers])
+        blockers << "india_handoff_open" if india_handoff?(employment.id) && blockers.exclude?("india_handoff_open")
         {
           "employment_id" => employment.id, "name" => employment.user.full_name,
           "amount_minor" => line.dig("amounts", "net_minor"),
           "account_mask" => mask(details["bank_account_number"]),
           "bank_digest" => head && IndiaReport.bank_complete?(details) ? MercurySetup.digest(details.sort.to_h) : nil,
-          "blockers" => prepared[:blockers], "payout" => payout && payout_json(payout)
+          "blockers" => blockers, "payout" => payout && payout_json(payout)
         }
       end
 
@@ -115,6 +117,7 @@ module Payroll
       end
 
       def prepared_line!(employment)
+        blocked!("india_handoff_open") if india_handoff?(employment.id)
         prepared = IndiaHandoff.new(@run).preview(employment_id: employment.id)
         blocked!(prepared[:blockers]) if prepared[:blockers].any?
         report = prepared.fetch(:report)
@@ -271,6 +274,10 @@ module Payroll
 
       def open_payout(employment_id)
         open_payouts.find_by(employment_id:)
+      end
+
+      def india_handoff?(employment_id)
+        PayrollIndiaHandoff.active.exists?(company_id: @run.company_id, payroll_run_id: @run.id, employment_id:)
       end
 
       def open_payouts

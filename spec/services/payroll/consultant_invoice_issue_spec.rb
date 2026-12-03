@@ -371,5 +371,58 @@ RSpec.describe "Consultant paid invoice issuance" do
       expect(invoice.snapshot.fetch("settlements").sole).to include("reference" => "SYNTHETICINDIABANKCREDIT", "credited_minor" => net_minor)
       expect(invoice.snapshot.fetch("company_bank_costs")).to eq([])
     end
+
+    it "issues from a processed RazorpayX payout and waits while that payout is still processing" do
+      preparation = prepare_consultant_invoice
+      grant_invoice_consent
+      payout = processed_razorpay_salary(status: "processing")
+
+      expect(issuer.issue!).to eq(preparation)
+      expect(preparation.reload.error_code).to eq("waiting_credit")
+
+      allow(razorpay_client).to receive(:fetch_bank_payout).and_return({ "id" => "pout_synthetic", "status" => "processed" })
+      Payroll::RazorpaySalary.new(run).refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+      invoice = issuer.issue!
+
+      expect(invoice.payroll_razorpay_payout_id).to eq(payout.id)
+      expect(invoice.payroll_india_handoff_id).to be_nil
+      expect(invoice.snapshot.fetch("settlements").sole).to include("reference" => "pout_synthetic", "credited_minor" => net_minor, "currency" => "INR")
+      expect(invoice.snapshot.fetch("company_bank_costs")).to eq([])
+      expect(Payroll::ConsultantInvoiceDelivery.credit_review?(invoice)).to be(false)
+      payout.update!(payout_status: "reversed")
+      expect(Payroll::ConsultantInvoiceDelivery.credit_review?(invoice.reload)).to be(true)
+    end
+
+    it "refuses to issue when an India handoff and a RazorpayX payout are both open" do
+      preparation = prepare_consultant_invoice
+      grant_invoice_consent
+      payout = processed_razorpay_salary(status: "unsent")
+      Payroll::IndiaHandoff.new(run).create!(actor: owner, employment_id: employment.id, expected_digest: revision.digest,
+        accounts_email: "accounts@saeloun.com", bank_confirmed: true, expected_bank_digest: synthetic_india_bank_digest)
+      payout.reload.update!(released_at: nil, payout_status: "processed", razorpay_payout_id: "pout_both", settled_at: Time.current)
+
+      expect(issuer.issue!).to eq(preparation)
+      expect(preparation.reload.error_code).to eq("ambiguous_settlement")
+      expect(PayrollConsultantInvoice.count).to eq(0)
+    end
+
+    def processed_razorpay_salary(status:)
+      allow(ENV).to receive(:[]).with("MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT").and_return("test")
+      create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+        settings: { key_id: "rzp_test_salary", key_secret: "secret", payout_account_number: "2323230003049615" })
+      allow(PaymentProviders::RazorpayClient).to receive(:new).and_return(razorpay_client)
+      allow(razorpay_client).to receive(:validate_bank_account).and_return(
+        { "id" => "fav_synthetic", "status" => "completed", "results" => { "account_status" => "active", "registered_name" => "Synthetic Consultant" } }
+      )
+      payout = Payroll::RazorpaySalary.new(run).validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+      return payout if status == "unsent"
+
+      allow(razorpay_client).to receive(:create_bank_payout).and_return({ "id" => "pout_synthetic", "status" => status })
+      Payroll::RazorpaySalary.new(run).submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end
+
+    def razorpay_client
+      @razorpay_client ||= instance_double(PaymentProviders::RazorpayClient)
+    end
   end
 end
