@@ -157,6 +157,12 @@ const labels: Record<string, string> = {
   foreign_currency: "needs a reviewed INR conversion",
   invalid_amount: "invalid amount",
   no_consultants_selected: "Include at least one consultant",
+  funding_source_mismatch:
+    "This consultant's funding source does not match the payroll run currency",
+  usd_reimbursement_unsupported:
+    "USD ACH payroll cannot include an INR reimbursement",
+  usd_pto_cash_unsupported:
+    "USD ACH payroll cannot include an INR leave recovery",
   mercury_us: "US Mercury international wire",
   us_mercury: "US bank (ACH)",
   india: "India account",
