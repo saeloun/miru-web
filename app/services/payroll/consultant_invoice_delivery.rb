@@ -65,6 +65,12 @@ class Payroll::ConsultantInvoiceDelivery
     return true if PayrollPtoRecovery.heads.exists?(company_id: invoice.company_id, payroll_run_id: invoice.payroll_run_id,
       employment_id: invoice.employment_id, kind: "returned_review")
 
+    if (payout = invoice.payroll_mercury_usd_payout&.reload)
+      return payout.released_at.present? || !payout.settled? ||
+        [payout.company_id, payout.payroll_run_id, payout.employment_id] != [invoice.company_id, invoice.payroll_run_id, invoice.employment_id] ||
+        payout.amount_minor != invoice.snapshot.dig("amounts", "net_minor")
+    end
+
     source = invoice.payroll_payment_group&.reload || invoice.payroll_india_handoff&.reload
     return true unless source && [source.company_id, source.payroll_run_id, source.employment_id] == [invoice.company_id, invoice.payroll_run_id, invoice.employment_id] &&
       source.entitlement_minor == invoice.snapshot.dig("amounts", "net_minor") && source.fully_credited_at

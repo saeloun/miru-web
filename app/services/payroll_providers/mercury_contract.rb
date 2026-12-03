@@ -6,6 +6,7 @@ module PayrollProviders
       :created_at, :scheduled_send_on, :approvers_required, :requester_may_approve)
     Transaction = Data.define(:id, :account_id, :request_id, :amount_minor, :status, :kind, :failure_reason)
     Recipient = Data.define(:id, :status, :name, :swift_code, :account_number, :ifsc_code)
+    AchRecipient = Data.define(:id, :status, :name, :account_number, :routing_number, :account_type)
     Account = Data.define(:id, :name, :account_mask, :legal_business_name, :status, :type)
 
     UUID = PayrollMercuryConnection::UUID
@@ -68,6 +69,18 @@ module PayrollProviders
         id: uuid(hash["id"]), status: member(hash["status"], %w[active deleted]), name: string(hash["name"]),
         swift_code: optional_string(routing["swiftCode"]), account_number: optional_string(routing["iban"]),
         ifsc_code: india.is_a?(Hash) ? optional_string(india["ifscCode"]) : nil
+      )
+    end
+
+    # Reads the domestic ACH routing block. International-wire parsing stays on {#recipient}.
+    def ach_recipient(value)
+      hash = object(value)
+      routing = hash["electronicRoutingInfo"]
+      routing = {} unless routing.is_a?(Hash)
+      AchRecipient.new(
+        id: uuid(hash["id"]), status: member(hash["status"], %w[active deleted]), name: string(hash["name"]),
+        account_number: optional_string(routing["accountNumber"]), routing_number: optional_string(routing["routingNumber"]),
+        account_type: optional_string(routing["electronicAccountType"])
       )
     end
 

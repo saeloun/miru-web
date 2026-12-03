@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { exactAmount } from "./amount";
 import MercuryPaymentsPanel from "./MercuryPayments";
+import MercuryUsdPaymentsPanel from "./MercuryUsdPayments";
 import IndiaHandoffsPanel from "./IndiaHandoffs";
 import PayrollInvoices from "./Invoices";
 import PreflightSummary from "./PreflightSummary";
@@ -650,13 +651,19 @@ const Review = () => {
               onChanged={() => setRefresh(value => value + 1)}
             />
           )}
-          <MercuryPaymentsPanel companyId={companyId} runId={run.id} />
-          <IndiaHandoffsPanel
-            key={`${companyId}:${run.id}:${run.status}:${run.revision?.digest}`}
-            companyId={companyId}
-            runId={run.id}
-            onRefresh={() => setRefresh(value => value + 1)}
-          />
+          {run.currency === "USD" ? (
+            <MercuryUsdPaymentsPanel companyId={companyId} runId={run.id} />
+          ) : (
+            <>
+              <MercuryPaymentsPanel companyId={companyId} runId={run.id} />
+              <IndiaHandoffsPanel
+                key={`${companyId}:${run.id}:${run.status}:${run.revision?.digest}`}
+                companyId={companyId}
+                runId={run.id}
+                onRefresh={() => setRefresh(value => value + 1)}
+              />
+            </>
+          )}
           <PayrollInvoices
             key={`${companyId}:${run.id}`}
             companyId={companyId}

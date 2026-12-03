@@ -56,6 +56,7 @@ class Payroll::ProfileCompletion
     bank_complete = case terms.payment_source
                     when "mercury_us" then Payroll::MercurySetup.bank_profile_complete?(details)
                     when "india" then Payroll::IndiaReport.bank_complete?(details)
+                    when "us_mercury" then Payroll::MercuryUsd.bank_complete?(details)
                     else true # Funding setup belongs to accounts; do not guess consultant bank requirements.
     end
     billing = Payroll::BillingIdentity.new(employment).completion_request_source

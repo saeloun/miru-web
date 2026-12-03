@@ -621,7 +621,7 @@ const PayrollWorkspace = ({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {["india", "mercury_us"].map(source => (
+                    {["india", "mercury_us", "us_mercury"].map(source => (
                       <SelectItem key={source} value={source}>
                         {t(`consultantPayroll.sources.${source}`)}
                       </SelectItem>

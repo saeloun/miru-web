@@ -32,6 +32,7 @@ export const CreateRunForm = ({
   onCreated: () => void;
 }) => {
   const [month, setMonth] = useState("");
+  const [currency, setCurrency] = useState("INR");
   const [accounts, setAccounts] = useState("");
   const [final, setFinal] = useState("");
   const [error, setError] = useState("");
@@ -44,6 +45,7 @@ export const CreateRunForm = ({
     try {
       await payrollApi.create(companyId, {
         month,
+        currency,
         accounts_reviewer_id: accounts,
         final_reviewer_id: final,
       });
@@ -65,7 +67,7 @@ export const CreateRunForm = ({
         </p>
       </CardHeader>
       <CardContent>
-        <form className="grid gap-4 md:grid-cols-4" onSubmit={submit}>
+        <form className="grid gap-4 md:grid-cols-5" onSubmit={submit}>
           <div className="space-y-1">
             <Label htmlFor="payroll-month">Payroll month</Label>
             <Input
@@ -75,6 +77,19 @@ export const CreateRunForm = ({
               value={month}
               onChange={event => setMonth(event.target.value)}
             />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="payroll-currency">Currency</Label>
+            <select
+              required
+              className={fieldClass}
+              id="payroll-currency"
+              value={currency}
+              onChange={event => setCurrency(event.target.value)}
+            >
+              <option value="INR">INR</option>
+              <option value="USD">USD</option>
+            </select>
           </div>
           <div className="space-y-1">
             <Label htmlFor="accounts-reviewer">Accounts reviewer</Label>

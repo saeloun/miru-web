@@ -29,6 +29,12 @@ module Payroll
 
         raise Workflow::Conflict, "An India payroll handoff exists, so its approved report and claims must stay unchanged in this revision"
       end
+      open_usd_payouts.each do |payout|
+        line = payload["lines"].find { |entry| entry["employment_id"] == payout.employment_id }
+        next if line && IndiaHandoff.line_digest(line) == payout.line_digest
+
+        raise Workflow::Conflict, "A Mercury ACH payout exists, so its approved amounts must stay unchanged in this revision"
+      end
       in_flight_groups.each do |group|
         line = payload["lines"].find { |entry| entry["employment_id"] == group.employment_id }
         next if line && PayrollPaymentGroup.line_digest(line) == group.line_digest
@@ -56,6 +62,10 @@ module Payroll
 
     private
 
+      def open_usd_payouts
+        PayrollMercuryUsdPayout.open.where(company_id: @run.company_id, payroll_run_id: @run.id).reject(&:retryable?)
+      end
+
       def protected_line_with_reports?(line, reports)
         employment_id = line["employment_id"]
         current = @run.current_revision&.payroll_payload&.fetch("lines", [])&.find { |entry| entry["employment_id"] == employment_id }
@@ -66,6 +76,7 @@ module Payroll
         end
 
         return true if reports.any? { |report| report.employment_id == employment_id && protected_india_report?(report, line) }
+        return true if open_usd_payouts.any? { |payout| payout.employment_id == employment_id && IndiaHandoff.line_digest(line) == payout.line_digest }
 
         groups.where(employment_id:).any? do |group|
           group.in_flight_legs.any? do |leg|

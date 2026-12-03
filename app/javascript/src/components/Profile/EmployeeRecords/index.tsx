@@ -20,6 +20,8 @@ const bankFields = [
   "bank_country",
   "bank_account_currency",
   "bank_account_number",
+  "bank_routing_number",
+  "bank_account_type",
   "bank_ifsc",
   "bank_swift",
 ];
@@ -317,6 +319,8 @@ const Records = ({ companyId, companyName, userId, self }) => {
                       options={
                         key === "bank_country"
                           ? record.bank_countries || {}
+                          : key === "bank_account_type"
+                          ? { checking: "Checking", savings: "Savings" }
                           : null
                       }
                       value={details[key]}
@@ -336,6 +340,12 @@ const Records = ({ companyId, companyName, userId, self }) => {
                           }
                         : key === "bank_account_currency"
                         ? { pattern: "[A-Z]{3}", maxLength: 3 }
+                        : key === "bank_routing_number"
+                        ? {
+                            pattern: "[0-9]{9}",
+                            inputMode: "numeric",
+                            maxLength: 9,
+                          }
                         : key === "bank_ifsc"
                         ? { pattern: "[A-Z]{4}0[A-Z0-9]{6}" }
                         : key === "bank_swift"
