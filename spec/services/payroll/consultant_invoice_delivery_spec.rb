@@ -70,6 +70,42 @@ RSpec.describe Payroll::ConsultantInvoiceDelivery do
     expect(described_class.pdf_bytes(invoice, kind: :paid)).to eq(pdf_bytes)
   end
 
+  context "an invoice linked to confirmed RazorpayX credit" do
+    let(:invoice_funding) { "india" }
+    let(:payout) { razorpay_invoice_payout }
+    let(:invoice) do
+      prepare_consultant_invoice
+      grant_invoice_consent
+      payout
+      Payroll::ConsultantInvoiceIssue.new(run, employment_id: employment.id).issue!
+    end
+
+    it "delivers the frozen invoice to the reviewed address" do
+      expect(described_class.credit_review?(invoice)).to be(false)
+      described_class.new(attempt).deliver
+      expect(attempt.reload.state).to eq("sent")
+      expect(ActionMailer::Base.deliveries.sole.to).to eq([invoice.snapshot.fetch("accounts_email")])
+      expect(ActionMailer::Base.deliveries.sole.attachments.sole.decoded).to eq(pdf_bytes)
+    end
+
+    it "keeps the frozen PDF and prevents transport when credit reverses during attachment preparation" do
+      allow(PayrollConsultantInvoiceMailer).to receive(:invoice).and_wrap_original do |original, *args|
+        original.call(*args).tap do |mail|
+          mail.message
+          run.with_lock do
+            payout.with_lock { payout.observe_provider_status!(external_id: payout.razorpay_payout_id, status: "reversed", failure_code: nil) }
+          end
+        end
+      end
+
+      described_class.new(attempt).deliver
+      expect(attempt.reload).to have_attributes(state: "failed", error_code: "source_review_required")
+      expect(described_class.credit_review?(invoice)).to be(true)
+      expect(described_class.pdf_bytes(invoice, kind: :paid)).to eq(pdf_bytes)
+      expect(ActionMailer::Base.deliveries).to be_empty
+    end
+  end
+
   it "preserves the retry authorizer separately from another reviewer's reconciliation" do
     attempt.update!(state: "failed", error_code: "attachment_unavailable")
     retried = described_class.new(attempt).retry!(actor: owner, expected_attempt_id: attempt.id)

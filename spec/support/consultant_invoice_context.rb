@@ -51,4 +51,22 @@ RSpec.shared_context "committed consultant invoice" do
     credit_invoice_leg(leg)
     leg
   end
+
+  def razorpay_invoice_payout(confirmed: true, reference: "SYNTHETIC-NEFT-REFERENCE")
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    line = revision.payroll_payload.fetch("lines").sole
+    payout = PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: revision, employment:,
+      consultant_compensation: employment.consultant_compensations.find_by!(payment_source: "india"),
+      prepared_by: owner, submitted_by: owner, submitted_at: 30.minutes.ago, settled_at: 10.minutes.ago,
+      amount_minor: line.dig("amounts", "net_minor"), bank_details_digest: synthetic_india_bank_digest, account_mask: "••••9012",
+      idempotency_key: SecureRandom.uuid, razorpay_payout_id: "pout_synthetic", validated_fund_account_id: "fa_synthetic",
+      source_context_digest: PayrollRazorpayPayout.source_digest(provider), validation_status: "active", name_match: "matched",
+      payout_status: "processed")
+    if confirmed
+      Payroll::RazorpayCredit.new(run).record!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest,
+        amount: format("%.2f", BigDecimal(payout.amount_minor) / 100), credited_on: "2026-12-05", reference:)
+    end
+    payout.reload
+  end
 end

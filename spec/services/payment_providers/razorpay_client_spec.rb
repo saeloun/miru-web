@@ -20,6 +20,46 @@ RSpec.describe PaymentProviders::RazorpayClient do
 
   around { |example| VCR.turned_off { example.run } }
 
+  describe "#find_bank_payouts" do
+    it "limits the lookup to the funding account, reference and beneficiary" do
+      reference_id = "58fcfafc-dca9-4434-8bd0-2a0514f2d727"
+      allow(provider).to receive(:payout_account_number).and_return("00000009999")
+      result = { "entity" => "collection", "count" => 0, "items" => [] }
+      request = stub_request(:get, "https://api.razorpay.com/v1/payouts").with(
+        query: { account_number: "00000009999", reference_id:, fund_account_id: "fa_fixture", count: 2 },
+        basic_auth: ["rzp_test_123", "secret"]
+      ).to_return(status: 200, body: result.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.find_bank_payouts(reference_id:, fund_account_id: "fa_fixture")).to eq(result)
+      expect(request).to have_been_requested.once
+    end
+  end
+
+  describe "#validate_bank_account" do
+    let(:fund_account) do
+      { account_type: "bank_account", bank_account: { ifsc: "TEST0000001", account_number: "00000001234" },
+        contact: { name: "Synthetic consultant", email: "consultant@example.test" } }
+    end
+
+    it "uses the documented penniless composite payload with live credentials" do
+      allow(provider).to receive(:key_id).and_return("rzp_live_fixture")
+      request = stub_request(:post, "https://api.razorpay.com/v1/fund_accounts/validations").with(
+        body: { source_account_number: "00000009999", validation_type: "penniless", fund_account: }.to_json,
+        basic_auth: ["rzp_live_fixture", "secret"]
+      ).to_return(status: 200, body: { id: "fav_fixture" }.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.validate_bank_account(account_number: "00000009999", fund_account:)).to eq("id" => "fav_fixture")
+      expect(request).to have_been_requested.once
+    end
+
+    it "makes no validation request with test credentials" do
+      expect do
+        client.validate_bank_account(account_number: "00000009999", fund_account:)
+      end.to raise_error(described_class::NotSent, /requires RazorpayX Lite in live mode/)
+      expect(a_request(:post, "https://api.razorpay.com/v1/fund_accounts/validations")).not_to have_been_made
+    end
+  end
+
   describe "#create_payment_link" do
     it "creates payment links through the SDK request layer with JSON payloads" do
       payload = { amount: 1000, currency: "INR" }

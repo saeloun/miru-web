@@ -1616,6 +1616,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.string "mode", null: false
     t.date "issued_on", null: false
     t.datetime "created_at", null: false
+    t.bigint "payroll_razorpay_payout_id"
     t.index ["authorization_id"], name: "index_payroll_consultant_invoices_on_authorization_id"
     t.index ["company_id", "issuer_id", "financial_year", "number_digest"], name: "consultant_invoice_issuer_number", unique: true
     t.index ["company_id", "payroll_run_id", "employment_id"], name: "consultant_invoice_one_settlement", unique: true
@@ -1625,10 +1626,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["original_blob_id"], name: "index_payroll_consultant_invoices_on_original_blob_id"
     t.index ["payroll_india_handoff_id"], name: "index_payroll_consultant_invoices_on_payroll_india_handoff_id"
     t.index ["payroll_payment_group_id"], name: "index_payroll_consultant_invoices_on_payroll_payment_group_id"
+    t.index ["payroll_razorpay_payout_id"], name: "consultant_invoice_razorpay_payout", unique: true, where: "(payroll_razorpay_payout_id IS NOT NULL)"
     t.index ["payroll_revision_id"], name: "index_payroll_consultant_invoices_on_payroll_revision_id"
     t.index ["payroll_run_id"], name: "index_payroll_consultant_invoices_on_payroll_run_id"
     t.index ["pdf_blob_id"], name: "index_payroll_consultant_invoices_on_pdf_blob_id"
-    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_source"
+    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_razorpay_payout_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_payment_source"
   end
 
   create_table "payroll_expense_reservations", force: :cascade do |t|
@@ -1653,7 +1655,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
 
   create_table "payroll_india_credits", force: :cascade do |t|
     t.bigint "company_id", null: false
-    t.bigint "payroll_india_handoff_id", null: false
+    t.bigint "payroll_india_handoff_id"
     t.bigint "actor_id", null: false
     t.bigint "amount_minor", null: false
     t.date "credited_on", null: false
@@ -1661,11 +1663,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.string "reference_digest", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "payroll_razorpay_payout_id"
     t.index ["actor_id"], name: "index_payroll_india_credits_on_actor_id"
     t.index ["company_id", "reference_digest"], name: "payroll_india_credit_reference", unique: true
     t.index ["company_id"], name: "index_payroll_india_credits_on_company_id"
     t.index ["payroll_india_handoff_id"], name: "index_payroll_india_credits_on_payroll_india_handoff_id"
+    t.index ["payroll_razorpay_payout_id"], name: "payroll_india_credit_razorpay_payout", unique: true, where: "(payroll_razorpay_payout_id IS NOT NULL)"
     t.check_constraint "amount_minor > 0", name: "payroll_india_credit_positive"
+    t.check_constraint "num_nonnulls(payroll_india_handoff_id, payroll_razorpay_payout_id) = 1", name: "payroll_india_credit_one_source"
   end
 
   create_table "payroll_india_deliveries", force: :cascade do |t|
@@ -2036,9 +2041,56 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.check_constraint "amount_minor >= 0 AND (kind::text = ANY (ARRAY['reserved'::character varying, 'released'::character varying, 'settled'::character varying, 'returned_review'::character varying]::text[]))", name: "pto_recovery_event_values"
   end
 
+  create_table "payroll_razorpay_payouts", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_run_id", null: false
+    t.bigint "payroll_revision_id", null: false
+    t.bigint "employment_id", null: false
+    t.bigint "consultant_compensation_id", null: false
+    t.bigint "prepared_by_id", null: false
+    t.bigint "submitted_by_id"
+    t.bigint "name_confirmed_by_id"
+    t.bigint "amount_minor", null: false
+    t.string "bank_details_digest", null: false
+    t.string "account_mask", null: false
+    t.string "idempotency_key", null: false
+    t.string "validation_id"
+    t.string "validation_status", default: "pending", null: false
+    t.string "name_match", default: "pending", null: false
+    t.string "registered_name"
+    t.string "payout_status", default: "unsent", null: false
+    t.string "razorpay_payout_id"
+    t.string "failure_code"
+    t.datetime "validated_at"
+    t.datetime "name_confirmed_at"
+    t.datetime "submitted_at"
+    t.datetime "settled_at"
+    t.datetime "released_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "source_context_digest"
+    t.string "validated_fund_account_id"
+    t.datetime "credit_settled_at"
+    t.index ["company_id"], name: "index_payroll_razorpay_payouts_on_company_id"
+    t.index ["consultant_compensation_id"], name: "index_payroll_razorpay_payouts_on_consultant_compensation_id"
+    t.index ["employment_id"], name: "index_payroll_razorpay_payouts_on_employment_id"
+    t.index ["idempotency_key"], name: "index_payroll_razorpay_payouts_on_idempotency_key", unique: true
+    t.index ["name_confirmed_by_id"], name: "index_payroll_razorpay_payouts_on_name_confirmed_by_id"
+    t.index ["payroll_revision_id"], name: "index_payroll_razorpay_payouts_on_payroll_revision_id"
+    t.index ["payroll_run_id", "employment_id"], name: "index_payroll_razorpay_payouts_one_open", unique: true, where: "(released_at IS NULL)"
+    t.index ["payroll_run_id"], name: "index_payroll_razorpay_payouts_on_payroll_run_id"
+    t.index ["prepared_by_id"], name: "index_payroll_razorpay_payouts_on_prepared_by_id"
+    t.index ["razorpay_payout_id"], name: "index_payroll_razorpay_payouts_on_provider_payout", unique: true, where: "(razorpay_payout_id IS NOT NULL)"
+    t.index ["submitted_by_id"], name: "index_payroll_razorpay_payouts_on_submitted_by_id"
+    t.check_constraint "amount_minor > 0", name: "payroll_razorpay_payout_amount"
+    t.check_constraint "name_match::text = ANY (ARRAY['pending'::character varying, 'matched'::character varying, 'review'::character varying]::text[])", name: "payroll_razorpay_payout_name_match"
+    t.check_constraint "payout_status::text = ANY (ARRAY['unsent'::character varying, 'queued'::character varying, 'pending'::character varying, 'processing'::character varying, 'processed'::character varying, 'failed'::character varying, 'reversed'::character varying, 'cancelled'::character varying]::text[])", name: "payroll_razorpay_payout_status"
+    t.check_constraint "validation_status::text = ANY (ARRAY['pending'::character varying, 'active'::character varying, 'invalid'::character varying, 'failed'::character varying]::text[])", name: "payroll_razorpay_payout_validation_status"
+  end
+
   create_table "payroll_remittance_documents", force: :cascade do |t|
     t.bigint "company_id", null: false
-    t.bigint "payroll_payment_instruction_id", null: false
+    t.bigint "payroll_payment_instruction_id"
     t.bigint "uploader_id", null: false
     t.bigint "previous_document_id"
     t.bigint "blob_id", null: false
@@ -2048,15 +2100,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.text "details", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "payroll_razorpay_payout_id"
     t.index ["blob_id"], name: "index_payroll_remittance_documents_on_blob_id"
     t.index ["company_id", "uploader_id", "idempotency_key"], name: "remittance_command_once", unique: true
     t.index ["company_id"], name: "index_payroll_remittance_documents_on_company_id"
     t.index ["payroll_payment_instruction_id", "document_kind"], name: "remittance_first_document", unique: true, where: "(previous_document_id IS NULL)"
     t.index ["payroll_payment_instruction_id"], name: "remittance_payment_leg"
+    t.index ["payroll_razorpay_payout_id", "document_kind"], name: "remittance_first_razorpay_document", unique: true, where: "((previous_document_id IS NULL) AND (payroll_razorpay_payout_id IS NOT NULL))"
     t.index ["previous_document_id"], name: "index_payroll_remittance_documents_on_previous_document_id", unique: true
     t.index ["uploader_id"], name: "index_payroll_remittance_documents_on_uploader_id"
     t.check_constraint "command_digest::text ~ '^[a-f0-9]{64}$'::text AND length(idempotency_key::text) > 0", name: "remittance_command_identity"
-    t.check_constraint "document_kind::text = ANY (ARRAY['firc'::character varying::text, 'fira'::character varying::text, 'inward_remittance_advice'::character varying::text])", name: "remittance_document_kind"
+    t.check_constraint "num_nonnulls(payroll_payment_instruction_id, payroll_razorpay_payout_id) = 1 AND (payroll_razorpay_payout_id IS NOT NULL AND document_kind::text = 'neft_credit_advice'::text OR payroll_payment_instruction_id IS NOT NULL AND (document_kind::text = ANY (ARRAY['firc'::character varying, 'fira'::character varying, 'inward_remittance_advice'::character varying]::text[])))", name: "remittance_document_payment_source"
   end
 
   create_table "payroll_revisions", force: :cascade do |t|
@@ -2874,6 +2928,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
   add_foreign_key "payroll_consultant_invoices", "payroll_india_handoffs"
   add_foreign_key "payroll_consultant_invoices", "payroll_invoice_preparations", column: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "preparation_id"], primary_key: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "id"], name: "consultant_invoice_preparation_tenant"
   add_foreign_key "payroll_consultant_invoices", "payroll_payment_groups"
+  add_foreign_key "payroll_consultant_invoices", "payroll_razorpay_payouts"
   add_foreign_key "payroll_consultant_invoices", "payroll_revisions"
   add_foreign_key "payroll_consultant_invoices", "payroll_runs"
   add_foreign_key "payroll_consultant_invoices", "users", column: "issuer_id"
@@ -3084,6 +3139,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
   add_foreign_key "payroll_expense_reservations", "payroll_runs"
   add_foreign_key "payroll_india_credits", "companies"
   add_foreign_key "payroll_india_credits", "payroll_india_handoffs"
+  add_foreign_key "payroll_india_credits", "payroll_razorpay_payouts"
   add_foreign_key "payroll_india_credits", "users", column: "actor_id"
   add_foreign_key "payroll_india_deliveries", "payroll_india_handoffs"
   add_foreign_key "payroll_india_deliveries", "users", column: "reviewed_by_id"
@@ -3143,9 +3199,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
   add_foreign_key "payroll_pto_recoveries", "payroll_revisions"
   add_foreign_key "payroll_pto_recoveries", "payroll_runs"
   add_foreign_key "payroll_pto_recoveries", "users", column: "actor_id"
+  add_foreign_key "payroll_razorpay_payouts", "companies"
+  add_foreign_key "payroll_razorpay_payouts", "consultant_compensations"
+  add_foreign_key "payroll_razorpay_payouts", "employments"
+  add_foreign_key "payroll_razorpay_payouts", "payroll_revisions"
+  add_foreign_key "payroll_razorpay_payouts", "payroll_runs"
+  add_foreign_key "payroll_razorpay_payouts", "users", column: "name_confirmed_by_id"
+  add_foreign_key "payroll_razorpay_payouts", "users", column: "prepared_by_id"
+  add_foreign_key "payroll_razorpay_payouts", "users", column: "submitted_by_id"
   add_foreign_key "payroll_remittance_documents", "active_storage_blobs", column: "blob_id"
   add_foreign_key "payroll_remittance_documents", "companies"
   add_foreign_key "payroll_remittance_documents", "payroll_payment_instructions"
+  add_foreign_key "payroll_remittance_documents", "payroll_razorpay_payouts"
   add_foreign_key "payroll_remittance_documents", "payroll_remittance_documents", column: "previous_document_id"
   add_foreign_key "payroll_remittance_documents", "users", column: "uploader_id"
   add_foreign_key "payroll_revisions", "payroll_runs"
@@ -3737,12 +3802,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
      LANGUAGE plpgsql
     AS $function$
     BEGIN
-      IF NOT EXISTS (SELECT 1 FROM payroll_payment_instructions p WHERE p.id = NEW.payroll_payment_instruction_id AND p.company_id = NEW.company_id) THEN
+      IF NOT EXISTS (SELECT 1 FROM payroll_payment_instructions p WHERE p.id = NEW.payroll_payment_instruction_id AND p.company_id = NEW.company_id)
+        AND NOT EXISTS (SELECT 1 FROM payroll_razorpay_payouts p WHERE p.id = NEW.payroll_razorpay_payout_id AND p.company_id = NEW.company_id) THEN
         RAISE EXCEPTION 'Remittance payment identity mismatch';
       END IF;
       IF NEW.previous_document_id IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM payroll_remittance_documents d WHERE d.id = NEW.previous_document_id AND
-        d.company_id = NEW.company_id AND d.payroll_payment_instruction_id = NEW.payroll_payment_instruction_id AND d.document_kind = NEW.document_kind
+        SELECT 1 FROM payroll_remittance_documents d WHERE d.id = NEW.previous_document_id AND d.company_id = NEW.company_id
+        AND d.payroll_payment_instruction_id IS NOT DISTINCT FROM NEW.payroll_payment_instruction_id
+        AND d.payroll_razorpay_payout_id IS NOT DISTINCT FROM NEW.payroll_razorpay_payout_id
+        AND d.document_kind = NEW.document_kind
       ) THEN
         RAISE EXCEPTION 'Remittance correction identity mismatch';
       END IF;

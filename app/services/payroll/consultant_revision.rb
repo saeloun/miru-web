@@ -127,7 +127,8 @@ module Payroll
       end
 
       def bank_activity?(employment)
-        PayrollIndiaHandoff.active.exists?(payroll_run_id: @run.id, employment_id: employment.id) ||
+        PayrollRazorpayPayout.bank_activity.exists?(payroll_run_id: @run.id, employment_id: employment.id) ||
+          PayrollIndiaHandoff.active.exists?(payroll_run_id: @run.id, employment_id: employment.id) ||
           PayrollPaymentGroup.where(payroll_run_id: @run.id, employment_id: employment.id).any? { |group| group.in_flight_legs.exists? }
       end
 

@@ -1,0 +1,137 @@
+# frozen_string_literal: true
+
+require "rails_helper"
+
+RSpec.describe Payroll::RazorpayCredit do
+  include_context "approved mercury consultant payroll"
+
+  let(:service) { described_class.new(run) }
+  let(:unpaid_hours) { "0" }
+  let(:provider) do
+    create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_live_fixture", key_secret: "synthetic-key", payout_account_number: "2323230003049615",
+                  webhook_secret: "fixture-webhook" })
+  end
+  let(:revision) do
+    prepared = Payroll::ConsultantRevision.new(run, actor: accounts).create!(
+      consultants: [{ employment_id: employment.id, expense_ids: [claim.id], acknowledged: true }],
+      cutoff: Date.current.iso8601, expected_digest: nil, idempotency_key: "credit-revision")
+    workflow.approve!(actor: accounts, stage: "accounts", expected_digest: prepared.digest)
+    workflow.approve!(actor: owner, stage: "final", expected_digest: prepared.digest)
+    prepared
+  end
+  let(:compensation) do
+    ConsultantCompensation.create!(employment:, created_by: owner, effective_on: run.period, monthly_fee: 62_500,
+      hours_per_day: 8, weekdays: [1, 2, 3, 4, 5], payment_source: "india", legal_entity_name: legal_name,
+      change_reason: "Synthetic India funding")
+  end
+  let(:claim) do
+    create(:expense, company:, user: worker, amount: 5_000, currency: "INR", date: Date.new(2026, 11, 2),
+      status: :approved, approved_at: 1.minute.ago).tap do |expense|
+      expense.receipts.attach(io: File.open(Rails.root.join("spec/support/fixtures/pdf-file.pdf")),
+        filename: "synthetic-receipt.pdf", content_type: "application/pdf")
+    end
+  end
+  let(:payout) do
+    PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: revision, employment:,
+      consultant_compensation: compensation, prepared_by: owner, amount_minor: revision.payroll_payload.dig("lines", 0, "amounts", "net_minor"),
+      bank_details_digest: synthetic_india_bank_digest, account_mask: "••••9012", idempotency_key: SecureRandom.uuid,
+      validated_fund_account_id: "fa_synthetic", source_context_digest: PayrollRazorpayPayout.source_digest(provider),
+      submitted_at: 1.hour.ago, settled_at: 30.minutes.ago, payout_status: "processed", razorpay_payout_id: "pout_synthetic")
+  end
+
+  around { |example| travel_to(Time.utc(2026, 12, 5, 12)) { example.run } }
+
+  before do
+    compensation
+    configure_synthetic_pto_policy
+    record_synthetic_pto_treatment(unpaid_hours:)
+  end
+
+  def record(**options)
+    defaults = { actor: accounts, payout_id: payout.id, expected_digest: revision.digest,
+                 amount: format("%.2f", BigDecimal(payout.amount_minor) / 100), credited_on: Date.current.iso8601,
+                 reference: "Fixture credited transfer" }
+    service.record!(**defaults.merge(options))
+  end
+
+  it "settles the approved claim on one immutable credit and returns the same evidence on replay" do
+    expect(payout.bank_credit_status).to eq("awaiting_confirmation")
+    expect(claim.reload).not_to be_paid
+
+    credit = record
+    expect(payout.reload.bank_credit_status).to eq("confirmed")
+    expect(claim.reload).to be_paid
+    expect(credit).to have_attributes(company_id: company.id, actor_id: accounts.id, amount_minor: payout.amount_minor)
+    expect(credit.attributes_before_type_cast["reference"]).not_to include("FIXTURECREDITEDTRANSFER")
+    expect(credit.serializable_hash).not_to have_key("reference")
+    expect(record(reference: "fixturecreditedtransfer")).to eq(credit)
+    expect { record(reference: "another transfer") }.to raise_error(Payroll::Workflow::Conflict, /recorded transfer/)
+    expect(PayrollIndiaCredit.where(payroll_razorpay_payout: payout).count).to eq(1)
+  end
+
+  it "retains actual bank evidence and permits an exact retry after a changed reservation is reconciled" do
+    payout
+    reservation = PayrollExpenseReservation.active.find_by!(expense: claim)
+    reservation.update!(released_at: Time.current)
+
+    credit = record
+    expect(payout.reload.bank_credit_status).to eq("settlement_review")
+    expect(claim.reload).not_to be_paid
+
+    reservation.update!(released_at: nil)
+    expect(record).to eq(credit)
+    expect(payout.reload.bank_credit_status).to eq("confirmed")
+    expect(claim.reload).to be_paid
+  end
+
+  it "requires assigned current Accounts, current revision, exact credit, and the processed live funding source" do
+    expect { record(actor: owner) }.to raise_error(Payroll::Workflow::NotAuthorized)
+    expect { record(expected_digest: "stale") }.to raise_error(Payroll::Workflow::Conflict)
+    expect { record(amount: "1.00") }.to raise_error(Payroll::MercuryPayment::Blocked, /credit_amount_mismatch/)
+    payout.update!(payout_status: "processing")
+    expect { record }.to raise_error(Payroll::MercuryPayment::Blocked, /credit_payout_not_processed/)
+    provider.update!(settings: provider.settings.merge("key_id" => "rzp_test_fixture"))
+    payout.update!(payout_status: "processed")
+    expect { record }.to raise_error(Payroll::MercuryPayment::Blocked, /razorpay_credit_requires_live_source/)
+    expect(PayrollIndiaCredit.where(payroll_razorpay_payout: payout)).to be_empty
+    expect(claim.reload).not_to be_paid
+  end
+
+  it "rejects a reference already recorded by an India handoff" do
+    india = Payroll::IndiaHandoff.new(run)
+    handoff = india.create!(actor: owner, employment_id: employment.id, expected_digest: revision.digest,
+      accounts_email: "synthetic-accounts@example.test", bank_confirmed: true, expected_bank_digest: synthetic_india_bank_digest)
+    handoff.payroll_india_deliveries.last.update!(state: "sent", sent_at: Time.current)
+    india.record_credit!(actor: accounts, handoff_id: handoff.id, amount: "1000.00", credited_on: Date.current.iso8601,
+      reference: "Fixture credited transfer")
+
+    expect { record }.to raise_error(Payroll::Workflow::Conflict, /recorded transfer/)
+    expect(PayrollIndiaCredit.where(payroll_razorpay_payout: payout)).to be_empty
+    expect(claim.reload).not_to be_paid
+  end
+
+  context "with a reserved unpaid absence" do
+    let(:unpaid_hours) { "8" }
+
+    it "records the full-credit PTO recovery and opens review on a signed reversal without releasing the payout" do
+      payout
+      reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, kind: "reserved")
+      saved_credit = record
+      expect(PayrollPtoRecovery.heads.find_by!(previous_recovery: reservation).kind).to eq("settled")
+      entity = { id: payout.razorpay_payout_id, reference_id: payout.provider_reference, amount: payout.amount_minor,
+                 fund_account_id: payout.validated_fund_account_id, currency: "INR", mode: "NEFT", purpose: "salary" }
+      payload = JSON.generate(event: "payout.reversed", payload: { payout: { entity: } })
+      signature = OpenSSL::HMAC.hexdigest("SHA256", provider.webhook_secret, payload)
+
+      2.times do
+        expect(PaymentProviders::RazorpayPayoutWebhookFulfillment.new(payload:, signature:).process).to be(true)
+      end
+      expect(payout.reload.bank_credit_status).to eq("reversed_review")
+      expect(payout).not_to be_retryable
+      expect(payout.bank_credit).to eq(saved_credit)
+      expect(PayrollPtoRecovery.heads.where(payroll_run: run).sole.kind).to eq("returned_review")
+      expect(claim.reload).to be_paid
+    end
+  end
+end
