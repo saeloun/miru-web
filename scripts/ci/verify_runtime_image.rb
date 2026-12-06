@@ -24,6 +24,7 @@ abort "Obsolete default JSON remains" if Gem::Specification.find_all_by_name("js
 end
 
 capture!(Gem.ruby, "-rbundler/setup", "-e", <<~RUBY)
+  require "benchmark"
   require "rails/all"
   abort "Production framework dependencies are incomplete" unless defined?(Benchmark) &&
     defined?(ActiveStorage::Engine) && defined?(ActionMailbox::Engine) && defined?(ActionText::Engine)
