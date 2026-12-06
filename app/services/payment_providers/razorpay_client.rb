@@ -9,6 +9,11 @@ module PaymentProviders
     class NotSent < Error; end
     class CreationRejected < Error; end
 
+    class BankingRequest < Razorpay::Request
+      follow_redirects false
+    end
+    private_constant :BankingRequest
+
     SDK_MUTEX = Mutex.new
     # Exact documented create errors, excluding the duplicate-reference error, prove input was rejected.
     CREATION_REJECTIONS = [
@@ -176,7 +181,7 @@ module PaymentProviders
 
       def banking_request(method, path, payload = {}, headers: {})
         with_sdk(headers: headers.merge("Content-Type" => "application/json")) do
-          response = Razorpay::Request.new("payouts").raw_request(method, path, payload)
+          response = BankingRequest.new("payouts").raw_request(method, path, payload)
           body = response.parsed_response
           unless response.code.between?(200, 299) && body.is_a?(Hash) && !body.key?("error")
             description = body.dig("error", "description") if body.is_a?(Hash) && body["error"].is_a?(Hash)

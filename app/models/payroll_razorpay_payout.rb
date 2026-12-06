@@ -31,6 +31,7 @@ class PayrollRazorpayPayout < ApplicationRecord
   scope :bank_activity, -> {
     where.not(payout_status: %w[unsent] + NO_TRANSFER_STATUSES)
       .or(where(payout_status: "unsent").where.not(submitted_at: nil))
+      .or(where(payout_status: "unsent").where.not(dispatch_payload_digest: nil))
       .or(where.not(settled_at: nil))
       .or(where.not(credit_settled_at: nil))
       .or(where(id: PayrollIndiaCredit.where.not(payroll_razorpay_payout_id: nil).select(:payroll_razorpay_payout_id))).open

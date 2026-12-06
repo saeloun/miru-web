@@ -35,6 +35,68 @@ RSpec.describe PaymentProviders::RazorpayClient do
     end
   end
 
+  describe "#create_bank_payout" do
+    let(:payload) { { account_number: "00000009999", amount: 10_000, currency: "INR", mode: "NEFT" } }
+    let(:result) { { "id" => "pout_fixture", "status" => "processing" } }
+    let(:endpoint) { "https://api.razorpay.com/v1/payouts" }
+
+    def create_request
+      stub_request(:post, endpoint).with(body: payload.to_json, basic_auth: ["rzp_test_123", "secret"],
+        headers: { "Content-Type" => "application/json", "X-Payout-Idempotency" => "idem-fixture" })
+    end
+
+    it "returns a direct banking success using the original idempotency key" do
+      request = create_request.to_return(status: 201, body: result.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect(client.create_bank_payout(payload, idempotency_key: "idem-fixture")).to eq(result)
+      expect(request).to have_been_requested.once
+    end
+
+    it "never follows a 307 or resends banking credentials to another Razorpay path" do
+      destination = "https://api.razorpay.com/v1/payouts/redirected"
+      request = create_request.to_return(status: 307, headers: { "Location" => destination })
+      redirected = stub_request(:any, destination)
+        .to_return(status: 201, body: result.to_json, headers: { "Content-Type" => "application/json" })
+
+      expect { client.create_bank_payout(payload, idempotency_key: "idem-fixture") }
+        .to raise_error(described_class::Error, /could not be confirmed/)
+      expect(request).to have_been_requested.once
+      expect(redirected).not_to have_been_requested
+    end
+
+    it "treats a malformed 401 as an unconfirmed outcome" do
+      create_request.to_return(status: 401, body: '{"error":', headers: { "Content-Type" => "application/json" })
+
+      expect { client.create_bank_payout(payload, idempotency_key: "idem-fixture") }
+        .to raise_error(described_class::Error, /could not be confirmed/) do |error|
+          expect(error).to be_an_instance_of(described_class::Error)
+        end
+    end
+
+    it "treats a transport timeout as an unconfirmed outcome" do
+      create_request.to_timeout
+
+      expect { client.create_bank_payout(payload, idempotency_key: "idem-fixture") }
+        .to raise_error(described_class::Error, /could not be confirmed/) do |error|
+          expect(error).to be_an_instance_of(described_class::Error)
+        end
+    end
+  end
+
+  describe "#fetch_bank_payout" do
+    it "never follows a 303 to another origin" do
+      destination = "https://unexpected.example.test/payouts/pout_fixture"
+      request = stub_request(:get, "https://api.razorpay.com/v1/payouts/pout_fixture")
+        .with(basic_auth: ["rzp_test_123", "secret"]).to_return(status: 303, headers: { "Location" => destination })
+      redirected = stub_request(:any, destination)
+        .to_return(status: 200, body: '{"id":"pout_fixture","status":"processed"}', headers: { "Content-Type" => "application/json" })
+
+      expect { client.fetch_bank_payout("pout_fixture") }.to raise_error(described_class::Error, /could not be confirmed/)
+      expect(request).to have_been_requested.once
+      expect(redirected).not_to have_been_requested
+    end
+  end
+
   describe "#validate_bank_account" do
     let(:fund_account) do
       { account_type: "bank_account", bank_account: { ifsc: "TEST0000001", account_number: "00000001234" },

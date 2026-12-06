@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_130700) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -2071,6 +2071,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_130700) do
     t.string "source_context_digest"
     t.string "validated_fund_account_id"
     t.datetime "credit_settled_at"
+    t.string "dispatch_payload_digest", limit: 64
     t.index ["company_id"], name: "index_payroll_razorpay_payouts_on_company_id"
     t.index ["consultant_compensation_id"], name: "index_payroll_razorpay_payouts_on_consultant_compensation_id"
     t.index ["employment_id"], name: "index_payroll_razorpay_payouts_on_employment_id"

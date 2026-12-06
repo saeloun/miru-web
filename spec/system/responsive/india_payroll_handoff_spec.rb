@@ -172,6 +172,53 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     end
   end
 
+  it "lets an owner resume an unclaimed Razorpay payout on the same approved line" do
+    allow(ENV).to receive(:[]).with("MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT").and_return("live")
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    payout = PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: @revision, employment:,
+      consultant_compensation: employment.consultant_compensations.find_by!(payment_source: "india"),
+      prepared_by: owner, amount_minor: 6_300_025, bank_details_digest: synthetic_india_bank_digest, account_mask: "••••9012",
+      idempotency_key: SecureRandom.uuid, source_context_digest: PayrollRazorpayPayout.source_digest(provider),
+      validation_status: "active", name_match: "matched", validated_fund_account_id: "fa_synthetic")
+    interrupted = false
+    allow_any_instance_of(Payroll::RazorpaySalary).to receive(:dispatch_payout!).and_wrap_original do |dispatch, *args, **kwargs|
+      unless interrupted
+        interrupted = true
+        raise Payroll::Workflow::Conflict, "Synthetic interruption before dispatch"
+      end
+      dispatch.call(*args, **kwargs)
+    end
+    client = instance_double(PaymentProviders::RazorpayClient)
+    allow(PaymentProviders::RazorpayClient).to receive(:new).and_return(client)
+    allow(client).to receive(:create_bank_payout).with(
+      hash_including(reference_id: payout.idempotency_key, amount: payout.amount_minor), idempotency_key: payout.idempotency_key
+    ).and_return({
+      "id" => "pout_synthetic", "entity" => "payout", "status" => "processing", "currency" => "INR",
+      "amount" => payout.amount_minor, "reference_id" => payout.idempotency_key, "fund_account_id" => "fa_synthetic",
+      "mode" => "NEFT", "purpose" => "salary"
+    })
+
+    sign_in owner
+    with_forgery_protection do
+      visit "/payroll/#{run.id}"
+      expect(page).to have_css("[aria-label='RazorpayX salary']", wait: 35)
+      within("[aria-label='RazorpayX salary']") do
+        click_button "Pay with RazorpayX"
+        expect(page).to have_text("Synthetic interruption before dispatch")
+        expect(payout.reload).to have_attributes(dispatch_payload_digest: be_present, submitted_at: nil)
+        expect(client).not_to have_received(:create_bank_payout)
+
+        click_button "Pay with RazorpayX"
+        expect(page).to have_text("active · processing")
+        expect(page).to have_button("Pay with RazorpayX", disabled: true)
+      end
+    end
+
+    expect(client).to have_received(:create_bank_payout).once
+    expect(payout.reload).to have_attributes(razorpay_payout_id: "pout_synthetic", submitted_at: be_present)
+  end
+
   it "lets assigned Accounts confirm a processed Razorpay payout from actual bank credit" do
     provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
       settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })

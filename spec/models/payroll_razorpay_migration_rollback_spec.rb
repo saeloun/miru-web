@@ -2,6 +2,7 @@
 
 require "rails_helper"
 require Rails.root.join("db/migrate/20261202101700_link_india_credits_to_razorpay_payouts")
+require Rails.root.join("db/migrate/20261206132000_add_dispatch_payload_digest_to_payroll_razorpay_payouts")
 
 RSpec.describe LinkIndiaCreditsToRazorpayPayouts do
   let(:connection) { ActiveRecord::Base.connection }
@@ -82,5 +83,30 @@ RSpec.describe LinkIndiaCreditsToRazorpayPayouts do
 
     expect_protected_schema
     expect(connection.select_value("SELECT credit_settled_at FROM payroll_razorpay_payouts")).to eq(original)
+  end
+
+  context "with the dispatch evidence column" do
+    let(:dispatch_migration) { AddDispatchPayloadDigestToPayrollRazorpayPayouts.new }
+
+    before { dispatch_migration.migrate(:up) }
+
+    it "allows a downgrade when the dispatch evidence column has not been used" do
+      connection.execute("INSERT INTO payroll_razorpay_payouts (id) VALUES (1)")
+
+      dispatch_migration.migrate(:down)
+
+      expect(connection.column_exists?(:payroll_razorpay_payouts, :dispatch_payload_digest)).to be(false)
+      expect(connection.select_values("SELECT id FROM payroll_razorpay_payouts")).to eq([1])
+    end
+
+    it "refuses a downgrade that would lose dispatch evidence" do
+      connection.execute("INSERT INTO payroll_razorpay_payouts (id, dispatch_payload_digest) VALUES (1, repeat('a', 64))")
+
+      expect do
+        connection.transaction(requires_new: true) { dispatch_migration.migrate(:down) }
+      end.to raise_error(ActiveRecord::IrreversibleMigration, /Preserve the recorded Razorpay payout dispatch evidence/)
+
+      expect(connection.select_value("SELECT dispatch_payload_digest FROM payroll_razorpay_payouts")).to eq("a" * 64)
+    end
   end
 end

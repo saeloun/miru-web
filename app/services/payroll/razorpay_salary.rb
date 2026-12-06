@@ -56,7 +56,7 @@ module Payroll
 
     def submit!(actor:, payout_id:, expected_digest:)
       Entitlement.require!(@run.company_id)
-      payout, payload, source = @run.with_lock do
+      payout = @run.with_lock do
         authorize!(actor)
         require_current_digest!(expected_digest)
         payout = open_payouts.lock.find(record_id(payout_id, "payout_id_invalid"))
@@ -65,9 +65,13 @@ module Payroll
         return refresh_payout!(payout, source) if payout.razorpay_payout_id.present?
         blocked!("submission_outcome_unknown") if payout.submission_unknown?
 
-        [payout, reserve_submission!(payout, actor, source), source]
+        if payout.dispatch_payload_digest.nil?
+          payload = submission_payload!(payout, source)
+          payout.update!(dispatch_payload_digest: dispatch_payload_digest(payload))
+        end
+        payout
       end
-      dispatch_payout!(payout, payload, source)
+      dispatch_payout!(payout.id, actor:, expected_digest:)
     rescue PaymentProviders::RazorpayClient::Error => error
       conflict!(error.message.to_s.truncate(300))
     end
@@ -151,8 +155,10 @@ module Payroll
         retryable = payout.retryable?
         held = payout.sent? && !retryable
         require_source!(payout, source) if held
-        return if payout.bank_details_digest == prepared.dig(:report, "bank_digest") &&
-          payout.payroll_revision_id == @run.current_revision.id && payout.source_matches?(source) && !retryable
+        current = payout.bank_details_digest == prepared.dig(:report, "bank_digest") &&
+          payout.payroll_revision_id == @run.current_revision.id && payout.source_matches?(source)
+        return if current && !retryable && (held || payout.dispatch_payload_digest.nil? ||
+          payout.dispatch_payload_digest == dispatch_payload_digest(payout_payload(payout, source)))
         blocked!("bank_details_changed_after_payout") if held
 
         payout.update!(released_at: Time.current)
@@ -207,18 +213,24 @@ module Payroll
         end
       end
 
-      def reserve_submission!(payout, actor, source)
+      def submission_payload!(payout, source)
         unless payout.payroll_revision_id == @run.current_revision.id
           conflict!("Payout was prepared on an earlier revision; check the bank account again")
         end
         ready_to_pay!(payout, prepared_line!(payout.employment))
         ensure_writable!(source)
-        payload = payout_payload(payout, source)
-        payout.update!(submitted_by: actor, submitted_at: Time.current, failure_code: "submission_outcome_unknown")
-        payload
+        payout_payload(payout, source)
       end
 
-      def dispatch_payout!(payout, payload, source)
+      def dispatch_payload_digest(payload)
+        key = ActiveRecord::Encryption.config.deterministic_key
+        OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(["razorpay_salary_dispatch:v1", payload]))
+      end
+
+      def dispatch_payout!(payout_id, actor:, expected_digest:)
+        payout, payload, source = claim_dispatch!(payout_id, actor:, expected_digest:)
+        return payout unless payload
+
         body = client(source).create_bank_payout(payload, idempotency_key: payout.idempotency_key)
         payout.with_lock do
           apply_payout!(payout, body) if payout.submission_unknown? && payout.razorpay_payout_id.blank?
@@ -226,6 +238,25 @@ module Payroll
         payout
       rescue PaymentProviders::RazorpayClient::Error
         payout
+      end
+
+      def claim_dispatch!(payout_id, actor:, expected_digest:)
+        @run.with_lock do
+          authorize!(actor)
+          require_current_digest!(expected_digest)
+          payout = open_payouts.lock.find(payout_id)
+          return [payout, nil, nil] if payout.razorpay_payout_id.present?
+          blocked!("submission_outcome_unknown") if payout.submission_unknown?
+          source = ensure_configured!(provider)
+          require_source!(payout, source)
+          payload = submission_payload!(payout, source)
+          unless payout.dispatch_payload_digest == dispatch_payload_digest(payload)
+            conflict!("Payout details changed; check the bank account again")
+          end
+
+          payout.update!(submitted_by: actor, submitted_at: Time.current, failure_code: "submission_outcome_unknown")
+          [payout, payload, source]
+        end
       end
 
       def apply_payout!(payout, body)

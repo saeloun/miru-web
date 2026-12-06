@@ -191,6 +191,57 @@ RSpec.describe Payroll::RazorpaySalary do
     expect(payout.reload).to have_attributes(released_at: be_present, submitted_at: nil)
   end
 
+  it "resumes the same salary payout after an interruption before dispatch is claimed" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    allow(service).to receive(:dispatch_payout!).and_raise(Errno::EINTR)
+    expect(client).not_to receive(:find_bank_payouts)
+
+    expect do
+      service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end.to raise_error(Errno::EINTR)
+
+    expect(payout.reload.submitted_at).to be_nil
+    expect(payout.dispatch_payload_digest).to match(/\A[0-9a-f]{64}\z/)
+    expect(PayrollRazorpayPayout.bank_activity).to exist(id: payout.id)
+    expect(client).to receive(:create_bank_payout).with(
+      hash_including(reference_id: payout.idempotency_key, amount: payout.amount_minor),
+      idempotency_key: payout.idempotency_key
+    ).once do
+      expect do
+        described_class.new(run).submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+      end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("submission_outcome_unknown") }
+      payout_response(payout)
+    end
+
+    resumed = described_class.new(run).submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+
+    expect(resumed).to have_attributes(id: payout.id, payout_status: "processing", razorpay_payout_id: "pout_synthetic")
+    expect(resumed.submitted_at).to be_present
+  end
+
+  it "requires a fresh payout when the funding source changes before dispatch is claimed" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    allow(service).to receive(:dispatch_payout!).and_raise(Errno::EINTR)
+
+    expect do
+      service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end.to raise_error(Errno::EINTR)
+
+    provider.update!(settings: provider.settings.merge("payout_account_number" => "2323230003049620"))
+    expect(client).not_to receive(:create_bank_payout)
+    expect do
+      described_class.new(run).submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_payout_source_changed") }
+
+    replacement = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    expect(replacement.idempotency_key).not_to eq(payout.idempotency_key)
+    expect(payout.reload).to have_attributes(released_at: be_present, submitted_at: nil)
+  end
+
   it "keeps a timed-out salary submission reserved across retries, revisions and manual handoffs" do
     revision = approve_revision
     allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
