@@ -193,7 +193,7 @@ GEM
       rack-test (>= 0.6.3)
       regexp_parser (>= 1.5, < 3.0)
       xpath (~> 3.2)
-    cbor (0.5.10.1)
+    cbor (0.6.2.2)
     chartkick (5.2.1)
     chunky_png (1.4.0)
     concurrent-ruby (1.3.8)
@@ -206,8 +206,8 @@ GEM
       console (~> 1.34)
       fiber-storage (~> 1.0)
       rails (>= 7.0)
-    cose (1.3.1)
-      cbor (~> 0.5.9)
+    cose (1.4.0)
+      cbor (~> 0.6.2.2)
       openssl-signature_algorithm (~> 1.0)
     countries (6.0.1)
       unaccent (~> 0.3)
@@ -437,9 +437,7 @@ GEM
       rainbow (>= 2.2.2, < 4.0)
       ruby-progressbar (~> 1.8, >= 1.8.1)
       terminal-table (>= 1.5.1)
-    image_processing (1.12.2)
-      mini_magick (>= 4.9.5, < 5)
-      ruby-vips (>= 2.0.17, < 3)
+    image_processing (2.0.3)
     importmap-rails (2.0.1)
       actionpack (>= 6.0.0)
       activesupport (>= 6.0.0)
@@ -509,7 +507,6 @@ GEM
     mcp (1.2.0)
       json_schemer (>= 2.4)
     metrics (0.15.0)
-    mini_magick (4.12.0)
     mini_mime (1.1.5)
     mini_portile2 (2.8.9)
     minitest (6.0.6)
@@ -563,7 +560,7 @@ GEM
       racc (~> 1.4)
     nokogiri (1.19.7-x86_64-linux-musl)
       racc (~> 1.4)
-    oauth2 (2.0.26)
+    oauth2 (2.1.0)
       anonymous_loader (~> 0.1, >= 0.1.5)
       auth-sanitizer (~> 0.2, >= 0.2.5)
       faraday (>= 0.17.3, < 4.0)
@@ -691,7 +688,7 @@ GEM
     pwned (2.4.1)
     raabro (1.4.0)
     racc (1.8.1)
-    rack (3.2.8)
+    rack (3.2.9)
     rack-attack (6.8.0)
       rack (>= 1.0, < 4)
     rack-cors (2.0.0)
@@ -1008,11 +1005,11 @@ GEM
       activemodel (>= 6.0.0)
       bindex (>= 0.4.0)
       railties (>= 6.0.0)
-    webauthn (3.4.3)
+    webauthn (3.4.5)
       android_key_attestation (~> 0.3.0)
       bindata (~> 2.4)
-      cbor (~> 0.5.9)
-      cose (~> 1.1)
+      cbor (~> 0.6.2.2)
+      cose (~> 1.4)
       openssl (>= 2.2)
       safety_net_attestation (~> 0.5.0)
       tpm-key_attestation (~> 0.14.0)
@@ -1085,7 +1082,7 @@ DEPENDENCIES
   hash_dot
   httparty
   i18n-tasks
-  image_processing (>= 1.2)
+  image_processing (~> 2.0.3)
   iso_country_codes
   jbuilder (~> 2.11)
   json (>= 2.19.2)
@@ -1139,6 +1136,7 @@ DEPENDENCIES
   rubocop-rails
   rubocop-rspec
   rubocop-thread_safety
+  ruby-vips (~> 2.3)
   ruby_audit
   rubyzip (~> 3.4)
   sentry-rails
@@ -1161,7 +1159,7 @@ DEPENDENCIES
   vcr (~> 6.4.0)
   vite_rails (~> 3.0)
   web-console (>= 4.1.0)
-  webauthn
+  webauthn (~> 3.4.5)
   webmock (~> 3.26.2)
 
 RUBY VERSION
