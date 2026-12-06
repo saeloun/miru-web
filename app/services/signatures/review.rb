@@ -26,6 +26,7 @@ class Signatures::Review
 
   def approve
     change do |revision|
+      @record.verify_agreement_source!
       failures = approval_errors(revision)
       source = @attributes[:approval_source]
       if failures.any?

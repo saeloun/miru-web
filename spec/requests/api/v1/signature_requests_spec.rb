@@ -77,8 +77,9 @@ RSpec.describe "Private uploaded signature requests", type: :request do
     expect(original.update(title: "Rewrite history")).to be(false)
   end
 
-  it "clears fields and approvals on source replacement and retains the reviewed version" do
+  it "replaces a manual upload with a legacy agreement-like key and retains the reviewed version" do
     record = package
+    record.update_column(:creation_key, "agreement-source-#{"f" * 40}")
     original = record.current_revision
     recipient = { id: "signer", name: "Synthetic Signer", email: "signer@example.test", role: "signer" }
     field = { id: "signature", document_id: original.documents.first.fetch("key"), recipient_id: "signer", page: 2,
@@ -92,6 +93,7 @@ RSpec.describe "Private uploaded signature requests", type: :request do
       files: [upload(Rails.root.join("docs/qa/generic-document-signing-2462/qa-addendum.pdf"))]
     }
     expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.dig("signature_request", "agreement_backed")).to be(false)
     fresh = record.reload.current_revision
     expect(fresh).to have_attributes(status: "draft", fields: [], approved_by_id: nil, approved_at: nil)
     expect(fresh.recipients).to eq([recipient.stringify_keys])
