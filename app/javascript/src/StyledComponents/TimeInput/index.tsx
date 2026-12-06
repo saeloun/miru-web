@@ -6,6 +6,7 @@ const TimeInput = ({
   autoFocus = false,
   initTime = "",
   disabled,
+  required,
   mountFocus,
   onTimeChange,
   type,
@@ -67,6 +68,7 @@ const TimeInput = ({
 
   return (
     <input
+      aria-required={required || undefined}
       className={className}
       disabled={disabled}
       id={id}
@@ -89,6 +91,7 @@ interface Iprops {
   autoFocus?: boolean;
   initTime?: string;
   disabled?: boolean;
+  required?: boolean;
   mountFocus?: string;
   onTimeChange?: (_val: string) => void;
   type?: string;

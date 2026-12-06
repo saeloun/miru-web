@@ -152,6 +152,7 @@ const ClientEditor = ({
               <Input
                 autoFocus
                 id="name"
+                aria-required="true"
                 name="name"
                 value={values.name}
                 onChange={handleChange}
@@ -219,6 +220,7 @@ const ClientEditor = ({
               </Label>
               <Input
                 id="address1"
+                aria-required="true"
                 name="address1"
                 value={values.address1}
                 onChange={handleChange}
@@ -268,6 +270,8 @@ const ClientEditor = ({
                   }}
                 >
                   <SelectTrigger
+                    id="country"
+                    aria-required="true"
                     className={
                       errors.country && touched.country ? "border-red-500" : ""
                     }
@@ -295,6 +299,7 @@ const ClientEditor = ({
                 </Label>
                 <Input
                   id="state"
+                  aria-required="true"
                   name="state"
                   value={values.state}
                   onChange={handleChange}
@@ -317,6 +322,7 @@ const ClientEditor = ({
                 </Label>
                 <Input
                   id="city"
+                  aria-required="true"
                   name="city"
                   value={values.city}
                   onChange={handleChange}
@@ -336,6 +342,7 @@ const ClientEditor = ({
                 </Label>
                 <Input
                   id="zipcode"
+                  aria-required="true"
                   name="zipcode"
                   value={values.zipcode}
                   onChange={handleChange}
@@ -364,6 +371,8 @@ const ClientEditor = ({
                 }}
               >
                 <SelectTrigger
+                  id="currency"
+                  aria-required="true"
                   className={
                     errors.currency && touched.currency ? "border-red-500" : ""
                   }

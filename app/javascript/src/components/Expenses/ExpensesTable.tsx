@@ -1133,6 +1133,7 @@ const ExpensesTable: React.FC = () => {
               <div className="col-span-3 relative" ref={addDatePickerRef}>
                 <Input
                   id="date"
+                  aria-required="true"
                   type="text"
                   readOnly
                   value={
@@ -1167,6 +1168,7 @@ const ExpensesTable: React.FC = () => {
               </Label>
               <Input
                 id="description"
+                aria-required="true"
                 value={formData.description}
                 onChange={e =>
                   setFormData({ ...formData, description: e.target.value })
@@ -1181,6 +1183,7 @@ const ExpensesTable: React.FC = () => {
               </Label>
               <Input
                 id="amount"
+                aria-required="true"
                 type="text"
                 inputMode="decimal"
                 value={formData.amount}
@@ -1201,7 +1204,11 @@ const ExpensesTable: React.FC = () => {
                   setFormData({ ...formData, currency: value })
                 }
               >
-                <SelectTrigger id="currency" className="col-span-3">
+                <SelectTrigger
+                  id="currency"
+                  aria-required="true"
+                  className="col-span-3"
+                >
                   <SelectValue placeholder={i18n.t("currency")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -1221,7 +1228,11 @@ const ExpensesTable: React.FC = () => {
                 value={selectedCategoryValue}
                 onValueChange={updateCategorySelection}
               >
-                <SelectTrigger className="col-span-3">
+                <SelectTrigger
+                  id="category"
+                  aria-required="true"
+                  className="col-span-3"
+                >
                   <SelectValue
                     placeholder={i18n.t("expenses.selectCategory")}
                   />
@@ -1411,6 +1422,7 @@ const ExpensesTable: React.FC = () => {
               <div className="col-span-3 relative" ref={editDatePickerRef}>
                 <Input
                   id="edit-date"
+                  aria-required="true"
                   type="text"
                   readOnly
                   value={
@@ -1445,6 +1457,7 @@ const ExpensesTable: React.FC = () => {
               </Label>
               <Input
                 id="edit-description"
+                aria-required="true"
                 value={formData.description}
                 onChange={e =>
                   setFormData({ ...formData, description: e.target.value })
@@ -1459,6 +1472,7 @@ const ExpensesTable: React.FC = () => {
               </Label>
               <Input
                 id="edit-amount"
+                aria-required="true"
                 type="text"
                 inputMode="decimal"
                 value={formData.amount}
@@ -1479,7 +1493,11 @@ const ExpensesTable: React.FC = () => {
                   setFormData({ ...formData, currency: value })
                 }
               >
-                <SelectTrigger id="edit-currency" className="col-span-3">
+                <SelectTrigger
+                  id="edit-currency"
+                  aria-required="true"
+                  className="col-span-3"
+                >
                   <SelectValue placeholder={i18n.t("currency")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -1499,7 +1517,11 @@ const ExpensesTable: React.FC = () => {
                 value={selectedCategoryValue}
                 onValueChange={updateCategorySelection}
               >
-                <SelectTrigger className="col-span-3">
+                <SelectTrigger
+                  id="edit-category"
+                  aria-required="true"
+                  className="col-span-3"
+                >
                   <SelectValue
                     placeholder={i18n.t("expenses.selectCategory")}
                   />

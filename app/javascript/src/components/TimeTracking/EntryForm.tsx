@@ -494,6 +494,7 @@ const AddEntry: React.FC<Iprops> = ({
                 >
                   <SelectTrigger
                     id="client"
+                    aria-required="true"
                     aria-label={i18n.t("client")}
                     className="h-12 client-select"
                   >
@@ -540,6 +541,7 @@ const AddEntry: React.FC<Iprops> = ({
                 >
                   <SelectTrigger
                     id="project"
+                    aria-required="true"
                     aria-label={i18n.t("project")}
                     className={cn(
                       "h-12 project-select",
@@ -597,6 +599,8 @@ const AddEntry: React.FC<Iprops> = ({
                 <TimeInput
                   className="h-12 w-full px-4 text-base font-mono"
                   initTime={duration}
+                  id="duration"
+                  required
                   name="timeInput"
                   onTimeChange={handleDurationChange}
                 />

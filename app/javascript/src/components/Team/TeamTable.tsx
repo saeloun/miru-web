@@ -875,6 +875,7 @@ const TeamTable: React.FC = () => {
               </label>
               <input
                 id="invite-member-first-name"
+                aria-required="true"
                 name="firstName"
                 value={memberForm.firstName}
                 onChange={handleMemberFormChange("firstName")}
@@ -893,6 +894,7 @@ const TeamTable: React.FC = () => {
               </label>
               <input
                 id="invite-member-last-name"
+                aria-required="true"
                 name="lastName"
                 value={memberForm.lastName}
                 onChange={handleMemberFormChange("lastName")}
@@ -911,6 +913,7 @@ const TeamTable: React.FC = () => {
               </label>
               <input
                 id="invite-member-email"
+                aria-required="true"
                 name="email"
                 type="email"
                 value={memberForm.email}
@@ -930,6 +933,7 @@ const TeamTable: React.FC = () => {
               </label>
               <select
                 id="invite-member-role"
+                aria-required="true"
                 name="role"
                 value={memberForm.role}
                 onChange={handleMemberFormChange("role")}
@@ -990,6 +994,7 @@ const TeamTable: React.FC = () => {
               </label>
               <input
                 id="edit-member-first-name"
+                aria-required="true"
                 name="firstName"
                 value={memberForm.firstName}
                 onChange={handleMemberFormChange("firstName")}
@@ -1008,6 +1013,7 @@ const TeamTable: React.FC = () => {
               </label>
               <input
                 id="edit-member-last-name"
+                aria-required="true"
                 name="lastName"
                 value={memberForm.lastName}
                 onChange={handleMemberFormChange("lastName")}
@@ -1026,6 +1032,7 @@ const TeamTable: React.FC = () => {
               </label>
               <input
                 id="edit-member-email"
+                aria-required="true"
                 name="email"
                 type="email"
                 value={memberForm.email}
@@ -1045,6 +1052,7 @@ const TeamTable: React.FC = () => {
               </label>
               <select
                 id="edit-member-role"
+                aria-required="true"
                 name="role"
                 value={memberForm.role}
                 onChange={handleMemberFormChange("role")}

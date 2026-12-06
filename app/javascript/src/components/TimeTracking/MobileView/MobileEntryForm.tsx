@@ -26,6 +26,7 @@ import { useUserContext } from "../../../context/UserContext";
 import { i18n } from "../../../i18n";
 
 import DeleteEntryModal from "common/DeleteEntryModal";
+import { Label } from "../../ui/label";
 
 const AddEntryMobile = ({
   project,
@@ -441,27 +442,34 @@ const AddEntryMobile = ({
                   </MobileMoreOptions>
                 )}
               </div>
-              <div className="flex items-center justify-between rounded border border-border">
-                <Button style="ternary" onClick={handleDecreaseTime}>
-                  <MinusIcon
-                    className="m-4 text-foreground"
-                    size={20}
-                    weight="bold"
+              <div className="space-y-2">
+                <Label htmlFor="mobile-duration" required>
+                  {i18n.t("timeTracking.timeSpent")}
+                </Label>
+                <div className="flex items-center justify-between rounded border border-border">
+                  <Button style="ternary" onClick={handleDecreaseTime}>
+                    <MinusIcon
+                      className="m-4 text-foreground"
+                      size={20}
+                      weight="bold"
+                    />
+                  </Button>
+                  <TimeInput
+                    required
+                    className="focus:outline-none w-full max-w-[10rem] cursor-pointer rounded text-center text-xl font-bold text-foreground placeholder:text-muted-foreground focus:border-border focus:bg-card focus:ring-1 focus:ring-ring"
+                    id="mobile-duration"
+                    initTime={duration}
+                    name="timeInput"
+                    onTimeChange={handleDurationChange}
                   />
-                </Button>
-                <TimeInput
-                  className="focus:outline-none w-full max-w-[10rem] cursor-pointer rounded text-center text-xl font-bold text-foreground placeholder:text-muted-foreground focus:border-border focus:bg-card focus:ring-1 focus:ring-ring"
-                  initTime={duration}
-                  name="timeInput"
-                  onTimeChange={handleDurationChange}
-                />
-                <Button style="ternary" onClick={handleIncreaseTime}>
-                  <PlusIcon
-                    className="m-4 text-foreground"
-                    size={20}
-                    weight="bold"
-                  />
-                </Button>
+                  <Button style="ternary" onClick={handleIncreaseTime}>
+                    <PlusIcon
+                      className="m-4 text-foreground"
+                      size={20}
+                      weight="bold"
+                    />
+                  </Button>
+                </div>
               </div>
             </div>
             {editEntryId ? (

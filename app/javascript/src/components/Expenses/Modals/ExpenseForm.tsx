@@ -231,7 +231,10 @@ const ExpenseForm = ({
           <ErrorSpan message="" />
         </div>
         <div className="mt-6">
-          <label className="text-base font-medium text-muted-foreground">
+          <label
+            htmlFor="expense-category"
+            className="text-base font-medium text-muted-foreground"
+          >
             {i18n.t("expenses.category")}
             <span aria-hidden="true" className="ml-0.5 text-destructive">
               *
@@ -251,7 +254,7 @@ const ExpenseForm = ({
                   : (setCustomCategorySelected(false), setCategory(value))
               }
             >
-              <SelectTrigger>
+              <SelectTrigger id="expense-category" aria-required="true">
                 <SelectValue
                   placeholder={i18n.t("expenses.selectCategoryEllipsis")}
                 />

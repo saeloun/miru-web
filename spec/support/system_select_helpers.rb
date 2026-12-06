@@ -2,10 +2,8 @@
 
 module SystemSelectHelpers
   def combobox_for(label)
-    label_node = find("label", text: label, exact_text: true, wait: 10)
-
-    within(label_node.find(:xpath, "./ancestor::div[contains(@class, 'space-y-2')][1]")) do
-      find("[role='combobox']", wait: 10)
+    find("[role='combobox']", wait: 10) do |control|
+      control["aria-label"] == label
     end
   end
 
