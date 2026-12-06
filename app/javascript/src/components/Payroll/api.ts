@@ -518,7 +518,7 @@ export const payrollApi = {
   mercuryUsdAction: (
     id: string,
     payoutId: string,
-    action: "submit" | "refresh" | "reconcile",
+    action: "submit" | "release" | "refresh" | "reconcile",
     companyId: string,
     payload?: Payload
   ) =>

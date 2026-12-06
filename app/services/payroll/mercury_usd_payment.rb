@@ -66,6 +66,19 @@ module Payroll
       dispatch!(client, payout)
     end
 
+    def release!(actor:, payout_id:)
+      authorize_owner!(actor)
+      payout = find_payout(payout_id)
+      @run.with_lock do
+        payout.lock!
+        authorize_owner!(actor)
+        blocked!("payout_not_releasable") unless releasable?(payout)
+
+        payout.update!(released_at: Time.current)
+      end
+      payout
+    end
+
     def reconcile!(actor:, payout_id:, request_id:)
       authorize_owner!(actor)
       payout = find_payout(payout_id)
@@ -127,6 +140,7 @@ module Payroll
         status = "reconciliation_required" if payout.request_conflicted?
         payout.slice("id", "request_status", "transaction_status", "amount_minor", "account_mask",
           "provider_request_id", "failure_reason", "pto_reconciliation_required").merge("payout_status" => status, "settled" => payout.settled?,
+            "can_release" => can_manage && releasable?(payout),
             "can_reconcile" => can_manage && reconcilable?(payout), "can_relink" => can_manage && replaceable?(payout, details))
       end
 
@@ -383,7 +397,7 @@ module Payroll
       def release_replaceable!(employment_id, prepared)
         payout = open_payout(employment_id)
         payout&.with_lock do
-          next unless payout.released_at.nil? && replaceable?(payout, prepared.fetch(:details)) &&
+          next unless replaceable?(payout, prepared.fetch(:details)) &&
             payout.line_digest == IndiaHandoff.line_digest(prepared.fetch(:line))
 
           payout.update!(released_at: Time.current)
@@ -392,8 +406,15 @@ module Payroll
       end
 
       def replaceable?(payout, details)
-        payout.payout_status == "unsent" && payout.idempotency_key.match?(RECOVERY_MARKER) && payout.provider_request_id.blank? &&
-          !payout.submission_unconfirmed? && payout.bank_details_digest != MercuryUsd.bank_digest(details)
+        releasable?(payout) && payout.idempotency_key.match?(RECOVERY_MARKER) &&
+          payout.bank_details_digest != MercuryUsd.bank_digest(details)
+      end
+
+      def releasable?(payout)
+        payout.payout_status == "unsent" && payout.released_at.nil? && !payout.pto_reconciliation_required? &&
+          payout.submitted_at.nil? && payout.submitted_by_id.nil? &&
+          payout.provider_request_id.nil? && payout.provider_transaction_id.nil? &&
+          payout.request_status.nil? && payout.transaction_status.nil? && payout.settled_at.nil? && payout.failure_reason.nil?
       end
 
       def open_payout(employment_id)

@@ -73,6 +73,34 @@ RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
     expect(submitted).to have_been_requested.once
   end
 
+  it "lets the owner release an untouched ACH payout before matching a different recipient" do
+    approve_usd_revision
+    stub_ach_recipient
+    sign_in(owner)
+    visit "/payroll/#{run.id}"
+    expect(page).to have_field("Mercury recipient ID", wait: 45)
+    fill_in "Mercury recipient ID", with: recipient_id
+    click_button "Match recipient"
+    button = find_button("Release unsent payout", wait: 45)
+    payout = PayrollMercuryUsdPayout.open.sole
+
+    WebMock.reset_executed_requests!
+    button.click
+
+    expect(page).to have_field("Mercury recipient ID", with: "", wait: 45)
+    expect(page).to have_no_button("Release unsent payout")
+    expect(payout.reload.released_at).to be_present
+    expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+
+    replacement_id = SecureRandom.uuid
+    stub_request(:get, "#{mercury_base}/recipient/#{replacement_id}")
+      .to_return(mercury_json(ach_recipient.merge("id" => replacement_id)))
+    fill_in "Mercury recipient ID", with: replacement_id
+    click_button "Match recipient"
+    expect(page).to have_button("Release unsent payout", wait: 45)
+    expect(PayrollMercuryUsdPayout.open.sole.mercury_recipient_id).to eq(replacement_id)
+  end
+
   it "holds an uncertain submission and lets the owner find the original Mercury request" do
     approve_usd_revision
     stub_ach_recipient
@@ -98,6 +126,7 @@ RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
     expect(page).to have_text("Outcome unknown. Reconcile before anything else")
     expect(page).to have_text("Confirm the request in Mercury before starting another payout.")
     expect(page).to have_no_button("Send ACH for approval")
+    expect(page).to have_no_button("Release unsent payout")
     expect(page).to have_no_button("Refresh Mercury status")
     expect(payout.reload).to be_submission_unconfirmed
 
@@ -110,6 +139,49 @@ RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
     expect(page).to have_no_button("Send ACH for approval")
     expect(page).to have_no_button("Link original Mercury request")
     expect(payout.reload).to have_attributes(provider_request_id: request_id, payout_status: "pending_approval")
+    expect(request).to have_been_requested.once
+  end
+
+  it "retries an unavailable ACH review without replaying an uncertain submission" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = Payroll::MercuryUsdPayment.new(run).link!(actor: owner, employment_id: employment.id, recipient_id:)
+    review_available = true
+    allow_any_instance_of(Api::V1::PayrollMercuryUsdPaymentsController).to receive(:index).and_wrap_original do |index|
+      if review_available
+        index.call
+      else
+        index.receiver.render json: { errors: "Synthetic ACH review outage" }, status: :service_unavailable
+      end
+    end
+    request = stub_request(:post, "#{mercury_base}/account/#{account_id}/request-send-money").to_return do
+      review_available = false
+      raise Net::ReadTimeout
+    end
+
+    sign_in(owner)
+    visit "/payroll/#{run.id}"
+    find_button("Send ACH for approval", wait: 45).click
+    expect(page).to have_text("The ACH submission is on hold.")
+    expect(page).to have_button("Retry loading ACH payouts", wait: 45)
+    expect(page).to have_text("account ending 7890")
+    expect(page).to have_button("Send ACH for approval", disabled: true)
+
+    review_available = true
+    click_button "Retry loading ACH payouts"
+    expect(page).to have_text("Outcome unknown. Reconcile before anything else")
+    expect(page).to have_field("Mercury approval request ID")
+    expect(page).to have_no_button("Send ACH for approval")
+
+    review_available = false
+    visit "/payroll/#{run.id}"
+    expect(page).to have_button("Retry loading ACH payouts", wait: 45)
+    expect(page).to have_no_field("Mercury approval request ID")
+    review_available = true
+    click_button "Retry loading ACH payouts"
+    expect(page).to have_field("Mercury approval request ID")
+    expect(page).to have_no_button("Retry loading ACH payouts")
+    expect(payout.reload).to be_submission_unconfirmed
     expect(request).to have_been_requested.once
   end
 end

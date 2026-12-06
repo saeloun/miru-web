@@ -165,6 +165,8 @@ const labels: Record<string, string> = {
   payout_in_progress: "An ACH payout is already open for this consultant",
   mercury_writes_disabled: "Mercury writes are off for this environment",
   payout_not_unsent: "This ACH payout was already sent",
+  payout_not_releasable:
+    "This ACH payout can no longer be released. Review its current status.",
   request_missing: "Mercury has not accepted this payout yet",
   mercury_recovery_unavailable:
     "This payout needs manual reconciliation in Mercury",

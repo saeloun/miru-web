@@ -20,6 +20,12 @@ class Api::V1::PayrollMercuryUsdPaymentsController < Api::V1::PayrollBaseControl
     render json: { mercury_usd_payments: payment.review(actor: current_user) }
   end
 
+  def release
+    authorize @payroll_run, :manage_mercury?
+    payment.release!(actor: current_user, payout_id: params[:id])
+    render json: { mercury_usd_payments: payment.review(actor: current_user) }
+  end
+
   def refresh
     authorize @payroll_run, :mercury_payments?
     payment.refresh!(actor: current_user, payout_id: params[:id])

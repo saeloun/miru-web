@@ -190,7 +190,7 @@ RSpec.describe Payroll::MercuryUsdPayment do
 
     %w[sent reversed].each do |status|
       it "backfills the hold and preserves it on rollback for an older #{status} payout" do
-        require Rails.root.join("db/migrate/20261206225700_add_pto_reconciliation_required_to_mercury_usd_payouts")
+        require Rails.root.join("db/migrate/20261203125000_add_pto_reconciliation_required_to_mercury_usd_payouts")
         migration = AddPtoReconciliationRequiredToMercuryUsdPayouts.new
         if status == "reversed"
           report_transaction("sent")
@@ -296,7 +296,66 @@ RSpec.describe Payroll::MercuryUsdPayment do
     expect(terms.save).to be(true)
   end
 
-  it "commits the ACH claim before submitting so an overlapping call cannot send again", :committed_ach_profile do
+  it "allows a corrected ACH amount only after the unsubmitted payout is released", :ach_release do
+    revision = approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    revise = -> do
+      Payroll::ConsultantRevision.new(run, actor: accounts).create!(
+        consultants: [{ employment_id: employment.id, acknowledged: true, other_earning: "100" }],
+        cutoff: Date.current.iso8601, expected_digest: revision.digest, idempotency_key: "correct-ach-amount")
+    end
+
+    expect(&revise).to raise_error(Payroll::Workflow::Conflict, /must stay unchanged/)
+    service.release!(actor: owner, payout_id: payout.id)
+
+    revised = revise.call
+    workflow.approve!(actor: accounts, stage: "accounts", expected_digest: revised.digest)
+    workflow.approve!(actor: owner, stage: "final", expected_digest: revised.digest)
+    replacement = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    expect(replacement).to have_attributes(payroll_revision_id: revised.id, amount_minor: 510_000)
+    expect(payout.reload).to have_attributes(released_at: be_present, payroll_revision_id: revision.id, amount_minor: 500_000)
+  end
+
+  it "keeps an ACH payout held when any claim or bank evidence remains", :ach_release do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    evidence = [{ submitted_at: Time.current }, { submitted_by: owner }, { provider_request_id: request_id },
+      { provider_transaction_id: mercury_transaction.fetch("id") }, { request_status: "pendingApproval" }, { transaction_status: "sent" },
+      { settled_at: Time.current }, { failure_reason: "provider_request_conflict" }, { pto_reconciliation_required: true },
+      { payout_status: "rejected" }, { payout_status: "cancelled" }, { payout_status: "reversed" }]
+
+    WebMock.reset_executed_requests!
+    evidence.each do |attributes|
+      PayrollMercuryUsdPayout.transaction(requires_new: true) do
+        payout.reload.update!(**attributes)
+        expect { service.release!(actor: owner, payout_id: payout.id) }
+          .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["payout_not_releasable"]) }
+        expect(payout.reload.released_at).to be_nil
+        expect(service.review(actor: owner).fetch(:lines).first.dig("payout", "can_release")).to be(false)
+        raise ActiveRecord::Rollback
+      end
+    end
+    expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+  end
+
+  it "refuses to submit an ACH payout released during the recipient lookup", :ach_release do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    stub_request(:get, "#{mercury_base}/recipient/#{recipient_id}").to_return do
+      described_class.new(PayrollRun.find(run.id)).release!(actor: owner, payout_id: payout.id)
+      mercury_json(ach_recipient)
+    end
+
+    expect { service.submit!(actor: owner, payout_id: payout.id) }
+      .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["payout_not_unsent"]) }
+    expect(payout.reload).to have_attributes(released_at: be_present, submitted_at: nil, provider_request_id: nil)
+    expect(a_request(:post, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+  end
+
+  it "commits the ACH claim before submitting so an overlapping call cannot send again", :committed_ach_profile, :ach_release do
     approve_usd_revision
     stub_ach_recipient
     payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
@@ -306,6 +365,8 @@ RSpec.describe Payroll::MercuryUsdPayment do
       expect(payout.reload).to have_attributes(submitted_by: owner, submitted_at: Time.current, provider_request_id: nil)
       expect { described_class.new(PayrollRun.find(run.id)).submit!(actor: owner, payout_id: payout.id) }
         .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["submission_uncertain"]) }
+      expect { described_class.new(PayrollRun.find(run.id)).release!(actor: owner, payout_id: payout.id) }
+        .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["payout_not_releasable"]) }
       mercury_json(mercury_request("paymentMethod" => "ach", "amount" => 5_000))
     end
 

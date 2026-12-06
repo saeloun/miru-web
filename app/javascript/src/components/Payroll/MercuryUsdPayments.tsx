@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { payrollApi } from "./api";
 import { exactAmount } from "./amount";
@@ -16,6 +16,7 @@ type UsdPayout = {
   amount_minor: number;
   account_mask: string;
   provider_request_id: string | null;
+  can_release: boolean;
   can_reconcile: boolean;
   can_relink: boolean;
   failure_reason: string | null;
@@ -39,48 +40,71 @@ type UsdReview = {
   lines: UsdLine[];
 };
 
-const MercuryUsdPaymentsPanel = ({
-  companyId,
-  runId,
-}: {
+type MercuryUsdPaymentsProps = {
   companyId: string;
   runId: string;
-}) => {
+};
+
+const MercuryUsdPaymentsReview = ({
+  companyId,
+  runId,
+}: MercuryUsdPaymentsProps) => {
   const [review, setReview] = useState<UsdReview | null>(null);
   const [recipientIds, setRecipientIds] = useState<Record<number, string>>({});
   const [requestIds, setRequestIds] = useState<Record<number, string>>({});
-  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [reviewUnavailable, setReviewUnavailable] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const reviewRequest = useRef<InstanceType<
+    typeof window.AbortController
+  > | null>(null);
+  const controlsDisabled = busy || loading || reviewUnavailable;
 
-  const load = (
-    signal?: InstanceType<typeof window.AbortController>["signal"]
-  ) =>
-    payrollApi
-      .mercuryUsd(runId, companyId, signal)
-      .then(response => setReview(response.data.mercury_usd_payments));
-
-  useEffect(() => {
+  const loadReview = useCallback(async () => {
+    reviewRequest.current?.abort();
     const controller = new window.AbortController();
-    load(controller.signal).catch(failure => {
-      if (!controller.signal.aborted) setError(errorMessage(failure));
-    });
-
-    return () => controller.abort();
-    // Reload only when the run changes. load closes over the current ids.
+    reviewRequest.current = controller;
+    setLoading(true);
+    try {
+      const response = await payrollApi.mercuryUsd(
+        runId,
+        companyId,
+        controller.signal
+      );
+      if (!controller.signal.aborted) {
+        setReview(response.data.mercury_usd_payments);
+        setReviewUnavailable(false);
+      }
+    } catch {
+      if (!controller.signal.aborted) setReviewUnavailable(true);
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
   }, [companyId, runId]);
 
+  useEffect(() => {
+    void loadReview();
+
+    return () => reviewRequest.current?.abort();
+  }, [loadReview]);
+
   const run = async (action: () => Promise<unknown>) => {
+    const controller = reviewRequest.current;
+    if (controlsDisabled || !controller || controller.signal.aborted) return;
+
     setBusy(true);
-    setError("");
+    setActionError("");
     try {
       await action();
-      await load();
     } catch (failure) {
-      setError(errorMessage(failure));
-      await load().catch(() => setReview(null));
-    } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setActionError(errorMessage(failure));
     }
+
+    if (controller.signal.aborted) return;
+
+    await loadReview();
+    setBusy(false);
   };
 
   return (
@@ -90,13 +114,35 @@ const MercuryUsdPaymentsPanel = ({
         <p className="text-sm text-muted-foreground">
           Pay an approved USD consultant from Mercury by ACH. Mercury still
           requires dashboard approval before the money moves.
-          {review && !review.writes_enabled
+          {review && !loading && !reviewUnavailable && !review.writes_enabled
             ? " Writes are off, so a matched recipient can be saved but not sent."
             : ""}
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
-        {review?.lines.length === 0 && (
+        {loading && <p role="status">Loading ACH payouts…</p>}
+        {actionError && (
+          <p className="text-sm text-destructive" role="alert">
+            {actionError}
+          </p>
+        )}
+        {reviewUnavailable && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-destructive" role="alert">
+              ACH payout status could not be loaded. Retry before taking another
+              action.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || loading}
+              onClick={() => void loadReview()}
+            >
+              Retry loading ACH payouts
+            </Button>
+          </div>
+        )}
+        {!loading && !reviewUnavailable && review?.lines.length === 0 && (
           <p className="text-sm text-muted-foreground">
             No USD consultant lines are on this run.
           </p>
@@ -144,6 +190,7 @@ const MercuryUsdPaymentsPanel = ({
                     </Label>
                     <Input
                       id={`usd-recipient-${line.employment_id}`}
+                      disabled={controlsDisabled}
                       required
                       value={recipientIds[line.employment_id] || ""}
                       onChange={event =>
@@ -154,7 +201,7 @@ const MercuryUsdPaymentsPanel = ({
                       }
                     />
                   </div>
-                  <Button disabled={busy || blocked} type="submit">
+                  <Button disabled={controlsDisabled || blocked} type="submit">
                     Match recipient
                   </Button>
                 </form>
@@ -163,7 +210,9 @@ const MercuryUsdPaymentsPanel = ({
                 payout?.payout_status === "unsent" &&
                 !payout.can_relink && (
                   <Button
-                    disabled={busy || blocked || !review?.writes_enabled}
+                    disabled={
+                      controlsDisabled || blocked || !review.writes_enabled
+                    }
                     type="button"
                     onClick={() =>
                       run(() =>
@@ -179,6 +228,30 @@ const MercuryUsdPaymentsPanel = ({
                     Send ACH for approval
                   </Button>
                 )}
+              {payout?.can_release && (
+                <Button
+                  disabled={controlsDisabled}
+                  type="button"
+                  variant="outline"
+                  onClick={() =>
+                    run(async () => {
+                      await payrollApi.mercuryUsdAction(
+                        runId,
+                        String(payout.id),
+                        "release",
+                        companyId
+                      );
+
+                      setRecipientIds(ids => ({
+                        ...ids,
+                        [line.employment_id]: "",
+                      }));
+                    })
+                  }
+                >
+                  Release unsent payout
+                </Button>
+              )}
               {payout?.payout_status === "submission_uncertain" && (
                 <p className="text-sm text-muted-foreground">
                   Confirm the request in Mercury before starting another payout.
@@ -212,6 +285,7 @@ const MercuryUsdPaymentsPanel = ({
                     </Label>
                     <Input
                       id={`usd-request-${payout.id}`}
+                      disabled={controlsDisabled}
                       required
                       value={requestIds[payout.id] || ""}
                       onChange={event =>
@@ -223,7 +297,9 @@ const MercuryUsdPaymentsPanel = ({
                     />
                   </div>
                   <Button
-                    disabled={busy || !requestIds[payout.id]?.trim()}
+                    disabled={
+                      controlsDisabled || !requestIds[payout.id]?.trim()
+                    }
                     type="submit"
                   >
                     Link original Mercury request
@@ -232,7 +308,7 @@ const MercuryUsdPaymentsPanel = ({
               )}
               {payout?.provider_request_id && (
                 <Button
-                  disabled={busy}
+                  disabled={controlsDisabled}
                   type="button"
                   variant="outline"
                   onClick={() =>
@@ -252,14 +328,16 @@ const MercuryUsdPaymentsPanel = ({
             </div>
           );
         })}
-        {error && (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
       </CardContent>
     </Card>
   );
 };
+
+const MercuryUsdPaymentsPanel = (props: MercuryUsdPaymentsProps) => (
+  <MercuryUsdPaymentsReview
+    key={`${props.companyId}:${props.runId}`}
+    {...props}
+  />
+);
 
 export default MercuryUsdPaymentsPanel;
