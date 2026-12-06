@@ -170,6 +170,22 @@ RSpec.describe Payroll::MercuryUsdPayment do
       end
     end
 
+    it "holds reserved PTO when the first verified ACH transaction is reversed" do
+      reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+      expect(@linked_payout.reload).to have_attributes(transaction_status: nil, settled_at: nil)
+
+      %w[reversed sent reversed].each do |status|
+        report_transaction(status)
+        expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }
+          .not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+        @linked_payout.reload
+        expect(@linked_payout.pto_reconciliation_required?).to be(true)
+        expect(@linked_payout).to have_attributes(payout_status: "reversed", transaction_status: "reversed",
+          provider_transaction_id: mercury_transaction.fetch("id"), settled_at: nil, released_at: nil)
+        expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(reservation)
+      end
+    end
+
     it "keeps reversal evidence and retries the local return without undoing the bank status" do
       report_transaction("sent")
       service.refresh!(actor: owner, payout_id: @linked_payout.id)

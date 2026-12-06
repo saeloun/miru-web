@@ -178,7 +178,7 @@ module Payroll
 
       def ensure_submittable!(payout, source, recipient, employment:)
         ensure_unsubmitted!(payout)
-        current = verified_connection!(payout)
+        current = verified_connection!(payout, lock: true)
         blocked!("connection_changed") unless same_verified_connection?(source, current)
         blocked!("mercury_writes_disabled") unless writes_enabled?(current)
         prepared = prepared_line!(employment)
@@ -344,7 +344,7 @@ module Payroll
             payout.update!(transaction_status: status, provider_transaction_id: transaction.id, failure_reason: transaction.failure_reason,
               payout_status: status.in?(PayrollMercuryUsdPayout::STATUSES) ? status : payout.payout_status, settled_at:)
           end
-          reconcile_pto!(payout) if payout.credit_confirmed? || (status == "reversed" && payout.settled_at?)
+          reconcile_pto!(payout) if payout.credit_confirmed? || status == "reversed"
         end
       end
 
@@ -477,8 +477,8 @@ module Payroll
         @connection = PayrollMercuryConnection.find_by(company_id: @company_id)
       end
 
-      def verified_connection!(payout)
-        source = PayrollMercuryConnection.find_by(company_id: @company_id)
+      def verified_connection!(payout, lock: false)
+        source = PayrollMercuryConnection.lock(lock).find_by(company_id: @company_id)
         blocked!("connection_missing") unless source&.read_verified?
         blocked!("connection_changed") unless source.environment == payout.environment && source.source_account_id == payout.source_account_id
         source
