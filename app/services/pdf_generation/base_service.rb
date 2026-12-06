@@ -41,6 +41,8 @@ module PdfGeneration
           headless: true,
           timeout: 30,
           process_timeout: ferrum_process_timeout,
+          # Chromium must start without Ruby's jemalloc preload and tuning.
+          env: { "LD_PRELOAD" => nil, "MALLOC_CONF" => nil },
           browser_options: browser_options
         }
 

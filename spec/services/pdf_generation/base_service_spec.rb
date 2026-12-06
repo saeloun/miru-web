@@ -214,4 +214,14 @@ RSpec.describe PdfGeneration::BaseService do
       end
     end
   end
+
+  it "clears the allocator environment for the Chromium subprocess" do
+    allow(Ferrum::Browser).to receive(:new).and_return(instance_double(Ferrum::Browser))
+
+    described_class.new("<html></html>").send(:create_browser)
+
+    expect(Ferrum::Browser).to have_received(:new).with(
+      hash_including(env: { "LD_PRELOAD" => nil, "MALLOC_CONF" => nil })
+    )
+  end
 end
