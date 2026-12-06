@@ -325,19 +325,28 @@ const RazorpaySalaryPanel = ({
                       payout.name_match !== "matched" ||
                       payout.payout_status !== "unsent"
                     }
-                    onClick={() =>
-                      perform(() =>
+                    onClick={() => {
+                      if (!payout) return;
+
+                      const amount = rupees(payout.amount_minor);
+                      const consultant = `Consultant ${line.name}`;
+                      const name = payout.registered_name || "unavailable";
+                      const bank = `Bank registered name ${name}, account ${payout.account_mask}`;
+                      const confirmation = `Send ${amount} via RazorpayX?\n${consultant}\n${bank}`;
+                      if (!window.confirm(confirmation)) return;
+
+                      void perform(() =>
                         payrollApi.razorpayPayoutAction(
                           runId,
-                          payout!.id,
+                          payout.id,
                           "submit",
                           companyId,
                           {
                             expected_digest: data?.revision_digest,
                           }
                         )
-                      )
-                    }
+                      );
+                    }}
                   >
                     Pay with RazorpayX
                   </Button>
