@@ -19,6 +19,7 @@ type UsdPayout = {
   can_reconcile: boolean;
   can_relink: boolean;
   failure_reason: string | null;
+  pto_reconciliation_required: boolean;
   settled: boolean;
 };
 
@@ -33,6 +34,7 @@ type UsdLine = {
 
 type UsdReview = {
   currency: string;
+  can_manage: boolean;
   writes_enabled: boolean;
   lines: UsdLine[];
 };
@@ -112,7 +114,7 @@ const MercuryUsdPaymentsPanel = ({
                 <p className="font-medium">{line.name}</p>
                 <p className="text-sm text-muted-foreground">
                   {exactAmount(String(line.amount_minor), "USD")} · account
-                  ending {line.account_mask}
+                  ending {payout?.account_mask ?? line.account_mask}
                   {payout ? ` · ${label(payout.payout_status)}` : ""}
                 </p>
               </div>
@@ -123,7 +125,7 @@ const MercuryUsdPaymentsPanel = ({
                   ))}
                 </ul>
               )}
-              {(!payout || payout.can_relink) && (
+              {review.can_manage && (!payout || payout.can_relink) && (
                 <form
                   className="flex flex-wrap items-end gap-3"
                   onSubmit={event => {
@@ -157,27 +159,35 @@ const MercuryUsdPaymentsPanel = ({
                   </Button>
                 </form>
               )}
-              {payout?.payout_status === "unsent" && !payout.can_relink && (
-                <Button
-                  disabled={busy || blocked || !review?.writes_enabled}
-                  type="button"
-                  onClick={() =>
-                    run(() =>
-                      payrollApi.mercuryUsdAction(
-                        runId,
-                        String(payout.id),
-                        "submit",
-                        companyId
+              {review.can_manage &&
+                payout?.payout_status === "unsent" &&
+                !payout.can_relink && (
+                  <Button
+                    disabled={busy || blocked || !review?.writes_enabled}
+                    type="button"
+                    onClick={() =>
+                      run(() =>
+                        payrollApi.mercuryUsdAction(
+                          runId,
+                          String(payout.id),
+                          "submit",
+                          companyId
+                        )
                       )
-                    )
-                  }
-                >
-                  Send ACH for approval
-                </Button>
-              )}
+                    }
+                  >
+                    Send ACH for approval
+                  </Button>
+                )}
               {payout?.payout_status === "submission_uncertain" && (
                 <p className="text-sm text-muted-foreground">
                   Confirm the request in Mercury before starting another payout.
+                </p>
+              )}
+              {payout?.pto_reconciliation_required && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  PTO reconciliation is pending. Refresh Mercury status to
+                  retry. Invoices stay on hold during reconciliation.
                 </p>
               )}
               {payout?.can_reconcile && (

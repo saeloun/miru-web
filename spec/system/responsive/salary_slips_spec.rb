@@ -122,10 +122,15 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
       expect(SalarySlip.exists?(slip.id)).to be(true)
 
       page.current_window.resize_to(390, 844)
+      page.document.synchronize do
+        unless page.evaluate_script("window.innerWidth === 390")
+          raise Capybara::ExpectationNotMet, "The salary slips viewport did not settle at 390px"
+        end
+      end
       within("tbody tr", text: "approved.pdf") do
         delete_button = find_button("Delete", exact: true)
         delete_button.execute_script("this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })")
-        delete_button.click
+        find_button("Delete", exact: true, obscured: false).click
       end
       within("[role='dialog']") do
         expect(page).to have_content("approved.pdf")

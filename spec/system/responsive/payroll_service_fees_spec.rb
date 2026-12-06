@@ -32,9 +32,7 @@ RSpec.describe "Consultant service-period fee review", type: :system, js: true d
   end
 
   def click_in_view(name)
-    expect(page).to have_css("h2", text: "Accounts preparation", exact_text: true)
-    expect(page).to have_no_text("Loading consultants…")
-    control = find_button(name)
+    control = find_button(name, disabled: false, wait: 45)
     page.scroll_to(control, align: :center)
     control.click
   end
@@ -52,7 +50,7 @@ RSpec.describe "Consultant service-period fee review", type: :system, js: true d
   def open_fee_review(width = 1440)
     sign_in_at_width(owner, width)
     visit "/payroll/#{run.id}"
-    find("summary", text: "Service-period fee review", exact_text: true).click
+    find("summary", text: "Service-period fee review", exact_text: true, wait: 45).click
     expect(page).to have_field("Service-period base fee (INR)", with: "")
     expect(page).to have_text("Scheduled service: 4800.0 minutes")
     fill_in "Service-period base fee (INR)", with: "50000"
@@ -136,6 +134,42 @@ RSpec.describe "Consultant service-period fee review", type: :system, js: true d
       expect(page).to have_text("Reviewed service-period base (INR)")
       expect(page).to have_text("Service dates and terms are covered by the saved period-fee review.")
     end
+  end
+
+  it "keeps the saved fee in its original currency and clears a draft when the fee currency changes" do
+    service = Payroll::ServiceFeeReview.new(employment, actor: owner)
+    summary = service.summary(period: "2026-11")
+    service.record!(period: "2026-11", amount: "50000", reason: "Saved fee in rupees", expected_digest: summary.fetch(:digest),
+      expected_review_id: "", idempotency_key: "currency-history")
+
+    sign_in_at_width(owner)
+    visit "/consultant-payroll"
+    find_button("PTO and decisions #{worker.full_name}", wait: 45).click
+    within("[role='dialog']") do
+      find("summary", text: "Service-period fee review", exact_text: true).click
+      expect(page).to have_field("Service-period base fee (INR)", with: "50000.0")
+      fill_in "Service-period base fee (INR)", with: "51000"
+      fill_in "Reason for this period fee", with: "Draft in rupees"
+
+      ConsultantCompensation.create!(employment:, created_by: owner, effective_on: Date.new(2026, 11, 1), monthly_fee: 5_000,
+        hours_per_day: 8, weekdays: [1, 2, 3, 4, 5], payment_source: "us_mercury", legal_entity_name: "Synthetic US entity",
+        change_reason: "Changed to USD compensation")
+
+      click_button "Refresh period details"
+      expect(page).to have_text("Saved period base: INR 50,000.00")
+      expect(page).to have_field("Service-period base fee (USD)", with: "")
+      expect(page).to have_field("Reason for this period fee", with: "")
+    end
+
+    visit "/consultant-payroll"
+    find_button("PTO and decisions #{worker.full_name}", wait: 45).click
+    within("[role='dialog']") do
+      find("summary", text: "Service-period fee review", exact_text: true).click
+      expect(page).to have_text("Saved period base: INR 50,000.00")
+      expect(page).to have_field("Service-period base fee (USD)", with: "")
+      expect(page).to have_field("Reason for this period fee", with: "")
+    end
+    expect(ConsultantServiceFeeReview.sole.amount_minor).to eq(5_000_000)
   end
 
   it "retries the original command after a committed save loses its response and the context is refreshed" do

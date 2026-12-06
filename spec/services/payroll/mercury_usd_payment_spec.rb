@@ -50,19 +50,31 @@ RSpec.describe Payroll::MercuryUsdPayment do
     expect { service.refresh!(actor: owner, payout_id: payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
   end
 
-  it "retains a sent payout when transaction refresh fails and records a subsequent reversal" do
-    approve_usd_revision
+  it "settles current USD PTO once, retains it on refresh failure and reopens it on a verified reversal", :usd_ach_pto do
+    record_synthetic_pto_treatment(unpaid_hours: "1")
+    revision = approve_usd_revision
     stub_ach_recipient
     payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
-    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000)
+    reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+    expect(reservation).to have_attributes(kind: "reserved", payroll_revision_id: revision.id, amount_minor: 2_976)
+    expect(payout.amount_minor).to eq(497_024)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 4_970.24)
     stub_mercury_write(mercury_json(request))
     service.submit!(actor: owner, payout_id: payout.id)
     request_url = "#{mercury_base}/request-send-money/#{request_id}"
     transaction_url = %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions}
     stub_request(:get, request_url).to_return(mercury_json(request.merge("status" => "approved")))
     stub_request(:get, transaction_url).to_return(mercury_json(
-      { "total" => 1, "transactions" => [mercury_transaction("status" => "sent", "amount" => -5_000)] }))
+      { "total" => 1, "transactions" => [mercury_transaction("status" => "sent", "amount" => -4_970.25)] }))
+    expect(service.refresh!(actor: owner, payout_id: payout.id)).not_to be_settled
+    expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(reservation)
+
+    stub_request(:get, transaction_url).to_return(mercury_json(
+      { "total" => 1, "transactions" => [mercury_transaction("status" => "sent", "amount" => -4_970.24)] }))
     settled_at = service.refresh!(actor: owner, payout_id: payout.id).settled_at
+    settled = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+    expect(settled).to have_attributes(kind: "settled", payroll_revision_id: revision.id, previous_recovery_id: reservation.id)
+    expect { service.refresh!(actor: owner, payout_id: payout.id) }.not_to change(PayrollPtoRecovery, :count)
 
     stub_request(:get, transaction_url).to_timeout
     expect { service.refresh!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::Workflow::Conflict)
@@ -71,14 +83,197 @@ RSpec.describe Payroll::MercuryUsdPayment do
 
     stub_request(:get, request_url).to_return(mercury_json(request))
     stub_request(:get, transaction_url).to_return(mercury_json(
-      { "total" => 1, "transactions" => [mercury_transaction("status" => "reversed", "amount" => -5_000)] }))
+      { "total" => 1, "transactions" => [mercury_transaction("status" => "reversed", "amount" => -4_970.24)] }))
     expect { service.refresh!(actor: owner, payout_id: payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
     expect(payout.reload).to have_attributes(payout_status: "reversed", request_status: "pendingApproval",
       transaction_status: "reversed", settled_at:)
     expect(payout).not_to be_settled
+    expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to have_attributes(
+      kind: "returned_review", payroll_revision_id: revision.id, previous_recovery_id: settled.id)
+    expect { service.refresh!(actor: owner, payout_id: payout.id) }.not_to change(PayrollPtoRecovery, :count)
     expect(service.review(actor: owner).fetch(:lines).first.dig("payout", "can_relink")).to be(false)
     expect { service.link!(actor: owner, employment_id: employment.id, recipient_id:) }
       .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("payout_in_progress") }
+  end
+
+  context "when bank evidence and PTO reconciliation need separate recovery", :usd_ach_pto do
+    let(:request_url) { "#{mercury_base}/request-send-money/#{request_id}" }
+    let(:transaction_url) { %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions} }
+    let(:request) { mercury_request("paymentMethod" => "ach", "amount" => 4_970.24) }
+
+    before do
+      record_synthetic_pto_treatment(unpaid_hours: "1")
+      approve_usd_revision
+      stub_ach_recipient
+      @linked_payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+      stub_mercury_write(mercury_json(request))
+      service.submit!(actor: owner, payout_id: @linked_payout.id)
+      stub_request(:get, request_url).to_return(mercury_json(request.merge("status" => "approved")))
+    end
+
+    def report_transaction(status)
+      stub_request(:get, transaction_url).to_return(mercury_json(
+        { "total" => 1, "transactions" => [mercury_transaction("status" => status, "amount" => -4_970.24)] }))
+    end
+
+    it "keeps sent evidence, prevents invoice issuance, and settles on a matching refresh" do
+      report_transaction("sent")
+      allow(Payroll::PtoRecovery).to receive(:settle!).and_raise(Payroll::Workflow::Conflict, "Synthetic PTO settlement failed")
+
+      expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+      @linked_payout.reload
+      expect(@linked_payout.transaction_status).to eq("sent")
+      expect(@linked_payout.provider_transaction_id).to eq(mercury_transaction.fetch("id"))
+      expect(@linked_payout.settled_at).to be_present
+      expect(@linked_payout).to be_pto_reconciliation_required
+      expect(@linked_payout).not_to be_settled
+      expect(service.review(actor: owner).fetch(:lines).sole.dig("payout", "pto_reconciliation_required")).to be(true)
+      expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:).kind).to eq("reserved")
+      expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+
+      allow(Payroll::PtoRecovery).to receive(:settle!).and_call_original
+      expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }.to have_enqueued_job(PayrollConsultantInvoiceIssueJob).once
+      expect(@linked_payout.reload).to be_settled
+      expect(@linked_payout).not_to be_pto_reconciliation_required
+      expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:).kind).to eq("settled")
+      expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+    end
+
+    it "binds the verified transaction on an older sent row with missing transaction evidence" do
+      report_transaction("sent")
+      @linked_payout.update_columns(payout_status: "sent", settled_at: Time.current)
+      expect(@linked_payout).not_to be_settled
+
+      expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }.to have_enqueued_job(PayrollConsultantInvoiceIssueJob).once
+      expect(@linked_payout.reload.transaction_status).to eq("sent")
+      expect(@linked_payout.provider_transaction_id).to eq(mercury_transaction.fetch("id"))
+      expect(@linked_payout).to be_settled
+    end
+
+    it "keeps reversal evidence and retries the local return without undoing the bank status" do
+      report_transaction("sent")
+      service.refresh!(actor: owner, payout_id: @linked_payout.id)
+      report_transaction("reversed")
+      allow(Payroll::PtoRecovery).to receive(:returned!) { ActiveRecord::Base.connection.select_value("SELECT 1 / 0") }
+
+      expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+      expect(@linked_payout.reload.transaction_status).to eq("reversed")
+      expect(@linked_payout).to be_pto_reconciliation_required
+      expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:).kind).to eq("settled")
+
+      allow(Payroll::PtoRecovery).to receive(:returned!).and_call_original
+      expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+      expect(@linked_payout.reload.transaction_status).to eq("reversed")
+      expect(@linked_payout).not_to be_pto_reconciliation_required
+      expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:).kind).to eq("returned_review")
+      expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }.not_to change(PayrollPtoRecovery, :count)
+    end
+
+    it "reconciles a legacy reservation carried to a later revision with the exact original ACH line" do
+      original = @linked_payout.payroll_revision
+      carried = approve_revision(payload: original.payroll_payload.deep_dup, parent: original.digest)
+      Payroll::PtoRecovery.release!(run, protected_employment_ids: [])
+      Payroll::PtoRecovery.reserve!(run, carried)
+      inherited = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+      expect(inherited).to have_attributes(kind: "reserved", payroll_revision_id: carried.id)
+
+      report_transaction("sent")
+      expect(service.refresh!(actor: owner, payout_id: @linked_payout.id)).to be_settled
+      expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to have_attributes(
+        kind: "settled", payroll_revision_id: carried.id, previous_recovery_id: inherited.id)
+
+      report_transaction("reversed")
+      expect(service.refresh!(actor: owner, payout_id: @linked_payout.id).transaction_status).to eq("reversed")
+      expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to have_attributes(
+        kind: "returned_review", payroll_revision_id: carried.id)
+    end
+
+    %w[sent reversed].each do |status|
+      it "backfills the hold and preserves it on rollback for an older #{status} payout" do
+        require Rails.root.join("db/migrate/20261206225700_add_pto_reconciliation_required_to_mercury_usd_payouts")
+        migration = AddPtoReconciliationRequiredToMercuryUsdPayouts.new
+        if status == "reversed"
+          report_transaction("sent")
+          service.refresh!(actor: owner, payout_id: @linked_payout.id)
+        end
+        @linked_payout.update_columns(payout_status: status, transaction_status: status,
+          provider_transaction_id: mercury_transaction.fetch("id"), settled_at: Time.current)
+
+        migration.migrate(:down)
+        migration.migrate(:up)
+
+        expect(@linked_payout.reload).to be_pto_reconciliation_required
+        expect(@linked_payout).not_to be_settled
+        expect(migration).to receive(:execute).with("LOCK TABLE payroll_mercury_usd_payouts IN ACCESS EXCLUSIVE MODE").ordered.and_call_original
+        expect(migration).to receive(:select_value)
+          .with("SELECT EXISTS(SELECT 1 FROM payroll_mercury_usd_payouts WHERE pto_reconciliation_required)").ordered.and_call_original
+        expect { migration.migrate(:down) }.to raise_error(ActiveRecord::IrreversibleMigration, /Resolve open ACH PTO reconciliation/)
+      end
+    end
+  end
+
+  it "retains a matching ACH reversal that overlaps the first sent refresh", :usd_ach_pto do
+    record_synthetic_pto_treatment(unpaid_hours: "1")
+    revision = approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 4_970.24)
+    stub_mercury_write(mercury_json(request))
+    service.submit!(actor: owner, payout_id: payout.id)
+    stub_request(:get, "#{mercury_base}/request-send-money/#{request_id}")
+      .to_return(mercury_json(request.merge("status" => "approved")))
+
+    fetching_reversal = true
+    stub_request(:get, %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions}).to_return(lambda do |_lookup|
+      status = "sent"
+      if fetching_reversal
+        fetching_reversal = false
+        overlap = described_class.new(PayrollRun.find(run.id)).refresh!(actor: owner, payout_id: payout.id)
+        expect(overlap).to be_settled
+        status = "reversed"
+      end
+      mercury_json({ "total" => 1, "transactions" => [mercury_transaction("status" => status, "amount" => -4_970.24)] })
+    end)
+
+    result = service.refresh!(actor: owner, payout_id: payout.id)
+    expect(result.slice("transaction_status", "payout_status")).to eq("transaction_status" => "reversed", "payout_status" => "reversed")
+    expect(result.settled_at).to be_present
+    expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to have_attributes(
+      kind: "returned_review", payroll_revision_id: revision.id, amount_minor: 2_976)
+  end
+
+  it "keeps the original USD PTO reservation through an unchanged revision and a safe ACH relink", :usd_ach_pto do
+    record_synthetic_pto_treatment(unpaid_hours: "1")
+    revision = approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+
+    carried = approve_revision(payload: revision.payroll_payload.deep_dup, parent: revision.digest)
+    expect(carried.number).to eq(2)
+    expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(reservation)
+
+    employment.with_lock do
+      employment.employee_record.update!(private_details: us_bank.merge("bank_routing_number" => "011000015"))
+    end
+    stub_ach_recipient("011000015")
+    replacement = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    expect(replacement).to have_attributes(payroll_revision_id: revision.id, amount_minor: payout.amount_minor)
+    expect(replacement.idempotency_key).not_to eq(payout.idempotency_key)
+    expect(payout.reload).to have_attributes(released_at: be_present, submitted_at: nil)
+    expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(reservation)
+
+    request = mercury_request("paymentMethod" => "ach", "amount" => 4_970.24)
+    stub_mercury_write(mercury_json(request))
+    service.submit!(actor: owner, payout_id: replacement.id)
+    stub_request(:get, "#{mercury_base}/request-send-money/#{request_id}")
+      .to_return(mercury_json(request.merge("status" => "approved")))
+    stub_request(:get, %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions}).to_return(mercury_json(
+      { "total" => 1, "transactions" => [mercury_transaction("status" => "sent", "amount" => -4_970.24)] }))
+
+    expect(service.refresh!(actor: owner, payout_id: replacement.id)).to be_settled
+    expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to have_attributes(
+      kind: "settled", payroll_revision_id: revision.id, previous_recovery_id: reservation.id)
   end
 
   it "blocks new compensation terms until an open USD payout is explicitly released" do

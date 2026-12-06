@@ -143,7 +143,12 @@ export interface ServicePeriodFee {
     scheduled_minutes: string;
     payment_source: string | null;
     legal_entity_name: string | null;
-    terms: { id: number; effective_on: string; monthly_fee: string }[];
+    terms: {
+      id: number;
+      effective_on: string;
+      monthly_fee: string;
+      payment_source: string;
+    }[];
   };
   current_review: {
     id: string;
@@ -152,6 +157,7 @@ export interface ServicePeriodFee {
     source_digest: string;
     current: boolean;
     previous_review_id: string | null;
+    payment_source: string | null;
   } | null;
   recorded_review?: ServicePeriodFee["current_review"];
 }

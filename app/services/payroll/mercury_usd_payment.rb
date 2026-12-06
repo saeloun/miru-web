@@ -11,6 +11,8 @@ module Payroll
     LIVE_WRITES_SWITCH = "MIRU_PAYROLL_MERCURY_USD_LIVE_WRITES"
     RECONCILABLE_REQUEST_STATUSES = %w[pendingApproval approved].freeze
     RECOVERY_MARKER = /\Aach-[a-f0-9]{32}\z/
+    REFRESH_STATUS_ATTRIBUTES = %w[request_status payout_status transaction_status provider_transaction_id failure_reason settled_at
+      pto_reconciliation_required updated_at].freeze
 
     def initialize(run)
       @run = run
@@ -21,7 +23,7 @@ module Payroll
     def review(actor: nil)
       Entitlement.require!(@company_id)
       can_manage = owner?(actor)
-      { currency: @run.currency, writes_enabled: writes_enabled?, lines: lines.filter_map { |line| line_review(line, can_manage) } }
+      { currency: @run.currency, can_manage:, writes_enabled: writes_enabled?, lines: lines.filter_map { |line| line_review(line, can_manage) } }
     end
 
     # Matches a Mercury recipient to the consultant's US bank profile and stores an unsent payout.
@@ -36,9 +38,9 @@ module Payroll
         employment = find_employment(employment_id)
         prepared = prepared_line!(employment)
         blocked!("recipient_mismatch") unless recipient_matches?(recipient, prepared.fetch(:details))
-        release_replaceable!(employment.id, prepared.fetch(:details))
+        previous_revision = release_replaceable!(employment.id, prepared)
         blocked!("payout_in_progress") if open_payout(employment.id)
-        create_payout!(actor, employment, prepared, recipient)
+        create_payout!(actor, employment, prepared, recipient, revision: previous_revision || @run.current_revision)
       end
     rescue ActiveRecord::RecordNotUnique
       raise Workflow::Conflict, "An ACH payout is already open for this consultant"
@@ -124,7 +126,7 @@ module Payroll
         status = payout.submission_unconfirmed? ? "submission_uncertain" : payout.payout_status
         status = "reconciliation_required" if payout.request_conflicted?
         payout.slice("id", "request_status", "transaction_status", "amount_minor", "account_mask",
-          "provider_request_id", "failure_reason").merge("payout_status" => status, "settled" => payout.settled?,
+          "provider_request_id", "failure_reason", "pto_reconciliation_required").merge("payout_status" => status, "settled" => payout.settled?,
             "can_reconcile" => can_manage && reconcilable?(payout), "can_relink" => can_manage && replaceable?(payout, details))
       end
 
@@ -166,9 +168,9 @@ module Payroll
         blocked!("amount_changed") unless payout.amount_minor == prepared.fetch(:net)
       end
 
-      def create_payout!(actor, employment, prepared, recipient)
+      def create_payout!(actor, employment, prepared, recipient, revision:)
         PayrollMercuryUsdPayout.create!(
-          company_id: @company_id, payroll_run: @run, payroll_revision: @run.current_revision, employment:,
+          company_id: @company_id, payroll_run: @run, payroll_revision: revision, employment:,
           consultant_compensation: prepared.fetch(:terms), prepared_by: actor, amount_minor: prepared.fetch(:net),
           environment: connection.environment, source_account_id: connection.source_account_id,
           mercury_recipient_id: recipient.id, idempotency_key: "ach-#{SecureRandom.hex(16)}",
@@ -275,15 +277,52 @@ module Payroll
 
       def apply_matching_transaction!(payout, transaction, observed)
         status = transaction.status
-        payout.with_lock do
-          next unless payout.attributes == observed && payout.released_at.nil? && !payout.request_conflicted?
+        @run.with_lock do
+          payout.lock!
+          next if payout.released_at.present? || payout.request_conflicted?
+          next unless applicable_transaction_observation?(payout, transaction, observed)
           next if payout.provider_transaction_id.present? && payout.provider_transaction_id != transaction.id
-          next if payout.transaction_status == "reversed" || (payout.transaction_status == "sent" && status != "reversed")
+          next if payout.transaction_status == "reversed" && (status != "reversed" || !payout.pto_reconciliation_required?)
+          next if payout.transaction_status == "sent" && !status.in?(%w[sent reversed])
 
-          settled_at = payout.settled_at || (Time.current if status == "sent")
-          payout.update!(transaction_status: status, provider_transaction_id: transaction.id, failure_reason: transaction.failure_reason,
-            payout_status: status.in?(PayrollMercuryUsdPayout::STATUSES) ? status : payout.payout_status, settled_at:)
+          unless (payout.credit_confirmed? && status == "sent") || payout.transaction_status == "reversed"
+            settled_at = payout.settled_at || (Time.current if status == "sent")
+            payout.update!(transaction_status: status, provider_transaction_id: transaction.id, failure_reason: transaction.failure_reason,
+              payout_status: status.in?(PayrollMercuryUsdPayout::STATUSES) ? status : payout.payout_status, settled_at:)
+          end
+          reconcile_pto!(payout) if payout.credit_confirmed? || (status == "reversed" && payout.settled_at?)
         end
+      end
+
+      def applicable_transaction_observation?(payout, transaction, observed)
+        current = payout.attributes
+        return true if current == observed
+        return false unless transaction.status == "reversed" && payout.transaction_status == "sent" && payout.provider_transaction_id == transaction.id
+        return false if observed["provider_transaction_id"].present? && observed["provider_transaction_id"] != transaction.id
+
+        current.except(*REFRESH_STATUS_ATTRIBUTES) == observed.except(*REFRESH_STATUS_ATTRIBUTES)
+      end
+
+      def reconcile_pto!(payout)
+        requires_review = !write_pto_result(payout)
+        if payout.pto_reconciliation_required? != requires_review
+          payout.update!(pto_reconciliation_required: requires_review)
+        end
+      end
+
+      def write_pto_result(payout)
+        PayrollPtoRecovery.transaction(requires_new: true) do
+          if payout.credit_confirmed?
+            PtoRecovery.settle!(@run, payout.employment_id)
+          else
+            payout.employment.with_lock do
+              PtoRecovery.returned!(@run, payout.employment_id, ach_payout: payout)
+            end
+          end
+        end
+        true
+      rescue Workflow::Conflict, ActiveRecord::RecordNotFound, ActiveRecord::RecordInvalid, ActiveRecord::StatementInvalid
+        false
       end
 
       def request_matches?(request, payout)
@@ -341,10 +380,14 @@ module Payroll
         codes
       end
 
-      def release_replaceable!(employment_id, details)
+      def release_replaceable!(employment_id, prepared)
         payout = open_payout(employment_id)
         payout&.with_lock do
-          payout.update!(released_at: Time.current) if payout.released_at.nil? && replaceable?(payout, details)
+          next unless payout.released_at.nil? && replaceable?(payout, prepared.fetch(:details)) &&
+            payout.line_digest == IndiaHandoff.line_digest(prepared.fetch(:line))
+
+          payout.update!(released_at: Time.current)
+          payout.payroll_revision
         end
       end
 

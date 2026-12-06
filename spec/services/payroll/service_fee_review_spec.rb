@@ -31,6 +31,20 @@ RSpec.describe "Reviewed consultant service-period fee" do
     expect(review).to include(expected_hours: "88.0", monthly_fee: "62500.0", period_base_fee: "50000.0", fee_estimate: "50000.0")
   end
 
+  it "retains the review's original funding source when the current terms change currency" do
+    employment.update!(joined_at: "2020-01-01")
+    ConsultantCompensation.create!(employment:, created_by: owner, effective_on: "2026-11-01", monthly_fee: "5000",
+      hours_per_day: 8, weekdays: [1, 2, 3, 4, 5], payment_source: "us_mercury", legal_entity_name: legal_name, change_reason: "USD terms")
+    recorded = save_fee(amount: "4800.50").fetch(:current_review)
+
+    ConsultantCompensation.create!(employment:, created_by: owner, effective_on: "2026-11-01", monthly_fee: "62500",
+      hours_per_day: 8, weekdays: [1, 2, 3, 4, 5], payment_source: "india", legal_entity_name: legal_name, change_reason: "India terms")
+    summary = service.summary(period: "2026-11")
+
+    expect(summary[:context]).to include("payment_source" => "india")
+    expect(summary[:current_review]).to include(id: recorded[:id], amount: "4800.5", payment_source: "us_mercury", current: false)
+  end
+
   it "supports an exit period without inventing a calendar-day proration" do
     employment.update!(joined_at: "2020-01-01", resigned_at: "2026-11-13")
     save_fee(amount: "40000.00")

@@ -309,6 +309,7 @@ const ConsultantRow = ({
   companyId,
   runId,
   month,
+  currency,
   onSourceChanged,
 }: {
   consultant: PreparationConsultant;
@@ -318,6 +319,7 @@ const ConsultantRow = ({
   companyId: string;
   runId: string;
   month: string;
+  currency: string;
   onSourceChanged: () => void;
 }) => {
   const id = consultant.employment_id;
@@ -344,7 +346,7 @@ const ConsultantRow = ({
         <p className="text-sm tabular-nums text-muted-foreground">
           Expected {consultant.expected_hours ?? "—"} h · Recorded{" "}
           {consultant.recorded_hours ?? "—"} h · Fee estimate{" "}
-          {exactAmount(consultant.fee_estimate, "INR", false)} ·{" "}
+          {exactAmount(consultant.fee_estimate, currency, false)} ·{" "}
           {label(consultant.payment_source || "no_funding_source")}
         </p>
       )}
@@ -476,7 +478,7 @@ const ConsultantRow = ({
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor={`earning-${id}`}>
-                        Other earning (INR)
+                        Other earning ({currency})
                       </Label>
                       <Input
                         id={`earning-${id}`}
@@ -489,7 +491,7 @@ const ConsultantRow = ({
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor={`deduction-${id}`}>
-                        Other deduction (INR)
+                        Other deduction ({currency})
                       </Label>
                       <Input
                         id={`deduction-${id}`}
@@ -502,7 +504,7 @@ const ConsultantRow = ({
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor={`withholding-${id}`}>
-                        Withholding (INR)
+                        Withholding ({currency})
                       </Label>
                       <Input
                         id={`withholding-${id}`}
@@ -589,11 +591,13 @@ export const PrepareRevisionPanel = ({
   companyId,
   runId,
   month,
+  currency,
   onChanged,
 }: {
   companyId: string;
   runId: string;
   month: string;
+  currency: string;
   onChanged: () => void;
 }) => {
   const [data, setData] = useState<RunPreparation | null>(null);
@@ -688,6 +692,7 @@ export const PrepareRevisionPanel = ({
           <ConsultantRow
             companyId={companyId}
             month={month}
+            currency={currency}
             runId={runId}
             onSourceChanged={onChanged}
             canPrepare={data.can_prepare}

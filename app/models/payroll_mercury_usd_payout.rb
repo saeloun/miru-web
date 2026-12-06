@@ -32,15 +32,20 @@ class PayrollMercuryUsdPayout < ApplicationRecord
     failure_reason == "provider_request_conflict"
   end
 
-  # The ACH request was accepted by Mercury and the transaction is marked sent.
+  def credit_confirmed?
+    released_at.nil? && payout_status == "sent" && transaction_status == "sent" && settled_at.present? &&
+      provider_request_id.present? && provider_transaction_id.present? && !request_conflicted?
+  end
+
   def settled?
-    released_at.nil? && payout_status == "sent" && settled_at.present? && provider_request_id.present? && !request_conflicted?
+    credit_confirmed? && !pto_reconciliation_required?
   end
 
   private
 
     def newly_sent?
-      saved_change_to_payout_status? && settled?
+      settled? && (saved_change_to_payout_status? || saved_change_to_provider_transaction_id? || saved_change_to_transaction_status? ||
+        saved_change_to_pto_reconciliation_required?(from: true, to: false))
     end
 
     def enqueue_consultant_invoice

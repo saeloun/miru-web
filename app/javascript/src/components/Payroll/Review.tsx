@@ -147,7 +147,7 @@ const Line = ({ line }: { line: ReviewLine }) => {
               {line.preparation.service_fee_review.context.service_to} ·{" "}
               {exactAmount(
                 line.preparation.service_fee_review.amount_minor,
-                "INR"
+                line.currency
               )}{" "}
               before approved unpaid time
             </p>
@@ -641,6 +641,7 @@ const Review = () => {
             companyId={companyId}
             runId={run.id}
             month={run.period.slice(0, 7)}
+            currency={run.currency}
             onChanged={() => setRefresh(value => value + 1)}
           />
           {run.revision && (
