@@ -376,6 +376,7 @@ export default function Editor({
               recipients={draft.recipients}
               fields={draft.fields}
               editable={editable}
+              clientSignatory={record.client_signatory}
               change={recipients =>
                 setDraft(value => ({ ...value, recipients }))
               }

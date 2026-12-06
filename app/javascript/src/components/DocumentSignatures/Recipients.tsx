@@ -9,11 +9,13 @@ export default function Recipients({
   fields,
   change,
   editable,
+  clientSignatory,
 }: {
   recipients: Recipient[];
   fields: Field[];
   change: (value: Recipient[]) => void;
   editable: boolean;
+  clientSignatory?: Pick<Recipient, "name" | "email">;
 }) {
   const update = (id: string, patch: Partial<Recipient>) =>
     change(
@@ -21,31 +23,51 @@ export default function Recipients({
         person.id === id ? { ...person, ...patch } : person
       )
     );
+  const full = recipients.length >= 20;
+  const add = (person = { name: "", email: "" }) =>
+    change([
+      ...recipients,
+      {
+        id: window.crypto.randomUUID(),
+        ...person,
+        role: "signer",
+        authentication: "email_code",
+      },
+    ]);
+
+  const signatoryAlreadyAdded =
+    clientSignatory &&
+    recipients.some(
+      person =>
+        person.email.trim().toLowerCase() ===
+        clientSignatory.email.toLowerCase()
+    );
 
   return (
     <section aria-label="Recipients" className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Recipients</h2>
         {editable && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={recipients.length >= 20}
-            onClick={() =>
-              change([
-                ...recipients,
-                {
-                  id: window.crypto.randomUUID(),
-                  name: "",
-                  email: "",
-                  role: "signer",
-                  authentication: "email_code",
-                },
-              ])
-            }
-          >
-            Add recipient
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={full}
+              onClick={() => add()}
+            >
+              Add recipient
+            </Button>
+            {clientSignatory && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={full || signatoryAlreadyAdded}
+                onClick={() => add(clientSignatory)}
+              >
+                Use linked client signatory
+              </Button>
+            )}
+          </div>
         )}
       </div>
       {recipients.map((person, index) => {

@@ -21,7 +21,7 @@ RSpec.describe "Uploaded documents for signing", type: :system, js: true do
   end
 
   # sign_in resets the browser session, so apply any requested viewport afterward.
-  def open_documents(files: [main_pdf, addendum], width: nil)
+  def open_documents(files: [main_pdf, addendum], width: nil, client: nil)
     sign_in(admin)
     page.current_window.resize_to(width, 1000) if width
     @console_errors = []
@@ -31,6 +31,10 @@ RSpec.describe "Uploaded documents for signing", type: :system, js: true do
     click_button "Upload documents"
     fill_in "Document title", with: "Synthetic uploaded agreement"
     attach_file "PDF documents", files
+    if client
+      select "Client", from: "Link to a profile (optional)"
+      select "#{client.name} — #{client.email}", from: "Linked profile"
+    end
     click_button "Create signing draft"
     expect(page).to have_current_path(%r{/agreements/documents/\d+})
     expect(page).to have_css('[data-pdf-ready="true"]')
@@ -159,6 +163,34 @@ RSpec.describe "Uploaded documents for signing", type: :system, js: true do
       expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth + 1")).to be(true)
       page.save_screenshot(Rails.root.join("tmp/capybara/signature-authentication-#{width}.png"), full: false)
     end
+    expect(@console_errors).to be_empty
+  end
+
+  it "uses only the linked client's signatory after an explicit choice" do
+    client = create(:client, company:, name: "Synthetic Agency", email: "general@example.test",
+      finance_email: "billing@example.test", signatory_name: "Synthetic Signatory", signatory_email: "signature@example.test")
+    open_documents(files: [main_pdf], width: 375, client:)
+    record = SignatureRequest.find_by!(title: "Synthetic uploaded agreement")
+    expect(page).not_to have_css('fieldset[aria-label="Recipient 1"]')
+    click_button "Use linked client signatory"
+    within("fieldset[aria-label='Recipient 1']") do
+      expect(page).to have_field("Name", with: "Synthetic Signatory")
+      expect(page).to have_field("Email", with: "signature@example.test")
+      expect(page).to have_select("Role", selected: "Signer")
+      expect(page).to have_select("Signing verification", selected: "Email code at completion")
+      fill_in "Email", with: "SIGNATURE@example.test"
+    end
+    expect(page).to have_button("Use linked client signatory", disabled: true)
+    expect(record.reload.current_revision.recipients).to be_empty
+    click_button "Save changes"
+    expect(page).to have_css('[role="status"]', text: "All changes saved")
+    expect(record.reload.current_revision.recipients).to contain_exactly(
+      hash_including("name" => "Synthetic Signatory", "email" => "SIGNATURE@example.test", "role" => "signer"))
+    expect(record.current_revision.status).to eq("draft")
+    expect(record.current_revision.review_invitations).to be_empty
+    expect(record.current_revision.signature_operations).to be_empty
+    refresh
+    expect(page).to have_button("Use linked client signatory", disabled: true)
     expect(@console_errors).to be_empty
   end
 
