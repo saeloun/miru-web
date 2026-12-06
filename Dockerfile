@@ -6,9 +6,9 @@
 # For development: docker build --target=development -t miru-dev .
 # Use with Kamal for deployment or docker-compose for local development.
 
-# Make sure RUBY_VERSION matches the Ruby version in .ruby-version
+# Make sure RUBY_VERSION and the ruby-build tag match .ruby-version
 ARG RUBY_VERSION=4.0.10
-FROM ruby:${RUBY_VERSION}-slim@sha256:67fb5dbef860bb2205a3c69799f7f1c4f5b01c943ae089de436bc266ea8c102e AS ruby-build
+FROM ruby:4.0.10-slim@sha256:67fb5dbef860bb2205a3c69799f7f1c4f5b01c943ae089de436bc266ea8c102e AS ruby-build
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y build-essential curl
 
@@ -183,7 +183,9 @@ USER 1000:1000
 
 # Deployment options
 ENV GROVER_NO_SANDBOX="true" \
-    PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium"
+    PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium" \
+    LD_PRELOAD="libjemalloc.so.2" \
+    MALLOC_CONF="dirty_decay_ms:1000,narenas:2,background_thread:true"
 
 RUN --network=none bundle exec ruby scripts/ci/verify_runtime_image.rb
 
