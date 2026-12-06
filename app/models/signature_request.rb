@@ -3,6 +3,8 @@
 class SignatureRequest < ApplicationRecord
   class Conflict < StandardError; end
 
+  EDITABLE_REVISION_STATUSES = %w[draft under_review changes_requested approved cancelled].freeze
+
   belongs_to :company
   belongs_to :created_by, class_name: "User"
   belongs_to :client, optional: true
@@ -20,7 +22,7 @@ class SignatureRequest < ApplicationRecord
 
   def revise!(actor:, attributes:, upload: nil)
     previous = current_revision
-    if previous && !%w[draft under_review changes_requested approved cancelled].include?(previous.status)
+    if previous && !EDITABLE_REVISION_STATUSES.include?(previous.status)
       raise Conflict, "This version is locked. Cancel the pending signature request before changing it."
     end
     documents, blobs = upload ? upload.persist! : [previous.documents, previous.originals.blobs.to_a]
