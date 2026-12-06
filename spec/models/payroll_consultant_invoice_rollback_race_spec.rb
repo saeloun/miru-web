@@ -51,7 +51,7 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
       migration = klass.new
       migration.safety_assured { migration.down }
     else
-      @migration_context.run(:down, version)
+      travel_back { @migration_context.run(:down, version) }
     end
   end
 

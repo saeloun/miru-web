@@ -190,7 +190,7 @@ RSpec.describe Payroll::MercuryUsdPayment do
 
     %w[sent reversed].each do |status|
       it "backfills the hold and preserves it on rollback for an older #{status} payout" do
-        require Rails.root.join("db/migrate/20261203125000_add_pto_reconciliation_required_to_mercury_usd_payouts")
+        require Rails.root.join("db/migrate/20261206225700_add_pto_reconciliation_required_to_mercury_usd_payouts")
         migration = AddPtoReconciliationRequiredToMercuryUsdPayouts.new
         if status == "reversed"
           report_transaction("sent")
