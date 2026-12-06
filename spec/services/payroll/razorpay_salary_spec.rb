@@ -156,6 +156,63 @@ RSpec.describe Payroll::RazorpaySalary do
     expect(service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest).payout_status).to eq("processed")
   end
 
+  describe "refresh after the configured funding account changes" do
+    let(:revision) { approve_revision }
+    let(:payout) do
+      allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+      validated = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+      validated.update!(payout_status: "processed", razorpay_payout_id: "pout_synthetic", settled_at: Time.current)
+      validated
+    end
+    let(:reversal) do
+      payout_response(payout, status: "reversed").merge("entity" => "payout", "debit_account_number" => "2323230003049615")
+    end
+
+    before do
+      payout
+      provider.update!(settings: provider.settings.merge("payout_account_number" => "2323230003049620"))
+    end
+
+    it "records a matched reversal from the original account by reading the original provider ID" do
+      allow(PaymentProviders::RazorpayClient).to receive(:new).and_call_original
+      readback = stub_request(:get, "https://api.razorpay.com/v1/payouts/pout_synthetic").to_return(
+        status: 200, body: reversal.to_json, headers: { "Content-Type" => "application/json" }
+      )
+
+      service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+
+      expect(readback).to have_been_requested.once
+      expect(payout.reload).to have_attributes(razorpay_payout_id: "pout_synthetic", payout_status: "reversed",
+        bank_credit_status: "reversed_review", settled_at: Time.current, released_at: nil)
+      expect(payout).not_to be_retryable
+    end
+
+    it "keeps the original payout held when the account, reversal or payout identity cannot be verified" do
+      [
+        { "debit_account_number" => nil }, { "debit_account_number" => "2323230003049620" },
+        { "status" => "rejected" }, { "reference_id" => SecureRandom.uuid }, { "id" => "pout_other" },
+        { "mode" => nil }, { "purpose" => nil }, { "fund_account_id" => nil }
+      ].each do |changes|
+        allow(client).to receive(:fetch_bank_payout).with("pout_synthetic").and_return(reversal.merge(changes))
+
+        expect do
+          service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+        end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["razorpay_payout_source_changed"]) }
+        expect(payout.reload.payout_status).to eq("processed")
+      end
+    end
+
+    it "does not accept a different provider environment even when the original account number is returned" do
+      provider.update!(settings: provider.settings.merge("key_id" => "rzp_live_synthetic"))
+      allow(client).to receive(:fetch_bank_payout).with("pout_synthetic").and_return(reversal)
+
+      expect do
+        service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+      end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["razorpay_payout_source_changed"]) }
+      expect(payout.reload.payout_status).to eq("processed")
+    end
+  end
+
   it "releases only a confirmed authentication rejection and retries the same approved payout explicitly" do
     revision = approve_revision
     allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))

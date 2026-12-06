@@ -387,6 +387,43 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     end
   end
 
+  it "refreshes a reversed payout after the configured Razorpay funding account changes" do
+    original_account = "123456789"
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_test_synthetic", key_secret: "synthetic", payout_account_number: original_account })
+    payout = PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: @revision, employment:,
+      consultant_compensation: employment.consultant_compensations.find_by!(payment_source: "india"),
+      prepared_by: owner, submitted_by: owner, submitted_at: 30.minutes.ago, settled_at: 10.minutes.ago,
+      amount_minor: 6_300_025, bank_details_digest: synthetic_india_bank_digest, account_mask: "••••9012",
+      idempotency_key: SecureRandom.uuid, razorpay_payout_id: "pout_synthetic", validated_fund_account_id: "fa_synthetic",
+      source_context_digest: PayrollRazorpayPayout.source_digest(provider), validation_status: "active", name_match: "matched",
+      payout_status: "processed")
+    provider.update!(settings: provider.settings.merge("payout_account_number" => "123456780"))
+
+    readback = stub_request(:get, "https://api.razorpay.com/v1/payouts/pout_synthetic").to_return(
+      status: 200, headers: { "Content-Type" => "application/json" }, body: {
+        id: payout.razorpay_payout_id, entity: "payout", status: "reversed", currency: "INR", amount: payout.amount_minor,
+        reference_id: payout.idempotency_key, fund_account_id: payout.validated_fund_account_id, mode: "NEFT", purpose: "salary",
+        debit_account_number: original_account
+      }.to_json
+    )
+
+    sign_in owner
+    with_forgery_protection do
+      visit "/payroll/#{run.id}"
+      within("[aria-label='RazorpayX salary']") do
+        expect(page).to have_text("active · processed")
+        click_button "Refresh"
+        expect(page).to have_text("The bank reversed this payout.")
+        expect(page).to have_button("Pay with RazorpayX", disabled: true)
+        expect(page).to have_no_text(original_account)
+      end
+    end
+
+    expect(readback).to have_been_requested.once
+    expect(payout.reload).to have_attributes(payout_status: "reversed", released_at: nil)
+  end
+
   it "lets assigned Accounts confirm a processed Razorpay payout from actual bank credit" do
     provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
       settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })

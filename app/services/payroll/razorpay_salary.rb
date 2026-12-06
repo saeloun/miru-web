@@ -80,7 +80,11 @@ module Payroll
       mutate(payout_id, expected_digest) do |payout|
         authorize!(actor)
         source = ensure_configured!(provider(include_disabled: true))
-        require_source!(payout, source)
+        unless payout.source_matches?(source)
+          blocked!("razorpay_payout_source_changed") if payout.razorpay_payout_id.blank? || payout.validated_fund_account_id.blank?
+          next refresh_original_source_reversal!(payout, source)
+        end
+
         payout = refresh_validation!(payout, source) if payout.validation_id.present? && payout.validation_status == "pending"
         refresh_payout!(payout, source) if payout.razorpay_payout_id.present? || payout.submission_unknown?
       end
@@ -341,6 +345,18 @@ module Payroll
         return recover_unknown_payout!(payout, source) if payout.razorpay_payout_id.blank?
 
         apply_payout!(payout, client(source).fetch_bank_payout(payout.razorpay_payout_id))
+      end
+
+      def refresh_original_source_reversal!(payout, source)
+        body = client(source).fetch_bank_payout(payout.razorpay_payout_id)
+        if matches_payout_response?(payout, body) && body.values_at("entity", "mode", "purpose", "status") == %w[payout NEFT salary reversed] &&
+            payout.source_matches?(source, account_number: body["debit_account_number"])
+          return apply_payout!(payout, body)
+        end
+
+        blocked!("razorpay_payout_source_changed")
+      rescue PaymentProviders::RazorpayClient::Error
+        blocked!("razorpay_payout_source_changed")
       end
 
       def recover_unknown_payout!(payout, source)
