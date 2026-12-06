@@ -183,7 +183,9 @@ USER 1000:1000
 
 # Deployment options
 ENV GROVER_NO_SANDBOX="true" \
-    PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium"
+    PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium" \
+    LD_PRELOAD="libjemalloc.so.2" \
+    MALLOC_CONF="dirty_decay_ms:1000,narenas:2,background_thread:true"
 
 RUN --network=none bundle exec ruby scripts/ci/verify_runtime_image.rb
 
