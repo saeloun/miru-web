@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
   RazorpayRecoveryEvidence,
@@ -111,25 +111,37 @@ const RecoveryEvidence = ({
   const fieldId = useId();
   const [data, setData] = useState<RazorpayRecoveryEvidence>();
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<"evidence" | "return">();
+  const [saving, setSaving] = useState<"evidence" | "return" | "review">();
   const active = useRef<InstanceType<typeof window.AbortController>>();
   const command = useRef<string>();
+  const bankReturn = data?.bank_return;
+  const bankStatements = data?.recovery_documents.filter(document =>
+    bankReturn?.statement_ids?.includes(document.id)
+  );
+
+  const loadEvidence = useCallback(
+    async (signal: InstanceType<typeof window.AbortController>["signal"]) => {
+      const response = await payrollApi.razorpayRecoveryEvidence(
+        runId,
+        payoutId,
+        companyId,
+        signal
+      );
+      if (!signal.aborted) setData(response.data);
+    },
+    [companyId, runId, payoutId]
+  );
 
   useEffect(() => {
     const request = new window.AbortController();
     active.current = request;
-    payrollApi
-      .razorpayRecoveryEvidence(runId, payoutId, companyId, request.signal)
-      .then(response => {
-        if (!request.signal.aborted) setData(response.data);
-      })
-      .catch(reason => {
-        if (!request.signal.aborted) setError(errorMessage(reason, issueLabel));
-      });
+    loadEvidence(request.signal).catch(reason => {
+      if (!request.signal.aborted) setError(errorMessage(reason, issueLabel));
+    });
 
     return () => request.abort();
-  }, [companyId, runId, payoutId]);
+  }, [loadEvidence]);
 
   const submit = async (form: React.ElementRef<"form">) => {
     const request = active.current;
@@ -139,9 +151,9 @@ const RecoveryEvidence = ({
     command.current ||= window.crypto.randomUUID();
     body.set("review_evidence[idempotency_key]", command.current);
     body.set("review_evidence[expected_digest]", revisionDigest);
-    setSaving(true);
+    setSaving("evidence");
     setError("");
-    setSaved(false);
+    setSaved(undefined);
     try {
       const response = await payrollApi.recordRazorpayRecoveryEvidence(
         runId,
@@ -167,11 +179,94 @@ const RecoveryEvidence = ({
       );
       form.reset();
       command.current = undefined;
-      setSaved(true);
+      await loadEvidence(request.signal).catch(() => {
+        if (!request.signal.aborted) {
+          setError(
+            "Recovery evidence was saved. Reopen Recovery evidence to refresh the available bank statements."
+          );
+        }
+      });
+      if (request.signal.aborted) return;
+
+      setSaved("evidence");
     } catch (reason) {
       if (!request.signal.aborted) setError(errorMessage(reason, issueLabel));
     } finally {
-      if (!request.signal.aborted) setSaving(false);
+      if (!request.signal.aborted) setSaving(undefined);
+    }
+  };
+
+  const submitBankReturn = async (form: React.ElementRef<"form">) => {
+    const request = active.current;
+    if (!request || request.signal.aborted || saving) return;
+
+    const fields = new FormData(form);
+    setSaving("return");
+    setError("");
+    setSaved(undefined);
+    try {
+      await payrollApi.recordRazorpayBankReturn(
+        runId,
+        payoutId,
+        companyId,
+        String(fields.get("statement_id") ?? ""),
+        {
+          expected_digest: revisionDigest,
+          amount: String(fields.get("amount") ?? ""),
+          returned_on: String(fields.get("returned_on") ?? ""),
+          reference: String(fields.get("reference") ?? ""),
+        },
+        request.signal
+      );
+      if (request.signal.aborted) return;
+
+      form.reset();
+      setSaved("return");
+      await loadEvidence(request.signal).catch(() => {
+        if (!request.signal.aborted) {
+          setData(current => current && { ...current, bank_return: undefined });
+          setError(
+            "The bank return was recorded. Reopen Recovery evidence to refresh the totals."
+          );
+        }
+      });
+    } catch (reason) {
+      if (!request.signal.aborted) setError(errorMessage(reason, issueLabel));
+    } finally {
+      if (!request.signal.aborted) setSaving(undefined);
+    }
+  };
+
+  const confirmFullReturn = async (form: React.ElementRef<"form">) => {
+    const request = active.current;
+    if (!request || request.signal.aborted || saving) return;
+
+    const reason = String(new FormData(form).get("reason") ?? "").trim();
+    setSaving("review");
+    setError("");
+    setSaved(undefined);
+    try {
+      const response = await payrollApi.confirmRazorpayFullReturn(
+        runId,
+        payoutId,
+        companyId,
+        { expected_digest: revisionDigest, reason },
+        request.signal
+      );
+      if (request.signal.aborted) return;
+
+      setData(
+        current =>
+          current && {
+            ...current,
+            can_confirm_full_return: false,
+            return_review: response.data.return_review,
+          }
+      );
+    } catch (error) {
+      if (!request.signal.aborted) setError(errorMessage(error, issueLabel));
+    } finally {
+      if (!request.signal.aborted) setSaving(undefined);
     }
   };
 
@@ -188,7 +283,9 @@ const RecoveryEvidence = ({
       )}
       {saved && (
         <p role="status" className="text-sm">
-          Recovery evidence saved.
+          {saved === "return"
+            ? "Bank return recorded."
+            : "Recovery evidence saved."}
         </p>
       )}
       {data?.recovery_documents.length === 0 && (
@@ -221,10 +318,10 @@ const RecoveryEvidence = ({
           }}
           onChange={() => {
             command.current = undefined;
-            setSaved(false);
+            setSaved(undefined);
           }}
         >
-          <fieldset disabled={saving} className="space-y-2">
+          <fieldset disabled={Boolean(saving)} className="space-y-2">
             <div>
               <Label htmlFor={`${fieldId}-kind`}>Evidence type</Label>
               <select
@@ -262,10 +359,143 @@ const RecoveryEvidence = ({
               Saving evidence keeps the payout on hold.
             </p>
             <Button type="submit">
-              {saving ? "Saving evidence…" : "Save recovery evidence"}
+              {saving === "evidence"
+                ? "Saving evidence…"
+                : "Save recovery evidence"}
             </Button>
           </fieldset>
         </form>
+      )}
+      {bankReturn && (
+        <div className="space-y-2 border-t pt-3">
+          <h3 className="font-medium">Bank returns</h3>
+          <dl className="space-y-1 text-sm" aria-busy={saving === "return"}>
+            <div className="flex flex-wrap gap-x-2">
+              <dt>Recorded return principal</dt>
+              <dd>{rupees(bankReturn.recorded_minor)}</dd>
+            </div>
+            <div className="flex flex-wrap gap-x-2">
+              <dt>Remaining principal to reconcile</dt>
+              <dd>{rupees(bankReturn.remaining_minor)}</dd>
+            </div>
+          </dl>
+          <p className="text-sm text-muted-foreground">
+            Recording a bank return keeps the payout on hold.
+          </p>
+          {data?.can_record &&
+            bankReturn.remaining_minor > 0 &&
+            (bankStatements?.length ? (
+              <form
+                aria-label="Record bank return"
+                onSubmit={event => {
+                  event.preventDefault();
+                  void submitBankReturn(event.currentTarget);
+                }}
+              >
+                <fieldset disabled={Boolean(saving)} className="space-y-2">
+                  <div>
+                    <Label htmlFor={`${fieldId}-return-statement`}>
+                      Bank statement for this reversal
+                    </Label>
+                    <select
+                      id={`${fieldId}-return-statement`}
+                      name="statement_id"
+                      className="w-full rounded-md border bg-background p-2 text-sm"
+                      defaultValue=""
+                      required
+                    >
+                      <option value="" disabled>
+                        Select a retained bank statement
+                      </option>
+                      {bankStatements.map(statement => (
+                        <option key={statement.id} value={statement.id}>
+                          Bank statement #{statement.id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <Label htmlFor={`${fieldId}-return-amount`}>
+                      Returned principal (INR)
+                    </Label>
+                    <Input
+                      id={`${fieldId}-return-amount`}
+                      name="amount"
+                      inputMode="decimal"
+                      pattern="[0-9]+(\.[0-9]{1,2})?"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor={`${fieldId}-return-date`}>
+                      Bank return date
+                    </Label>
+                    <Input
+                      id={`${fieldId}-return-date`}
+                      name="returned_on"
+                      type="date"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor={`${fieldId}-return-reference`}>
+                      Bank return reference
+                    </Label>
+                    <Input
+                      id={`${fieldId}-return-reference`}
+                      name="reference"
+                      autoComplete="off"
+                      maxLength={200}
+                      required
+                    />
+                  </div>
+                  <Button type="submit">
+                    {saving === "return"
+                      ? "Recording bank return…"
+                      : "Record bank return"}
+                  </Button>
+                </fieldset>
+              </form>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Upload a bank statement for this reversal before recording a
+                return.
+              </p>
+            ))}
+          {data?.can_confirm_full_return && (
+            <form
+              aria-label="Confirm full bank return"
+              onSubmit={event => {
+                event.preventDefault();
+                void confirmFullReturn(event.currentTarget);
+              }}
+            >
+              <fieldset disabled={Boolean(saving)} className="space-y-2">
+                <Label htmlFor={`${fieldId}-return-review-reason`}>
+                  How did you verify the full return?
+                </Label>
+                <Input
+                  id={`${fieldId}-return-review-reason`}
+                  name="reason"
+                  autoComplete="off"
+                  maxLength={1000}
+                  required
+                />
+                <Button type="submit">
+                  {saving === "review"
+                    ? "Confirming full return…"
+                    : "Confirm full return"}
+                </Button>
+              </fieldset>
+            </form>
+          )}
+          {data?.return_review && (
+            <p role="status" className="text-sm">
+              Full bank return confirmed. A replacement still requires a new
+              payroll approval.
+            </p>
+          )}
+        </div>
       )}
     </section>
   );
@@ -511,19 +741,28 @@ const RazorpaySalaryPanel = ({
                       payout.name_match !== "matched" ||
                       payout.payout_status !== "unsent"
                     }
-                    onClick={() =>
-                      perform(() =>
+                    onClick={() => {
+                      if (!payout) return;
+
+                      const amount = rupees(payout.amount_minor);
+                      const consultant = `Consultant ${line.name}`;
+                      const name = payout.registered_name || "unavailable";
+                      const bank = `Bank registered name ${name}, account ${payout.account_mask}`;
+                      const confirmation = `Send ${amount} via RazorpayX?\n${consultant}\n${bank}`;
+                      if (!window.confirm(confirmation)) return;
+
+                      void perform(() =>
                         payrollApi.razorpayPayoutAction(
                           runId,
-                          payout!.id,
+                          payout.id,
                           "submit",
                           companyId,
                           {
                             expected_digest: data?.revision_digest,
                           }
                         )
-                      )
-                    }
+                      );
+                    }}
                   >
                     Pay with RazorpayX
                   </Button>

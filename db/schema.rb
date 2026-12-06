@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_201000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -2041,6 +2041,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
     t.check_constraint "amount_minor >= 0 AND (kind::text = ANY (ARRAY['reserved'::character varying::text, 'released'::character varying::text, 'settled'::character varying::text, 'returned_review'::character varying::text]))", name: "pto_recovery_event_values"
   end
 
+  create_table "payroll_razorpay_bank_returns", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_razorpay_payout_id", null: false
+    t.bigint "payroll_razorpay_recovery_document_id", null: false
+    t.bigint "review_revision_id", null: false
+    t.bigint "actor_id", null: false
+    t.bigint "amount_minor", null: false
+    t.date "returned_on", null: false
+    t.text "reference", null: false
+    t.string "reference_digest", null: false
+    t.datetime "created_at", null: false
+    t.index ["actor_id"], name: "index_payroll_razorpay_bank_returns_on_actor_id"
+    t.index ["company_id", "reference_digest"], name: "razorpay_bank_return_reference", unique: true
+    t.index ["company_id"], name: "index_payroll_razorpay_bank_returns_on_company_id"
+    t.index ["payroll_razorpay_payout_id"], name: "idx_on_payroll_razorpay_payout_id_12ad1feec1"
+    t.index ["payroll_razorpay_recovery_document_id"], name: "idx_on_payroll_razorpay_recovery_document_id_b266d14a3c"
+    t.index ["review_revision_id"], name: "index_payroll_razorpay_bank_returns_on_review_revision_id"
+    t.check_constraint "amount_minor > 0 AND reference_digest::text ~ '^[0-9a-f]{64}$'::text", name: "razorpay_bank_return_values"
+  end
+
   create_table "payroll_razorpay_payouts", force: :cascade do |t|
     t.bigint "company_id", null: false
     t.bigint "payroll_run_id", null: false
@@ -2107,6 +2127,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
     t.index ["payroll_revision_id"], name: "idx_on_payroll_revision_id_672ffbf6f0"
     t.index ["reviewer_id"], name: "index_payroll_razorpay_recovery_documents_on_reviewer_id"
     t.check_constraint "(kind::text = ANY (ARRAY['provider_receipt'::character varying, 'bank_statement'::character varying]::text[])) AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 100 AND command_digest::text ~ '^[0-9a-f]{64}$'::text", name: "razorpay_recovery_document_values"
+  end
+
+  create_table "payroll_razorpay_return_reviews", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_razorpay_payout_id", null: false
+    t.bigint "review_revision_id", null: false
+    t.bigint "actor_id", null: false
+    t.bigint "amount_minor", null: false
+    t.text "reason", null: false
+    t.text "details", null: false
+    t.datetime "created_at", null: false
+    t.index ["actor_id"], name: "index_payroll_razorpay_return_reviews_on_actor_id"
+    t.index ["company_id"], name: "index_payroll_razorpay_return_reviews_on_company_id"
+    t.index ["payroll_razorpay_payout_id"], name: "one_review_per_razorpay_return", unique: true
+    t.index ["review_revision_id"], name: "index_payroll_razorpay_return_reviews_on_review_revision_id"
+    t.check_constraint "amount_minor > 0", name: "razorpay_return_review_amount_positive"
   end
 
   create_table "payroll_remittance_documents", force: :cascade do |t|
@@ -3220,6 +3256,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
   add_foreign_key "payroll_pto_recoveries", "payroll_revisions"
   add_foreign_key "payroll_pto_recoveries", "payroll_runs"
   add_foreign_key "payroll_pto_recoveries", "users", column: "actor_id"
+  add_foreign_key "payroll_razorpay_bank_returns", "companies"
+  add_foreign_key "payroll_razorpay_bank_returns", "payroll_razorpay_payouts"
+  add_foreign_key "payroll_razorpay_bank_returns", "payroll_razorpay_recovery_documents"
+  add_foreign_key "payroll_razorpay_bank_returns", "payroll_revisions", column: "review_revision_id"
+  add_foreign_key "payroll_razorpay_bank_returns", "users", column: "actor_id"
   add_foreign_key "payroll_razorpay_payouts", "companies"
   add_foreign_key "payroll_razorpay_payouts", "consultant_compensations"
   add_foreign_key "payroll_razorpay_payouts", "employments"
@@ -3233,6 +3274,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
   add_foreign_key "payroll_razorpay_recovery_documents", "payroll_razorpay_payouts"
   add_foreign_key "payroll_razorpay_recovery_documents", "payroll_revisions"
   add_foreign_key "payroll_razorpay_recovery_documents", "users", column: "reviewer_id"
+  add_foreign_key "payroll_razorpay_return_reviews", "companies"
+  add_foreign_key "payroll_razorpay_return_reviews", "payroll_razorpay_payouts"
+  add_foreign_key "payroll_razorpay_return_reviews", "payroll_revisions", column: "review_revision_id"
+  add_foreign_key "payroll_razorpay_return_reviews", "users", column: "actor_id"
   add_foreign_key "payroll_remittance_documents", "active_storage_blobs", column: "blob_id"
   add_foreign_key "payroll_remittance_documents", "companies"
   add_foreign_key "payroll_remittance_documents", "payroll_payment_instructions"
@@ -3846,6 +3891,79 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
   execute <<~SQL
     CREATE TRIGGER razorpay_recovery_document_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_recovery_documents
     FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_recovery_document();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_bank_return()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      principal bigint;
+      prior_returns numeric;
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay bank returns are immutable';
+      END IF;
+      SELECT payout.amount_minor INTO principal
+      FROM public.payroll_razorpay_payouts payout
+      JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+      JOIN public.payroll_razorpay_recovery_documents evidence ON evidence.id = NEW.payroll_razorpay_recovery_document_id
+      WHERE payout.id = NEW.payroll_razorpay_payout_id AND payout.company_id = NEW.company_id
+        AND payout.payout_status = 'reversed' AND payout.released_at IS NULL
+        AND payout.submitted_at IS NOT NULL AND payout.razorpay_payout_id IS NOT NULL
+        AND evidence.company_id = payout.company_id AND evidence.payroll_razorpay_payout_id = payout.id
+        AND evidence.payroll_revision_id = payout.payroll_revision_id AND evidence.kind = 'bank_statement'
+        AND run.accounts_reviewer_id = NEW.actor_id AND NEW.review_revision_id = (
+          SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1
+        )
+      FOR UPDATE OF payout;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay bank return does not match the payout and approved statement';
+      END IF;
+      SELECT COALESCE(SUM(amount_minor), 0) INTO prior_returns
+      FROM public.payroll_razorpay_bank_returns WHERE payroll_razorpay_payout_id = NEW.payroll_razorpay_payout_id;
+      IF prior_returns + NEW.amount_minor > principal THEN
+        RAISE EXCEPTION 'Razorpay bank returns exceed the original payout principal';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_bank_return_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_bank_returns
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_bank_return();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_return_review()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay return reviews are immutable';
+      END IF;
+      PERFORM payout.id
+      FROM public.payroll_razorpay_payouts payout
+      JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+      WHERE payout.id = NEW.payroll_razorpay_payout_id AND payout.company_id = NEW.company_id
+        AND payout.released_at IS NULL AND payout.payout_status = 'reversed'
+        AND payout.submitted_at IS NOT NULL AND payout.razorpay_payout_id IS NOT NULL
+        AND payout.source_context_digest IS NOT NULL AND payout.amount_minor = NEW.amount_minor
+        AND run.accounts_reviewer_id = NEW.actor_id AND NEW.review_revision_id = (
+          SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1
+        )
+      FOR UPDATE OF payout;
+      IF NOT FOUND OR (SELECT COALESCE(SUM(amount_minor), 0) FROM public.payroll_razorpay_bank_returns
+        WHERE payroll_razorpay_payout_id = NEW.payroll_razorpay_payout_id AND company_id = NEW.company_id) <> NEW.amount_minor THEN
+        RAISE EXCEPTION 'Razorpay return review requires the full returned payout and current Accounts reviewer';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_return_review_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_return_reviews
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_return_review();
   SQL
   execute <<~SQL
     CREATE OR REPLACE FUNCTION public.validate_payroll_remittance_document()

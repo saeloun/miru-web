@@ -134,6 +134,29 @@ RSpec.describe Payroll::RazorpayCredit do
       expect(payout.bank_credit).to eq(saved_credit)
       expect(PayrollPtoRecovery.heads.where(payroll_run: run).sole.kind).to eq("returned_review")
       expect(claim.reload).to be_paid
+
+      original = payout.attributes
+      paid_expense = claim.attributes
+      expense_reservation = PayrollExpenseReservation.active.find_by!(expense: claim)
+      pto = PayrollPtoRecovery.heads.where(payroll_run: run).sole
+      recovery = Payroll::RazorpayRecoveryEvidence.new(run)
+      upload = Rack::Test::UploadedFile.new(Rails.root.join("spec/support/fixtures/pdf-file.pdf"), "application/pdf")
+      file = ActionDispatch::Http::UploadedFile.new(tempfile: upload.tempfile, filename: "return.pdf", type: "application/pdf")
+      statement = recovery.record!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest,
+        kind: "bank_statement", reference: "Synthetic statement", idempotency_key: "reversal-statement", file:)
+      recovery.record_bank_return!(actor: accounts, payout_id: payout.id, document_id: statement.id, expected_digest: revision.digest,
+        amount: format("%.2f", payout.amount_minor.to_d / 100), returned_on: Date.current.iso8601, reference: "Verified return")
+
+      review = recovery.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Matched original credit")
+
+      expect(review.details.fetch("credit")).to include("id" => saved_credit.id)
+      expect(review.details.fetch("expenses").sole).to include("id" => expense_reservation.id, "expense_id" => claim.id)
+      expect(review.details.fetch("pto").sole).to include("id" => pto.id, "kind" => "returned_review")
+      expect(claim.reload.attributes).to eq(paid_expense)
+      expect(expense_reservation.reload).to have_attributes(payroll_revision: revision, released_at: nil, settled_at: be_present)
+      expect(PayrollPtoRecovery.heads.where(payroll_run: run).sole).to eq(pto)
+      expect(payout.reload.attributes).to eq(original)
+      expect(payout.bank_credit).to eq(saved_credit)
     end
   end
 end

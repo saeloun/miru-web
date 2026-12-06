@@ -452,6 +452,13 @@ export interface RazorpayRecoveryDocument {
 export interface RazorpayRecoveryEvidence {
   can_record: boolean;
   recovery_documents: RazorpayRecoveryDocument[];
+  can_confirm_full_return?: boolean;
+  return_review?: { id: string };
+  bank_return?: {
+    recorded_minor: number;
+    remaining_minor: number;
+    statement_ids: string[];
+  };
 }
 
 type RequestSignal = InstanceType<typeof window.AbortController>["signal"];
@@ -483,10 +490,13 @@ const get = (
     skipErrorToast: true,
   });
 
-const razorpayEvidencePath = (id: string, payoutId: number) =>
+const razorpayPayoutPath = (id: string, payoutId: number) =>
   `/payroll_runs/${encodeURIComponent(
     id
-  )}/razorpay_payouts/${encodeURIComponent(payoutId)}/recovery_documents`;
+  )}/razorpay_payouts/${encodeURIComponent(payoutId)}`;
+
+const razorpayEvidencePath = (id: string, payoutId: number) =>
+  `${razorpayPayoutPath(id, payoutId)}/recovery_documents`;
 
 export const payrollApi = {
   index: (companyId: string, signal: RequestSignal, page: number) =>
@@ -612,6 +622,38 @@ export const payrollApi = {
       { skipErrorToast: true, signal }
     );
   },
+  recordRazorpayBankReturn: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    documentId: string,
+    bankReturn: {
+      expected_digest: string;
+      amount: string;
+      returned_on: string;
+      reference: string;
+    },
+    signal: RequestSignal
+  ) =>
+    http.post<{ bank_return: { id: string; amount_minor: number } }>(
+      `${razorpayEvidencePath(id, payoutId)}/${encodeURIComponent(
+        documentId
+      )}/bank_return`,
+      { company_id: companyId, bank_return: bankReturn },
+      { skipErrorToast: true, signal }
+    ),
+  confirmRazorpayFullReturn: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    review: { expected_digest: string; reason: string },
+    signal: RequestSignal
+  ) =>
+    http.post<{ return_review: { id: string } }>(
+      `${razorpayPayoutPath(id, payoutId)}/return_review`,
+      { company_id: companyId, return_review: review },
+      { skipErrorToast: true, signal }
+    ),
   razorpayRecoveryDownloadPath: (
     id: string,
     payoutId: number,

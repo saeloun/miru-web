@@ -47,14 +47,65 @@ class Payroll::RazorpayRecoveryEvidence
     [bytes, type]
   end
 
+  def record_bank_return!(actor:, payout_id:, document_id:, expected_digest:, amount:, returned_on:, reference:)
+    authorize!(actor)
+    payout = find_payout(payout_id)
+    values = Payroll::IndiaCredit.attributes(@run, amount:, credited_on: returned_on, reference:)
+    statement = documents.where(payroll_razorpay_payout: payout).find(document_id)
+    Payroll::BillingEvidence.read_file!(statement.blob, statement.details.fetch("file"))
+    locked(actor, payout) do
+      identity = capture_identity!(payout, expected_digest)
+      validate_bank_return!(payout, statement, identity, values.fetch(:credited_on))
+      record_return_entry!(payout, statement, actor, values)
+    end
+  rescue ActiveRecord::RecordNotUnique
+    raise Payroll::Workflow::Conflict, "This bank return reference has already been recorded", cause: nil
+  end
+
+  def confirm_full_return!(actor:, payout_id:, expected_digest:, reason:)
+    authorize!(actor)
+    payout = find_payout(payout_id)
+    reason = return_review_reason!(reason)
+    captured, statements = locked(actor, payout) do
+      identity = capture_identity!(payout, expected_digest)
+      existing = replay_return_review(payout, actor, reason)
+      return existing if existing
+
+      capture_return_review!(payout, identity)
+    end
+    statements.each { |statement| Payroll::BillingEvidence.read_file!(statement.blob, statement.details.fetch("file")) }
+
+    locked(actor, payout) do
+      identity = capture_identity!(payout, expected_digest)
+      replay_return_review(payout, actor, reason) || begin
+        current, = capture_return_review!(payout, identity)
+        unless current == captured
+          raise Payroll::Workflow::Conflict, "The payout or its reviewed settlement records changed"
+        end
+
+        return_reviews.create!(payroll_razorpay_payout: payout, review_revision: @run.current_revision,
+          actor:, reason:, amount_minor: payout.amount_minor, details: captured)
+      end
+    end
+  end
+
   def list(actor:, payout_id:)
     authorize!(actor)
     payout = find_payout(payout_id)
-    records = documents.where(payroll_razorpay_payout: payout).order(id: :desc).pluck(:id, :kind)
-    {
+    records = documents.where(payroll_razorpay_payout: payout).order(id: :desc).to_a
+    result = {
       can_record: recordable?(payout),
-      recovery_documents: records.map { |id, kind| { id: id.to_s, kind: } }
+      recovery_documents: records.map { |document| { id: document.id.to_s, kind: document.kind } }
     }
+    if payout.payout_status == "reversed"
+      recorded = bank_returns_for(payout).sum(:amount_minor)
+      review = return_reviews.find_by(payroll_razorpay_payout: payout)
+      result[:bank_return] = { recorded_minor: recorded, remaining_minor: payout.amount_minor - recorded,
+                               statement_ids: bank_return_statement_ids(payout, records) }
+      result[:can_confirm_full_return] = recordable?(payout) && recorded == payout.amount_minor && review.nil?
+      result[:return_review] = { id: review.id.to_s } if review
+    end
+    result
   end
 
   private
@@ -82,6 +133,132 @@ class Payroll::RazorpayRecoveryEvidence
 
     def documents
       PayrollRazorpayRecoveryDocument.where(company_id: @run.company_id)
+    end
+
+    def bank_returns_for(payout)
+      PayrollRazorpayBankReturn.where(company_id: @run.company_id, payroll_razorpay_payout: payout)
+    end
+
+    def return_reviews
+      PayrollRazorpayReturnReview.where(company_id: @run.company_id)
+    end
+
+    def return_review_reason!(reason)
+      unless reason.is_a?(String) && reason.valid_encoding? && reason.strip.length.between?(1, 1000) &&
+          !reason.match?(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/)
+        raise Payroll::ConsultantReview::InvalidInput, "Record how the full bank return was verified"
+      end
+
+      reason.strip
+    end
+
+    def replay_return_review(payout, actor, reason)
+      review = return_reviews.find_by(payroll_razorpay_payout: payout)
+      if review && (review.actor_id != actor.id || review.review_revision_id != @run.current_revision.id || review.reason != reason)
+        raise Payroll::Workflow::Conflict, "A different full return review has already been recorded"
+      end
+      review
+    end
+
+    def capture_return_review!(payout, identity)
+      entries = bank_returns_for(payout).order(:id).to_a
+      unless payout.payout_status == "reversed" && payout.razorpay_payout_id.present? && payout.submitted_at.present? &&
+          entries.sum(&:amount_minor) == payout.amount_minor
+        raise Payroll::Workflow::Conflict, "Record the full original payout amount before confirming the return"
+      end
+
+      statements = documents.where(payroll_razorpay_payout: payout, id: entries.map(&:payroll_razorpay_recovery_document_id)).order(:id).to_a
+      credit = payout.bank_credit
+      validate_original_credit!(payout, credit)
+      validate_review_statements!(payout, identity, entries, statements, credit&.credited_on)
+      details = payout.employment.with_lock { settlement_records(payout, credit) }.merge(
+        "payout" => identity,
+        "return_entries" => entries.map { |entry| entry.slice("id", "amount_minor", "returned_on", "review_revision_id", "payroll_razorpay_recovery_document_id") },
+        "statements" => statements.map { |statement| { "id" => statement.id, "blob_id" => statement.blob_id, "file" => statement.details.fetch("file") } }
+      )
+      [details, statements]
+    end
+
+    def validate_review_statements!(payout, identity, entries, statements, credited_on)
+      statements_by_id = statements.index_by(&:id)
+      entries.each do |entry|
+        statement = statements_by_id.fetch(entry.payroll_razorpay_recovery_document_id) do
+          raise Payroll::Workflow::Conflict, "A retained bank statement is unavailable"
+        end
+        validate_bank_return!(payout, statement, identity, entry.returned_on)
+        if credited_on && entry.returned_on < credited_on
+          raise Payroll::Workflow::Conflict, "A bank return predates the original confirmed credit"
+        end
+      end
+    end
+
+    def validate_original_credit!(payout, credit)
+      return if credit.nil? && payout.credit_settled_at.nil?
+      return if credit && credit.company_id == @run.company_id && credit.amount_minor == payout.amount_minor
+
+      raise Payroll::Workflow::Conflict, "The original bank credit needs review before confirming the return"
+    end
+
+    def settlement_records(payout, credit)
+      original = { company_id: @run.company_id, payroll_run_id: @run.id, employment_id: payout.employment_id,
+                   payroll_revision_id: payout.payroll_revision_id }
+      expenses = PayrollExpenseReservation.where(original).order(:id).includes(:expense).map do |claim|
+        claim.slice("id", "expense_id", "amount_minor", "settled_at", "released_at").merge("paid_at" => claim.expense.paid_at)
+      end
+      pto = PayrollPtoRecovery.heads.where(original).order(:id).map do |entry|
+        entry.slice("id", "previous_recovery_id", "payroll_pto_entry_id", "kind", "amount_minor")
+      end
+      invoice = PayrollConsultantInvoice.find_by(company_id: @run.company_id, payroll_run_id: @run.id,
+        employment_id: payout.employment_id, payroll_razorpay_payout_id: payout.id)
+      {
+        "credit" => credit&.slice("id", "amount_minor", "credited_on"),
+        "expenses" => expenses,
+        "pto" => pto,
+        "invoice" => invoice&.slice("id", "payroll_revision_id", "pdf_blob_id", "original_blob_id")
+      }
+    end
+
+    def bank_return_statement_ids(payout, records)
+      return [] unless payout.razorpay_payout_id.present? && payout.submitted_at.present?
+
+      identity = capture_identity!(payout, @run.current_revision&.digest)
+      records.filter_map { |statement| statement.id.to_s if matches_reversal?(statement, identity) }
+    rescue Payroll::Workflow::Conflict
+      []
+    end
+
+    def matches_reversal?(statement, identity)
+      statement.kind == "bank_statement" &&
+        statement.details.fetch("payout").except("capture_revision_digest") == identity.except("capture_revision_digest")
+    end
+
+    def validate_bank_return!(payout, statement, identity, returned_on)
+      unless payout.payout_status == "reversed" && payout.razorpay_payout_id.present? && payout.submitted_at.present?
+        raise Payroll::Workflow::Conflict, "Bank return recording requires the original reversed payout"
+      end
+      unless matches_reversal?(statement, identity)
+        raise Payroll::Workflow::Conflict, "Choose a bank statement captured for this reversed payout"
+      end
+      if returned_on < payout.submitted_at.in_time_zone(@run.company.resolved_time_zone).to_date
+        raise Payroll::ConsultantReview::InvalidInput, "The bank return date must be on or after the original submission"
+      end
+    end
+
+    def record_return_entry!(payout, statement, actor, values)
+      attributes = values.except(:credited_on).merge(returned_on: values.fetch(:credited_on), payroll_razorpay_recovery_document: statement)
+      returns = bank_returns_for(payout)
+      existing = returns.find_by(reference_digest: attributes.fetch(:reference_digest))
+      if existing
+        return existing if existing.amount_minor == attributes[:amount_minor] && existing.returned_on == attributes[:returned_on] &&
+          existing.payroll_razorpay_recovery_document_id == statement.id
+
+        raise Payroll::Workflow::Conflict, "This bank return reference conflicts with the recorded return"
+      end
+      if returns.sum(:amount_minor) + attributes.fetch(:amount_minor) > payout.amount_minor
+        raise Payroll::Workflow::Conflict, "Bank returns exceed the original payout principal"
+      end
+
+      returns.create!(**attributes, actor:, review_revision: @run.current_revision)
     end
 
     def capture_identity!(payout, expected_digest)

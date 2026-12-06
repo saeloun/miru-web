@@ -478,7 +478,10 @@ namespace :api, defaults: { format: "json" } do
         end
       end
       resources :razorpay_payouts, only: [:index], controller: "payroll_razorpay_payouts" do
-        resources :recovery_documents, only: [:index, :create, :show], controller: "payroll_razorpay_recovery_documents"
+        post :return_review, to: "payroll_razorpay_recovery_documents#confirm_full_return"
+        resources :recovery_documents, only: [:index, :create, :show], controller: "payroll_razorpay_recovery_documents" do
+          post :bank_return, on: :member, action: :record_bank_return
+        end
         collection do
           post :validate_account
         end

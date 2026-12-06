@@ -120,4 +120,109 @@ RSpec.describe Payroll::RazorpayRecoveryEvidence do
     expect(PayrollRazorpayRecoveryDocument.count).to be_zero
     expect(blob.service.exist?(blob.key)).to be(false)
   end
+
+  context "when Accounts records a posted bank return" do
+    before { payout.update!(payout_status: "reversed", settled_at: 30.minutes.ago) }
+
+    let(:statement) { capture }
+
+    def record_return(**options)
+      service.record_bank_return!(**{ actor: accounts, payout_id: payout.id, document_id: statement.id, expected_digest: revision.digest,
+        amount: "100.25", returned_on: Date.current.iso8601, reference: "Synthetic Bank Return 1" }.merge(options))
+    end
+
+    it "records partial principal once and leaves the original payout, PTO, and replacement hold intact" do
+      original = payout.attributes
+      reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+
+      entry = record_return
+      expect(entry).to have_attributes(company:, payroll_razorpay_payout: payout, payroll_razorpay_recovery_document: statement,
+        review_revision: revision, actor: accounts, amount_minor: 10_025, returned_on: Date.current)
+      expect(record_return(reference: "syntheticbankreturn1")).to eq(entry)
+      expect(entry.attributes_before_type_cast["reference"]).not_to include("SYNTHETICBANKRETURN1")
+      expect(service.list(actor: accounts, payout_id: payout.id)).to include(
+        bank_return: { recorded_minor: 10_025, remaining_minor: payout.amount_minor - 10_025, statement_ids: [statement.id.to_s] })
+      expect(payout.reload.attributes).to eq(original)
+      expect(PayrollRazorpayPayout.bank_activity).to include(payout)
+      expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(reservation)
+    end
+
+    it "rejects stale revisions, a changed duplicate, and totals above the original principal" do
+      expect { record_return(expected_digest: "b" * 64) }.to raise_error(Payroll::Workflow::Conflict, /revision changed/)
+      first_entry = record_return
+      expect { record_return(amount: "100.26") }.to raise_error(Payroll::Workflow::Conflict, /return reference/)
+      whole_amount = format("%.2f", payout.amount_minor.to_d / 100)
+      expect do
+        record_return(amount: whole_amount, reference: "Synthetic Bank Return 2")
+      end.to raise_error(Payroll::Workflow::Conflict, /original payout principal/)
+      expect(PayrollRazorpayBankReturn.where(payroll_razorpay_payout: payout)).to contain_exactly(first_entry)
+    end
+
+    it "requires the assigned reviewer and a bank statement captured against the reversed payout" do
+      expect { record_return(actor: owner) }.to raise_error(Payroll::Workflow::NotAuthorized)
+      receipt = capture(kind: "provider_receipt", idempotency_key: "provider-receipt")
+      expect { record_return(document_id: receipt.id) }.to raise_error(Payroll::Workflow::Conflict, /bank statement/)
+      payout.update!(payout_status: "failed")
+      expect { record_return }.to raise_error(Payroll::Workflow::Conflict, /reversed payout/)
+    end
+
+    it "requires the retained bank statement bytes before recording a return" do
+      blob = statement.blob
+      blob.service.delete(blob.key)
+
+      expect do
+        expect { record_return }.to raise_error(Payroll::Workflow::Conflict, /Private evidence changed or is unavailable/)
+      end.not_to change(PayrollRazorpayBankReturn, :count)
+    end
+
+    it "keeps a fully recorded return held and enforces the ledger at the database boundary" do
+      partial = record_return
+      remaining = payout.amount_minor - partial.amount_minor
+      existing = record_return(amount: format("%.2f", remaining.to_d / 100), reference: "Synthetic Bank Return 2")
+      expect(service.list(actor: accounts, payout_id: payout.id)).to include(
+        bank_return: { recorded_minor: payout.amount_minor, remaining_minor: 0, statement_ids: [statement.id.to_s] })
+      expect(payout.reload.released_at).to be_nil
+      expect(PayrollRazorpayPayout.bank_activity).to include(payout)
+
+      attributes = existing.attributes.except("id").merge("reference_digest" => "c" * 64)
+      expect do
+        PayrollRazorpayBankReturn.transaction(requires_new: true) do
+          PayrollRazorpayBankReturn.insert_all!([attributes])
+        end
+      end.to raise_error(ActiveRecord::StatementInvalid, /original payout principal/)
+      expect do
+        PayrollRazorpayBankReturn.transaction(requires_new: true) do
+          PayrollRazorpayBankReturn.insert_all!([attributes.merge("actor_id" => owner.id)])
+        end
+      end.to raise_error(ActiveRecord::StatementInvalid, /does not match the payout/)
+      expect do
+        PayrollRazorpayBankReturn.transaction(requires_new: true) do
+          PayrollRazorpayBankReturn.where(id: existing.id).delete_all
+        end
+      end.to raise_error(ActiveRecord::StatementInvalid, /returns are immutable/)
+      expect(PayrollRazorpayBankReturn.count).to eq(2)
+    end
+
+    it "requires retained statement bytes and rechecks the revision after statement verification" do
+      record_return(amount: format("%.2f", payout.amount_minor.to_d / 100))
+      blob = statement.blob
+      bytes = blob.download
+      blob.service.delete(blob.key)
+      confirm = -> {
+        service.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Verified bank return")
+      }
+      expect(&confirm).to raise_error(Payroll::Workflow::Conflict, /Private evidence changed or is unavailable/)
+
+      blob.upload_without_unfurling(StringIO.new(bytes))
+      allow(Payroll::BillingEvidence).to receive(:read_file!).and_wrap_original do |read, *arguments|
+        read.call(*arguments).tap do
+          workflow.revise!(actor: accounts, payload: revision.payroll_payload, expected_digest: revision.digest,
+            idempotency_key: "return-review-revision-advanced")
+        end
+      end
+      expect(&confirm).to raise_error(Payroll::Workflow::Conflict, /Payroll revision changed/)
+      expect(PayrollRazorpayReturnReview.count).to be_zero
+      expect(payout.reload.released_at).to be_nil
+    end
+  end
 end

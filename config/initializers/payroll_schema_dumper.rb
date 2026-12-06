@@ -34,6 +34,8 @@ module PayrollSchemaDumper
       dump_billing_identity_guards(stream)
       dump_consultant_invoice_guards(stream)
       dump_razorpay_recovery_guard(stream)
+      dump_razorpay_bank_return_guard(stream)
+      dump_razorpay_return_review_guard(stream)
       if @connection.table_exists?("payroll_remittance_documents")
         sql = @connection.select_value("SELECT pg_get_functiondef('validate_payroll_remittance_document()'::regprocedure)")
         stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
@@ -84,6 +86,32 @@ module PayrollSchemaDumper
         execute <<~SQL
           CREATE TRIGGER razorpay_recovery_document_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_recovery_documents
           FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_recovery_document();
+        SQL
+      RUBY
+    end
+
+    def dump_razorpay_bank_return_guard(stream)
+      return unless @connection.table_exists?("payroll_razorpay_bank_returns")
+
+      sql = @connection.select_value("SELECT pg_get_functiondef('public.protect_razorpay_bank_return()'::regprocedure)")
+      stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_bank_return_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_bank_returns
+          FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_bank_return();
+        SQL
+      RUBY
+    end
+
+    def dump_razorpay_return_review_guard(stream)
+      return unless @connection.table_exists?("payroll_razorpay_return_reviews")
+
+      sql = @connection.select_value("SELECT pg_get_functiondef('public.protect_razorpay_return_review()'::regprocedure)")
+      stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_return_review_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_return_reviews
+          FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_return_review();
         SQL
       RUBY
     end

@@ -100,6 +100,35 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
     expect(PayrollRazorpayRecoveryDocument.count).to eq(1)
   end
 
+  it "stores a bank return on its private statement and exposes only the recorded totals" do
+    payout.update!(payout_status: "reversed", settled_at: 30.minutes.ago)
+    sign_in accounts
+    upload_evidence
+    expect(response).to have_http_status(:created)
+    statement = PayrollRazorpayRecoveryDocument.sole
+    return_reference = "Synthetic return line"
+    body = { company_id: company.id, bank_return: { expected_digest: revision.digest, amount: "75.25",
+      returned_on: Date.current.iso8601, reference: return_reference } }
+
+    post "#{path}/#{statement.id}/bank_return", params: body
+
+    expect(response).to have_http_status(:created)
+    expect(response.parsed_body).to eq("bank_return" => { "id" => PayrollRazorpayBankReturn.sole.id.to_s, "amount_minor" => 7_525 })
+    expect(response.body).not_to include(return_reference, statement.blob.key)
+    expect(request.filtered_parameters["bank_return"]).to eq("[FILTERED]")
+    expect(response.headers["Cache-Control"]).to include("private", "no-store")
+    get path, params: { company_id: company.id }
+    expect(response.parsed_body.fetch("bank_return")).to eq("recorded_minor" => 7_525,
+      "remaining_minor" => payout.amount_minor - 7_525, "statement_ids" => [statement.id.to_s])
+
+    sign_in owner
+    expect do
+      post "#{path}/#{statement.id}/bank_return", params: body
+    end.not_to change(PayrollRazorpayBankReturn, :count)
+    expect(response).to have_http_status(:forbidden)
+    expect(PayrollRazorpayPayout.bank_activity).to include(payout)
+  end
+
   it "denies recording and reading to users outside the assigned Accounts role" do
     sign_in accounts
     upload_evidence
@@ -119,6 +148,66 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
       expect(response.body).not_to include(reference, "%PDF")
     end
     expect(PayrollRazorpayRecoveryDocument.count).to eq(1)
+  end
+
+  it "confirms the full return once, preserving the payout hold and keeping the review private" do
+    payout.update!(payout_status: "reversed", settled_at: 30.minutes.ago)
+    original = payout.attributes
+    pto = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:).attributes
+    sign_in accounts
+    upload_evidence
+    statement = PayrollRazorpayRecoveryDocument.sole
+    service = Payroll::RazorpayRecoveryEvidence.new(run)
+    return_attributes = { actor: accounts, payout_id: payout.id, document_id: statement.id,
+      expected_digest: revision.digest, returned_on: Date.current.iso8601 }
+    first = service.record_bank_return!(**return_attributes, amount: "75.25", reference: "Partial posted return")
+    review_path = "#{path.delete_suffix("/recovery_documents")}/return_review"
+    reason = "Synthetic reviewer verified both posted bank entries"
+    body = { company_id: company.id, return_review: { expected_digest: revision.digest, reason: } }
+
+    post review_path, params: body
+    expect(response).to have_http_status(:conflict)
+    expect(PayrollRazorpayReturnReview.count).to be_zero
+    get path
+    expect(response.parsed_body.fetch("can_confirm_full_return")).to be(false)
+
+    remainder = payout.amount_minor - first.amount_minor
+    service.record_bank_return!(**return_attributes, amount: format("%.2f", remainder.to_d / 100), reference: "Remaining posted return")
+    get path
+    expect(response.parsed_body.fetch("can_confirm_full_return")).to be(true)
+
+    sign_in owner
+    post review_path, params: body
+    expect(response).to have_http_status(:forbidden)
+    sign_in accounts
+    post review_path, params: body.deep_merge(return_review: { expected_digest: "f" * 64 })
+    expect(response).to have_http_status(:conflict)
+    expect(PayrollRazorpayReturnReview.count).to be_zero
+
+    post review_path, params: body
+    expect(response).to have_http_status(:created)
+    review = PayrollRazorpayReturnReview.sole
+    expect(response.parsed_body).to eq("return_review" => { "id" => review.id.to_s })
+    expect(response.headers["Cache-Control"]).to include("private", "no-store")
+    expect(request.filtered_parameters["return_review"]).to eq("[FILTERED]")
+    expect(review.attributes_before_type_cast["reason"]).not_to include(reason)
+    expect(review.details.fetch("return_entries").pluck("id")).to eq([first.id, PayrollRazorpayBankReturn.last.id])
+    expect(review.details.fetch("pto").sole.fetch("id")).to eq(pto.fetch("id"))
+    expect do
+      PayrollRazorpayReturnReview.transaction(requires_new: true) { PayrollRazorpayReturnReview.where(id: review.id).delete_all }
+    end.to raise_error(ActiveRecord::StatementInvalid, /return reviews are immutable/)
+
+    expect { post review_path, params: body }.not_to change(PayrollRazorpayReturnReview, :count)
+    expect(response.parsed_body).to eq("return_review" => { "id" => review.id.to_s })
+    post review_path, params: body.deep_merge(return_review: { reason: "Different review" })
+    expect(response).to have_http_status(:conflict)
+    get path
+    expect(response.parsed_body).to include("can_confirm_full_return" => false, "return_review" => { "id" => review.id.to_s })
+    expect(response.body).not_to include(reason, statement.blob.key)
+    expect(payout.reload.attributes).to eq(original)
+    expect(PayrollRazorpayPayout.bank_activity).to include(payout)
+    expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:).attributes).to eq(pto)
+    expect(a_request(:any, /mercury|razorpay/)).not_to have_been_made
   end
 
   it "checks route ownership and the current workspace for both commands" do

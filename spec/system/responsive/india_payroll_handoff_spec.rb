@@ -152,11 +152,15 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     page.driver.resize(390, 1000)
     with_forgery_protection do
       visit "/payroll/#{run.id}"
+      expect(page).to have_css("[aria-label='RazorpayX salary']")
+      expect(page).to have_no_text("Loading Mercury payments…")
       within("[aria-label='RazorpayX salary']") do
         expect(page).to have_css("[role='alert']", text: "Temporary payout list failure")
         click_button "Retry loading payouts"
         expect(page).to have_text("••••9012")
-        click_button "Check account"
+        check_button = find_button("Check account", exact: true)
+        page.scroll_to(check_button, align: :center)
+        find_button("Check account", exact: true, disabled: false, obscured: false).click
         expect(page).to have_text("••••0043")
         expect(page).to have_no_button("Retry loading payouts")
         screenshot("razorpay-revalidated-mobile")
@@ -177,11 +181,12 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     allow(ENV).to receive(:[]).with("MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT").and_return("live")
     provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
       settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    bank_holder = "Synthetic Legal Bank Holder"
     payout = PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: @revision, employment:,
       consultant_compensation: employment.consultant_compensations.find_by!(payment_source: "india"),
       prepared_by: owner, amount_minor: 6_300_025, bank_details_digest: synthetic_india_bank_digest, account_mask: "••••9012",
       idempotency_key: SecureRandom.uuid, source_context_digest: PayrollRazorpayPayout.source_digest(provider),
-      validation_status: "active", name_match: "matched", validated_fund_account_id: "fa_synthetic")
+      validation_status: "active", name_match: "review", validated_fund_account_id: "fa_synthetic", registered_name: bank_holder)
     interrupted = false
     allow_any_instance_of(Payroll::RazorpaySalary).to receive(:dispatch_payout!).and_wrap_original do |dispatch, *args, **kwargs|
       unless interrupted
@@ -208,31 +213,56 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     end
 
     sign_in owner
+    page.driver.resize(390, 1000)
+    confirmation = ["Send ₹63000.25 via RazorpayX?", "Consultant #{worker.full_name}",
+      "Bank registered name #{bank_holder}, account ••••9012"].join("\n")
     with_forgery_protection do
       visit "/payroll/#{run.id}"
       expect(page).to have_css("[data-testid='preparation-consultant-#{employment.id}']", wait: 35)
+      expect(page).to have_no_text("Loading Mercury payments…")
       within("[aria-label='RazorpayX salary']") do
+        expect(page).to have_button("Pay with RazorpayX", disabled: true)
+        click_button "Confirm registered name"
+        expect(page).to have_button("Pay with RazorpayX", disabled: false)
+        expect(payout.reload).to have_attributes(name_match: "matched", name_confirmed_by: owner)
+
         pay_button = find_button("Pay with RazorpayX", exact: true)
         page.scroll_to(pay_button, align: :center)
-        find_button("Pay with RazorpayX", exact: true, disabled: false, obscured: false).click
+        dismiss_confirm(confirmation) do
+          find_button("Pay with RazorpayX", exact: true, disabled: false, obscured: false).click
+        end
+        expect(razorpay_submit_requests(payout)).to be_empty
+        expect(payout.reload).to have_attributes(dispatch_payload_digest: nil, submitted_at: nil)
+
+        accept_confirm(confirmation) { click_button "Pay with RazorpayX" }
         expect(page).to have_text("Synthetic interruption before dispatch")
+        expect(razorpay_submit_requests(payout).length).to eq(1)
         expect(payout.reload).to have_attributes(dispatch_payload_digest: be_present, submitted_at: nil)
         expect(client).not_to have_received(:create_bank_payout)
 
-        click_button "Pay with RazorpayX"
+        accept_confirm(confirmation) { click_button "Pay with RazorpayX" }
         expect(page).to have_text("RazorpayX rejected the payout credentials. Update the API keys in Payment settings before trying again.")
         expect(payout.reload).to have_attributes(submitted_at: nil, failure_code: "razorpay_payout_authentication_declined")
         expect(client).to have_received(:create_bank_payout).once
         provider.update!(settings: provider.settings.merge("key_id" => "rzp_live_synthetic_rotated"))
 
-        click_button "Pay with RazorpayX"
+        accept_confirm(confirmation) { click_button "Pay with RazorpayX" }
         expect(page).to have_text("active · processing")
         expect(page).to have_button("Pay with RazorpayX", disabled: true)
+        expect(razorpay_submit_requests(payout).length).to eq(3)
       end
     end
 
     expect(client).to have_received(:create_bank_payout).twice
     expect(payout.reload).to have_attributes(razorpay_payout_id: "pout_synthetic", submitted_at: be_present)
+  end
+
+  def razorpay_submit_requests(payout)
+    path = "/api/v1/payroll_runs/#{run.id}/razorpay_payouts/#{payout.id}/submit"
+    page.driver.network_traffic(:all).select do |exchange|
+      request = exchange.request
+      request&.method == "POST" && URI.parse(request.url).path == path
+    end
   end
 
   def expect_provider_change_to_be_blocked(provider, payout)
@@ -339,7 +369,7 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
           expect(page).to have_button("Check account", disabled: false)
           click_button "Check account"
           expect(page).to have_text("active · unsent")
-          click_button "Pay with RazorpayX"
+          accept_confirm(/Send .* via RazorpayX/) { click_button "Pay with RazorpayX" }
           expect(page).to have_text("active · processing")
         end
       end
