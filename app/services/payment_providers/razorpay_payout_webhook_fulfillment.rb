@@ -90,18 +90,18 @@ module PaymentProviders
 
         salary_payout.payroll_run.with_lock do
           salary_payout.lock!
-          unless salary_identity_matches?
+          status = salary_status
+          unless salary_identity_matches?(status)
             return fail_with("Razorpay salary payout does not match the approved payment")
           end
-          status = salary_status
           salary_payout.observe_provider_status!(external_id: payout_entity["id"], status:,
             failure_code: status == "failed" ? failure_reason.to_s.first(200).presence : nil)
         end
         true
       end
 
-      def salary_identity_matches?
-        salary_payout.source_matches?(salary_provider) &&
+      def salary_identity_matches?(status)
+        salary_source_matches?(status) &&
           salary_payout.provider_reference == payout_entity["reference_id"] &&
           salary_payout.validated_fund_account_id.present? &&
           salary_payout.validated_fund_account_id == payout_entity["fund_account_id"] &&
@@ -109,6 +109,12 @@ module PaymentProviders
           payout_entity["mode"] == "NEFT" && payout_entity["purpose"] == "salary" &&
           (salary_payout.razorpay_payout_id == payout_entity["id"] ||
             (salary_payout.razorpay_payout_id.nil? && salary_payout.submission_unknown?))
+      end
+
+      def salary_source_matches?(status)
+        salary_payout.source_matches?(salary_provider) ||
+          (status == "reversed" && salary_payout.payout_status.in?(%w[processed reversed]) &&
+            salary_payout.razorpay_payout_id.present? && salary_payout.razorpay_payout_id == payout_entity["id"])
       end
 
       def salary_provider
@@ -124,10 +130,11 @@ module PaymentProviders
       end
 
       def salary_status
+        return "rejected" if event == "payout.rejected"
+
         mapped = STATUS_BY_EVENT.fetch(event) || status_from_payload
         value = mapped.to_s
         value = "processing" if value == "initiated"
-        value = "failed" if value == "rejected"
         value if PayrollRazorpayPayout::PAYOUT_STATUSES.include?(value)
       end
 

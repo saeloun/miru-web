@@ -183,6 +183,8 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
       source_context_digest: PayrollRazorpayPayout.source_digest(provider), validation_status: "active", name_match: "matched",
       payout_status: "processed")
     reference = "SYNTHETIC-NEFT-CREDIT-001"
+    reservation = PayrollExpenseReservation.active.find_by!(expense: claim)
+    reservation.update!(released_at: Time.current)
 
     sign_in owner
     with_forgery_protection do
@@ -202,6 +204,14 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
         fill_in "Actual INR credit", with: "63000.25"
         fill_in "Credit date", with: "2026-12-05"
         fill_in "Bank transaction reference", with: reference
+        click_button "Record confirmed credit"
+        expect(page).to have_css("[role='status']", text: "Bank credit recorded")
+        expect(page).to have_field("Actual INR credit", with: "63000.25")
+        expect(page).to have_field("Credit date", with: "2026-12-05")
+        expect(page).to have_field("Bank transaction reference", with: reference)
+        expect(claim.reload).to be_approved
+
+        reservation.update!(released_at: nil)
         click_button "Record confirmed credit"
         expect(page).to have_css("[role='status']", text: "Beneficiary credit confirmed and payroll items settled.")
         expect(page).to have_no_text(reference)

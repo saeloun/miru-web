@@ -3,7 +3,8 @@
 class PayrollRazorpayPayout < ApplicationRecord
   VALIDATION_STATUSES = %w[pending active invalid failed].freeze
   NAME_MATCHES = %w[pending matched review].freeze
-  PAYOUT_STATUSES = %w[unsent queued pending processing processed failed reversed cancelled].freeze
+  PAYOUT_STATUSES = %w[unsent queued pending processing processed failed rejected reversed cancelled].freeze
+  NO_TRANSFER_STATUSES = %w[cancelled rejected].freeze
   ACTIVE_STATUS_RANK = { "pending" => 0, "queued" => 1, "processing" => 2, "processed" => 3 }.freeze
 
   belongs_to :company
@@ -28,9 +29,11 @@ class PayrollRazorpayPayout < ApplicationRecord
 
   scope :open, -> { where(released_at: nil) }
   scope :bank_activity, -> {
-    where.not(payout_status: %w[unsent cancelled reversed])
+    where.not(payout_status: %w[unsent] + NO_TRANSFER_STATUSES)
       .or(where(payout_status: "unsent").where.not(submitted_at: nil))
-      .or(where(payout_status: %w[cancelled reversed]).where.not(settled_at: nil)).open
+      .or(where.not(settled_at: nil))
+      .or(where.not(credit_settled_at: nil))
+      .or(where(id: PayrollIndiaCredit.where.not(payroll_razorpay_payout_id: nil).select(:payroll_razorpay_payout_id))).open
   }
   after_update_commit :enqueue_consultant_invoice,
     if: -> { saved_change_to_credit_settled_at? && credit_settled_at_before_last_save.nil? && credit_settled_at.present? }
@@ -58,7 +61,7 @@ class PayrollRazorpayPayout < ApplicationRecord
   end
 
   def retryable?
-    payout_status.in?(%w[cancelled reversed]) && settled_at.nil?
+    payout_status.in?(NO_TRANSFER_STATUSES) && !transfer_evidence?
   end
 
   def sent?
@@ -66,7 +69,7 @@ class PayrollRazorpayPayout < ApplicationRecord
   end
 
   def bank_credit_status
-    return "reversed_review" if payout_status == "reversed" && settled_at.present?
+    return "reversed_review" if payout_status == "reversed"
     return unless payout_status == "processed"
     return "confirmed" if credit_settled_at.present?
 
@@ -89,8 +92,9 @@ class PayrollRazorpayPayout < ApplicationRecord
 
   def provider_transition_allowed?(next_status)
     return false unless PAYOUT_STATUSES.include?(next_status) && !next_status.in?(["unsent", payout_status])
-    return false if payout_status.in?(%w[cancelled reversed])
+    return false if payout_status.in?(%w[cancelled rejected reversed])
     return next_status == "reversed" if payout_status.in?(%w[failed processed])
+    return false if next_status == "rejected" && (payout_status == "processing" || transfer_evidence?)
 
     current_rank = ACTIVE_STATUS_RANK[payout_status]
     next_rank = ACTIVE_STATUS_RANK[next_status]
@@ -98,6 +102,10 @@ class PayrollRazorpayPayout < ApplicationRecord
   end
 
   private
+
+    def transfer_evidence?
+      settled_at.present? || credit_settled_at.present? || (persisted? && PayrollIndiaCredit.exists?(payroll_razorpay_payout_id: id))
+    end
 
     def enqueue_consultant_invoice
       PayrollConsultantInvoiceIssueJob.enqueue_safely(payroll_run_id, employment_id)

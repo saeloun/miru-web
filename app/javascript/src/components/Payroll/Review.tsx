@@ -652,7 +652,11 @@ const Review = () => {
             />
           )}
           <MercuryPaymentsPanel companyId={companyId} runId={run.id} />
-          <RazorpaySalaryPanel companyId={companyId} runId={run.id} />
+          <RazorpaySalaryPanel
+            key={`${companyId}:${run.id}`}
+            companyId={companyId}
+            runId={run.id}
+          />
           <IndiaHandoffsPanel
             key={`${companyId}:${run.id}:${run.status}:${run.revision?.digest}`}
             companyId={companyId}

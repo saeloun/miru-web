@@ -89,6 +89,19 @@ RSpec.describe Payroll::RazorpaySalary do
     expect(payout.validation_id).to eq("fav_synthetic")
   end
 
+  it "does not match a pending validation against an edited bank profile" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation(nil, status: "created"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    employment.employee_record.update!(private_details: bank_details.merge("bank_account_name" => "Changed Consultant"))
+    allow(client).to receive(:fetch_bank_validation).with("fav_synthetic").and_return(validation("Changed Consultant"))
+
+    expect do
+      service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("bank_details_changed") }
+    expect(payout.reload).to have_attributes(validation_status: "pending", name_match: "pending")
+  end
+
   it "cannot confirm an active validation without a registered name" do
     revision = approve_revision
     allow(client).to receive(:validate_bank_account).and_return(validation(nil))
@@ -306,7 +319,7 @@ RSpec.describe Payroll::RazorpaySalary do
     end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpayx_not_configured") }
   end
 
-  it "keeps a failed payout protected until reversal and replaces a pre-credit reversal with a new idempotency key" do
+  it "keeps a failed payout protected even if a reversal arrives before a processed observation" do
     revision = approve_revision
     allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
     payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
@@ -318,6 +331,21 @@ RSpec.describe Payroll::RazorpaySalary do
       .and_return(payout_response(payout, id: "pout_failed", status: "reversed"))
     service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
 
+    expect(payout.reload).not_to be_retryable
+    expect(PayrollRazorpayPayout.bank_activity).to exist(id: payout.id)
+    expect(service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)).to eq(payout)
+  end
+
+  it "replaces a definitively rejected pending approval with a fresh idempotency key" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    payout.update!(payout_status: "pending", razorpay_payout_id: "pout_rejected")
+    allow(client).to receive(:fetch_bank_payout).with("pout_rejected")
+      .and_return(payout_response(payout, id: "pout_rejected", status: "rejected"))
+    service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+
+    expect(payout.reload.payout_status).to eq("rejected")
     replacement = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
 
     expect(payout.reload.released_at).to be_present

@@ -114,7 +114,7 @@ RSpec.describe Payroll::RazorpayCredit do
   context "with a reserved unpaid absence" do
     let(:unpaid_hours) { "8" }
 
-    it "records the full-credit PTO recovery and opens review on a signed reversal without releasing the payout" do
+    it "records the full-credit PTO recovery and accepts a signed reversal after a funding account change" do
       payout
       reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, kind: "reserved")
       saved_credit = record
@@ -123,6 +123,8 @@ RSpec.describe Payroll::RazorpayCredit do
                  fund_account_id: payout.validated_fund_account_id, currency: "INR", mode: "NEFT", purpose: "salary" }
       payload = JSON.generate(event: "payout.reversed", payload: { payout: { entity: } })
       signature = OpenSSL::HMAC.hexdigest("SHA256", provider.webhook_secret, payload)
+      provider.update!(settings: provider.settings.merge("payout_account_number" => "2323230003049620"))
+      expect(payout.source_matches?(provider)).to be(false)
 
       2.times do
         expect(PaymentProviders::RazorpayPayoutWebhookFulfillment.new(payload:, signature:).process).to be(true)

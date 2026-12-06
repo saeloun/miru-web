@@ -181,6 +181,16 @@ RSpec.describe PaymentProviders::RazorpayPayoutWebhookFulfillment do
       expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
     end
 
+    it "preserves the definitive rejection of a pending salary approval" do
+      salary.payout_status = "pending"
+      salary_payload["event"] = "payout.rejected"
+      salary_payload.dig("payload", "payout", "entity")["status"] = "rejected"
+      expect(salary).to receive(:update!).with(hash_including(payout_status: "rejected"))
+
+      body = salary_payload.to_json
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+    end
+
     it "rejects a signed event that identifies a different approved amount" do
       salary_payload.dig("payload", "payout", "entity")["amount"] = 9000
       expect(salary).not_to receive(:update!)

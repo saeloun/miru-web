@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_130700) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -114,7 +114,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.datetime "updated_at", null: false
     t.index ["company_id"], name: "index_agreement_templates_on_company_id"
     t.index ["created_by_id"], name: "index_agreement_templates_on_created_by_id"
-    t.check_constraint "kind::text = ANY (ARRAY['client'::character varying, 'consultant'::character varying]::text[])", name: "agreement_templates_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['client'::character varying::text, 'consultant'::character varying::text])", name: "agreement_templates_kind"
   end
 
   create_table "agreements", force: :cascade do |t|
@@ -414,7 +414,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["previous_review_id"], name: "index_consultant_billing_reviews_on_previous_review_id", unique: true
     t.index ["submission_id"], name: "billing_review_one_root", unique: true, where: "(previous_review_id IS NULL)"
     t.index ["submission_id"], name: "index_consultant_billing_reviews_on_submission_id"
-    t.check_constraint "id > 0 AND (decision::text = ANY (ARRAY['approved'::character varying, 'needs_information'::character varying, 'rejected'::character varying]::text[])) AND command_digest::text ~ '^[0-9a-f]{64}$'::text AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128 AND (decision::text <> 'approved'::text OR manual_tax_reviewed)", name: "billing_review_values"
+    t.check_constraint "id > 0 AND (decision::text = ANY (ARRAY['approved'::character varying::text, 'needs_information'::character varying::text, 'rejected'::character varying::text])) AND command_digest::text ~ '^[0-9a-f]{64}$'::text AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128 AND (decision::text <> 'approved'::text OR manual_tax_reviewed)", name: "billing_review_values"
   end
 
   create_table "consultant_billing_submissions", force: :cascade do |t|
@@ -479,7 +479,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["employment_id"], name: "index_consultant_invoice_authorizations_on_employment_id"
     t.index ["employment_id"], name: "invoice_authorization_one_root", unique: true, where: "(previous_event_id IS NULL)"
     t.index ["previous_event_id"], name: "index_consultant_invoice_authorizations_on_previous_event_id", unique: true
-    t.check_constraint "id > 0 AND (action::text = ANY (ARRAY['grant'::character varying, 'withdraw'::character varying]::text[])) AND length(statement_version::text) >= 1 AND length(statement_version::text) <= 128 AND length(statement_text) >= 1 AND length(statement_text) <= 4000 AND statement_digest::text ~ '^[0-9a-f]{64}$'::text AND command_digest::text ~ '^[0-9a-f]{64}$'::text AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128", name: "invoice_authorization_event_values"
+    t.check_constraint "id > 0 AND (action::text = ANY (ARRAY['grant'::character varying::text, 'withdraw'::character varying::text])) AND length(statement_version::text) >= 1 AND length(statement_version::text) <= 128 AND length(statement_text) >= 1 AND length(statement_text) <= 4000 AND statement_digest::text ~ '^[0-9a-f]{64}$'::text AND command_digest::text ~ '^[0-9a-f]{64}$'::text AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128", name: "invoice_authorization_event_values"
   end
 
   create_table "consultant_pto_policies", force: :cascade do |t|
@@ -807,7 +807,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["hiring_candidate_id", "received_at", "id"], name: "index_hiring_applications_for_candidate"
     t.index ["owner_employment_id"], name: "index_hiring_applications_on_owner_employment_id"
     t.check_constraint "source::text = 'manual'::text AND email_key IS NULL OR source::text = 'email'::text AND email_key::text ~ '^[a-f0-9]{64}$'::text", name: "hiring_application_supported_source"
-    t.check_constraint "stage::text = ANY (ARRAY['received'::character varying, 'information_pending'::character varying, 'screening'::character varying, 'shortlisted'::character varying, 'assignment_assigned'::character varying, 'assignment_review'::character varying, 'interview'::character varying, 'final_decision'::character varying, 'offer'::character varying, 'hired'::character varying, 'on_hold'::character varying, 'rejection_pending'::character varying, 'rejected'::character varying, 'withdrawn'::character varying, 'no_show'::character varying]::text[])", name: "hiring_application_stage"
+    t.check_constraint "stage::text = ANY (ARRAY['received'::character varying::text, 'information_pending'::character varying::text, 'screening'::character varying::text, 'shortlisted'::character varying::text, 'assignment_assigned'::character varying::text, 'assignment_review'::character varying::text, 'interview'::character varying::text, 'final_decision'::character varying::text, 'offer'::character varying::text, 'hired'::character varying::text, 'on_hold'::character varying::text, 'rejection_pending'::character varying::text, 'rejected'::character varying::text, 'withdrawn'::character varying::text, 'no_show'::character varying::text])", name: "hiring_application_stage"
   end
 
   create_table "hiring_assignment_events", force: :cascade do |t|
@@ -876,7 +876,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.datetime "updated_at", null: false
     t.index ["company_id", "id"], name: "index_hiring_assignment_templates_on_company_id_and_id", unique: true
     t.index ["company_id", "title", "id"], name: "index_hiring_assignment_templates_for_library"
-    t.check_constraint "status::text = ANY (ARRAY['draft'::character varying, 'approved'::character varying, 'archived'::character varying]::text[])", name: "hiring_assignment_template_status"
+    t.check_constraint "status::text = ANY (ARRAY['draft'::character varying::text, 'approved'::character varying::text, 'archived'::character varying::text])", name: "hiring_assignment_template_status"
   end
 
   create_table "hiring_assignments", force: :cascade do |t|
@@ -906,7 +906,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["issued_by_id"], name: "index_hiring_assignments_on_issued_by_id"
     t.index ["previous_assignment_id"], name: "index_hiring_assignments_on_previous_assignment_id"
     t.index ["reviewer_employment_id"], name: "index_hiring_assignments_on_reviewer_employment_id"
-    t.check_constraint "(status::text = ANY (ARRAY['issued'::character varying, 'submitted'::character varying, 'reviewed'::character varying]::text[])) AND ended_at IS NULL OR (status::text = ANY (ARRAY['completed'::character varying, 'cancelled'::character varying, 'superseded'::character varying]::text[])) AND ended_at IS NOT NULL", name: "hiring_assignment_status"
+    t.check_constraint "(status::text = ANY (ARRAY['issued'::character varying::text, 'submitted'::character varying::text, 'reviewed'::character varying::text])) AND ended_at IS NULL OR (status::text = ANY (ARRAY['completed'::character varying::text, 'cancelled'::character varying::text, 'superseded'::character varying::text])) AND ended_at IS NOT NULL", name: "hiring_assignment_status"
   end
 
   create_table "hiring_candidates", force: :cascade do |t|
@@ -1082,7 +1082,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.check_constraint "kind::text = 'acknowledgement'::text AND event_key::text = 'acknowledgement'::text OR (kind::text = ANY (ARRAY['interview_invitation'::character varying, 'interview_confirmation'::character varying, 'interview_reschedule'::character varying, 'interview_cancellation'::character varying]::text[])) AND event_key::text ~ '^booking:[1-9][0-9]{0,18}$'::text OR kind::text = 'interview_invitation'::text AND event_key::text ~ '^round:[1-9][0-9]{0,18}:[0-9]{1,10}$'::text OR (kind::text = ANY (ARRAY['feedback_prompt'::character varying, 'feedback_overdue'::character varying, 'feedback_received'::character varying]::text[])) AND event_key::text ~ '^feedback:[1-9][0-9]{0,18}$'::text OR (kind::text = ANY (ARRAY['rejection'::character varying, 'hold_follow_up'::character varying]::text[])) AND event_key::text ~ '^decision:[1-9][0-9]{0,18}$'::text OR kind::text = 'offer'::text AND event_key::text ~ '^offer:[1-9][0-9]{0,18}$'::text OR kind::text = 'assignment'::text AND event_key::text ~ '^assignment:[1-9][0-9]{0,18}$'::text", name: "hiring_message_event"
     t.check_constraint "kind::text = ANY (ARRAY['acknowledgement'::character varying, 'interview_invitation'::character varying, 'interview_confirmation'::character varying, 'interview_reschedule'::character varying, 'interview_cancellation'::character varying, 'feedback_prompt'::character varying, 'feedback_overdue'::character varying, 'feedback_received'::character varying, 'rejection'::character varying, 'hold_follow_up'::character varying, 'offer'::character varying, 'assignment'::character varying]::text[])", name: "hiring_message_kind"
     t.check_constraint "original_message_id IS NULL AND attempt_number = 1 OR original_message_id IS NOT NULL AND original_message_id <> id AND attempt_number > 1", name: "hiring_message_attempt"
-    t.check_constraint "resolution IS NULL AND resolved_at IS NULL AND resolved_by_id IS NULL AND resolution_details IS NULL OR resolution IS NOT NULL AND (resolution::text = ANY (ARRAY['accepted'::character varying, 'not_accepted'::character varying]::text[])) AND resolved_at IS NOT NULL AND resolution_details IS NOT NULL", name: "hiring_message_resolution"
+    t.check_constraint "resolution IS NULL AND resolved_at IS NULL AND resolved_by_id IS NULL AND resolution_details IS NULL OR resolution IS NOT NULL AND (resolution::text = ANY (ARRAY['accepted'::character varying::text, 'not_accepted'::character varying::text])) AND resolved_at IS NOT NULL AND resolution_details IS NOT NULL", name: "hiring_message_resolution"
     t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'failed'::character varying::text, 'uncertain'::character varying::text])", name: "hiring_message_state"
   end
 
@@ -1113,7 +1113,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.bigint "employment_id"
     t.index ["access_token"], name: "index_hiring_offers_on_access_token", unique: true
     t.index ["company_id", "hiring_application_id", "id"], name: "index_hiring_offers_for_history"
-    t.index ["company_id", "hiring_application_id"], name: "index_hiring_offers_one_active", unique: true, where: "((state)::text = ANY (ARRAY[('preparing'::character varying)::text, ('sent'::character varying)::text, ('accepted'::character varying)::text]))"
+    t.index ["company_id", "hiring_application_id"], name: "index_hiring_offers_one_active", unique: true, where: "((state)::text = ANY ((ARRAY['preparing'::character varying, 'sent'::character varying, 'accepted'::character varying])::text[]))"
     t.index ["company_id", "id"], name: "index_hiring_offers_on_company_id_and_id", unique: true
     t.index ["company_id", "request_key"], name: "index_hiring_offers_on_company_id_and_request_key", unique: true
     t.index ["created_by_id"], name: "index_hiring_offers_on_created_by_id"
@@ -1188,7 +1188,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["company_id", "id"], name: "index_hiring_roles_on_company_id_and_id", unique: true
-    t.check_constraint "status::text = ANY (ARRAY['open'::character varying, 'closed'::character varying]::text[])", name: "hiring_role_status"
+    t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'closed'::character varying::text])", name: "hiring_role_status"
   end
 
   create_table "hiring_screenings", force: :cascade do |t|
@@ -1570,7 +1570,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["event_id", "recipient_id"], name: "bank_change_notice_delivery_identity", unique: true
     t.index ["recipient_id"], name: "index_payroll_bank_change_notices_on_recipient_id"
     t.index ["state", "id"], name: "index_payroll_bank_change_notices_on_state_and_id"
-    t.check_constraint "(state::text = ANY (ARRAY['queued'::character varying, 'sending'::character varying, 'sent'::character varying, 'uncertain'::character varying, 'skipped'::character varying]::text[])) AND ((state::text <> ALL (ARRAY['sending'::character varying, 'sent'::character varying, 'uncertain'::character varying]::text[])) OR attempted_at IS NOT NULL) AND (state::text <> 'sent'::text OR sent_at IS NOT NULL)", name: "bank_change_notice_states"
+    t.check_constraint "(state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'uncertain'::character varying::text, 'skipped'::character varying::text])) AND ((state::text <> ALL (ARRAY['sending'::character varying::text, 'sent'::character varying::text, 'uncertain'::character varying::text])) OR attempted_at IS NOT NULL) AND (state::text <> 'sent'::text OR sent_at IS NOT NULL)", name: "bank_change_notice_states"
   end
 
   create_table "payroll_consultant_invoice_deliveries", force: :cascade do |t|
@@ -1937,13 +1937,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.datetime "updated_at", null: false
     t.index ["company_id"], name: "index_payroll_profile_completion_requests_on_company_id"
     t.index ["employment_id"], name: "index_payroll_profile_completion_requests_on_employment_id"
-    t.index ["payroll_run_id", "employment_id", "source_digest"], name: "profile_completion_delivery_identity", unique: true, where: "((state)::text <> ALL ((ARRAY['skipped'::character varying, 'failed'::character varying])::text[]))"
+    t.index ["payroll_run_id", "employment_id", "source_digest"], name: "profile_completion_delivery_identity", unique: true, where: "((state)::text <> ALL (ARRAY[('skipped'::character varying)::text, ('failed'::character varying)::text]))"
     t.index ["payroll_run_id", "requested_by_id", "idempotency_key"], name: "profile_completion_command_identity", unique: true
     t.index ["payroll_run_id"], name: "index_payroll_profile_completion_requests_on_payroll_run_id"
     t.index ["recipient_id"], name: "index_payroll_profile_completion_requests_on_recipient_id"
     t.index ["requested_by_id"], name: "index_payroll_profile_completion_requests_on_requested_by_id"
     t.index ["state", "id"], name: "index_payroll_profile_completion_requests_on_state_and_id"
-    t.check_constraint "(state::text = ANY (ARRAY['queued'::character varying, 'sending'::character varying, 'sent'::character varying, 'uncertain'::character varying, 'skipped'::character varying, 'failed'::character varying]::text[])) AND ((state::text <> ALL (ARRAY['sending'::character varying, 'sent'::character varying, 'uncertain'::character varying]::text[])) OR attempted_at IS NOT NULL) AND (state::text <> 'sent'::text OR sent_at IS NOT NULL)", name: "profile_completion_delivery_states"
+    t.check_constraint "(state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'uncertain'::character varying::text, 'skipped'::character varying::text, 'failed'::character varying::text])) AND ((state::text <> ALL (ARRAY['sending'::character varying::text, 'sent'::character varying::text, 'uncertain'::character varying::text])) OR attempted_at IS NOT NULL) AND (state::text <> 'sent'::text OR sent_at IS NOT NULL)", name: "profile_completion_delivery_states"
     t.check_constraint "idempotency_key::text ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'::text AND source_digest::text ~ '^[0-9a-f]{64}$'::text AND command_digest::text ~ '^[0-9a-f]{64}$'::text", name: "profile_completion_command_format"
     t.check_constraint "jsonb_typeof(categories) = 'array'::text AND jsonb_array_length(categories) >= 1 AND jsonb_array_length(categories) <= 2 AND categories <@ '[\"bank_details\", \"billing_identity\"]'::jsonb", name: "profile_completion_categories"
   end
@@ -1996,7 +1996,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["origin_entry_id", "origin_component"], name: "pto_obligation_one_review_root", unique: true, where: "((origin_entry_id IS NOT NULL) AND (previous_entry_id IS NULL))"
     t.index ["origin_entry_id"], name: "index_payroll_pto_entries_on_origin_entry_id"
     t.index ["previous_entry_id"], name: "index_payroll_pto_entries_on_previous_entry_id", unique: true
-    t.check_constraint "minutes >= 0::numeric AND debt_minutes >= 0::numeric AND debt_minutes <= minutes AND cash_amount_minor >= 0 AND ((kind::text = ANY (ARRAY['paid'::character varying, 'advance'::character varying, 'review_advance'::character varying]::text[])) AND balance_delta_minutes = (- minutes) OR kind::text = 'allocation'::text AND balance_delta_minutes >= (- minutes) AND balance_delta_minutes <= 0::numeric OR kind::text = 'accrual'::text AND balance_delta_minutes = minutes OR (kind::text = ANY (ARRAY['unpaid'::character varying, 'defer'::character varying, 'waive'::character varying, 'correction'::character varying, 'opening'::character varying, 'review_defer'::character varying, 'review_correction'::character varying]::text[])) AND balance_delta_minutes = 0::numeric OR (kind::text = ANY (ARRAY['review_unpaid'::character varying, 'review_waive'::character varying]::text[])) AND balance_delta_minutes >= 0::numeric AND balance_delta_minutes <= minutes) AND (kind::text = 'review_unpaid'::text OR cash_amount_minor = 0) AND (kind::text ~~ 'review_%'::text AND origin_entry_id IS NOT NULL AND (origin_component::text = ANY (ARRAY['opening'::character varying, 'advance'::character varying, 'defer'::character varying, 'correction'::character varying]::text[])) OR kind::text !~~ 'review_%'::text AND origin_entry_id IS NULL)", name: "pto_entry_accounting_sign"
+    t.check_constraint "minutes >= 0::numeric AND debt_minutes >= 0::numeric AND debt_minutes <= minutes AND cash_amount_minor >= 0 AND ((kind::text = ANY (ARRAY['paid'::character varying::text, 'advance'::character varying::text, 'review_advance'::character varying::text])) AND balance_delta_minutes = (- minutes) OR kind::text = 'allocation'::text AND balance_delta_minutes >= (- minutes) AND balance_delta_minutes <= 0::numeric OR kind::text = 'accrual'::text AND balance_delta_minutes = minutes OR (kind::text = ANY (ARRAY['unpaid'::character varying::text, 'defer'::character varying::text, 'waive'::character varying::text, 'correction'::character varying::text, 'opening'::character varying::text, 'review_defer'::character varying::text, 'review_correction'::character varying::text])) AND balance_delta_minutes = 0::numeric OR (kind::text = ANY (ARRAY['review_unpaid'::character varying::text, 'review_waive'::character varying::text])) AND balance_delta_minutes >= 0::numeric AND balance_delta_minutes <= minutes) AND (kind::text = 'review_unpaid'::text OR cash_amount_minor = 0) AND (kind::text ~~ 'review_%'::text AND origin_entry_id IS NOT NULL AND (origin_component::text = ANY (ARRAY['opening'::character varying::text, 'advance'::character varying::text, 'defer'::character varying::text, 'correction'::character varying::text])) OR kind::text !~~ 'review_%'::text AND origin_entry_id IS NULL)", name: "pto_entry_accounting_sign"
   end
 
   create_table "payroll_pto_notifications", force: :cascade do |t|
@@ -2014,7 +2014,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["employment_id", "recipient_id", "kind", "source_digest"], name: "pto_notification_delivery_identity", unique: true
     t.index ["employment_id"], name: "index_payroll_pto_notifications_on_employment_id"
     t.index ["recipient_id"], name: "index_payroll_pto_notifications_on_recipient_id"
-    t.check_constraint "(state::text = ANY (ARRAY['queued'::character varying, 'sending'::character varying, 'sent'::character varying, 'uncertain'::character varying]::text[])) AND (kind::text = ANY (ARRAY['threshold'::character varying, 'correction'::character varying, 'year_end'::character varying, 'exit'::character varying]::text[]))", name: "pto_notification_states"
+    t.check_constraint "(state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'uncertain'::character varying::text])) AND (kind::text = ANY (ARRAY['threshold'::character varying::text, 'correction'::character varying::text, 'year_end'::character varying::text, 'exit'::character varying::text]))", name: "pto_notification_states"
   end
 
   create_table "payroll_pto_recoveries", force: :cascade do |t|
@@ -2038,7 +2038,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["payroll_revision_id"], name: "index_payroll_pto_recoveries_on_payroll_revision_id"
     t.index ["payroll_run_id"], name: "index_payroll_pto_recoveries_on_payroll_run_id"
     t.index ["previous_recovery_id"], name: "index_payroll_pto_recoveries_on_previous_recovery_id", unique: true
-    t.check_constraint "amount_minor >= 0 AND (kind::text = ANY (ARRAY['reserved'::character varying, 'released'::character varying, 'settled'::character varying, 'returned_review'::character varying]::text[]))", name: "pto_recovery_event_values"
+    t.check_constraint "amount_minor >= 0 AND (kind::text = ANY (ARRAY['reserved'::character varying::text, 'released'::character varying::text, 'settled'::character varying::text, 'returned_review'::character varying::text]))", name: "pto_recovery_event_values"
   end
 
   create_table "payroll_razorpay_payouts", force: :cascade do |t|
@@ -2083,9 +2083,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["razorpay_payout_id"], name: "index_payroll_razorpay_payouts_on_provider_payout", unique: true, where: "(razorpay_payout_id IS NOT NULL)"
     t.index ["submitted_by_id"], name: "index_payroll_razorpay_payouts_on_submitted_by_id"
     t.check_constraint "amount_minor > 0", name: "payroll_razorpay_payout_amount"
-    t.check_constraint "name_match::text = ANY (ARRAY['pending'::character varying, 'matched'::character varying, 'review'::character varying]::text[])", name: "payroll_razorpay_payout_name_match"
-    t.check_constraint "payout_status::text = ANY (ARRAY['unsent'::character varying, 'queued'::character varying, 'pending'::character varying, 'processing'::character varying, 'processed'::character varying, 'failed'::character varying, 'reversed'::character varying, 'cancelled'::character varying]::text[])", name: "payroll_razorpay_payout_status"
-    t.check_constraint "validation_status::text = ANY (ARRAY['pending'::character varying, 'active'::character varying, 'invalid'::character varying, 'failed'::character varying]::text[])", name: "payroll_razorpay_payout_validation_status"
+    t.check_constraint "name_match::text = ANY (ARRAY['pending'::character varying::text, 'matched'::character varying::text, 'review'::character varying::text])", name: "payroll_razorpay_payout_name_match"
+    t.check_constraint "payout_status::text = ANY (ARRAY['unsent'::character varying, 'queued'::character varying, 'pending'::character varying, 'processing'::character varying, 'processed'::character varying, 'failed'::character varying, 'reversed'::character varying, 'cancelled'::character varying, 'rejected'::character varying]::text[])", name: "payroll_razorpay_payout_status"
+    t.check_constraint "validation_status::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'invalid'::character varying::text, 'failed'::character varying::text])", name: "payroll_razorpay_payout_validation_status"
   end
 
   create_table "payroll_remittance_documents", force: :cascade do |t|
@@ -2463,9 +2463,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["requested_by_id"], name: "index_signature_operations_on_requested_by_id"
     t.index ["revision_id", "kind"], name: "index_signature_operations_single_send", unique: true, where: "((kind)::text = 'send'::text)"
     t.index ["revision_id"], name: "index_signature_operations_on_revision_id"
-    t.check_constraint "kind::text = ANY (ARRAY['send'::character varying, 'cancel'::character varying, 'remind'::character varying, 'refresh'::character varying]::text[])", name: "signature_operations_kind"
-    t.check_constraint "phase::text = ANY (ARRAY['preparing'::character varying, 'creating'::character varying, 'verifying'::character varying, 'distributing'::character varying, 'cancelling'::character varying, 'reminding'::character varying, 'checking'::character varying]::text[])", name: "signature_operations_phase"
-    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'running'::character varying, 'waiting'::character varying, 'confirmed'::character varying, 'failed'::character varying, 'uncertain'::character varying]::text[])", name: "signature_operations_state"
+    t.check_constraint "kind::text = ANY (ARRAY['send'::character varying::text, 'cancel'::character varying::text, 'remind'::character varying::text, 'refresh'::character varying::text])", name: "signature_operations_kind"
+    t.check_constraint "phase::text = ANY (ARRAY['preparing'::character varying::text, 'creating'::character varying::text, 'verifying'::character varying::text, 'distributing'::character varying::text, 'cancelling'::character varying::text, 'reminding'::character varying::text, 'checking'::character varying::text])", name: "signature_operations_phase"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'running'::character varying::text, 'waiting'::character varying::text, 'confirmed'::character varying::text, 'failed'::character varying::text, 'uncertain'::character varying::text])", name: "signature_operations_state"
   end
 
   create_table "signature_request_revisions", force: :cascade do |t|
@@ -2511,7 +2511,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["signature_request_id"], name: "index_signature_request_revisions_on_signature_request_id"
     t.check_constraint "automatic_reminders_count >= 0 AND automatic_reminders_count <= 3", name: "signature_revisions_reminder_count"
     t.check_constraint "number > 0", name: "signature_request_revisions_number"
-    t.check_constraint "status::text = ANY (ARRAY['draft'::character varying, 'under_review'::character varying, 'changes_requested'::character varying, 'approved'::character varying, 'sending'::character varying, 'send_uncertain'::character varying, 'awaiting_signatures'::character varying, 'signed'::character varying, 'declined'::character varying, 'cancelled'::character varying, 'expired'::character varying]::text[])", name: "signature_request_revisions_status"
+    t.check_constraint "status::text = ANY (ARRAY['draft'::character varying::text, 'under_review'::character varying::text, 'changes_requested'::character varying::text, 'approved'::character varying::text, 'sending'::character varying::text, 'send_uncertain'::character varying::text, 'awaiting_signatures'::character varying::text, 'signed'::character varying::text, 'declined'::character varying::text, 'cancelled'::character varying::text, 'expired'::character varying::text])", name: "signature_request_revisions_status"
   end
 
   create_table "signature_requests", force: :cascade do |t|
@@ -2565,8 +2565,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["invited_by_id"], name: "index_signature_review_invitations_on_invited_by_id"
     t.index ["revision_id", "recipient_id"], name: "signature_review_invitations_active_recipient", unique: true, where: "(revoked_at IS NULL)"
     t.index ["revision_id"], name: "index_signature_review_invitations_on_revision_id"
-    t.check_constraint "decision IS NULL OR (decision::text = ANY (ARRAY['approved'::character varying, 'changes_requested'::character varying]::text[]))", name: "signature_review_invitations_decision"
-    t.check_constraint "email_status::text = ANY (ARRAY['queued'::character varying, 'sent'::character varying, 'failed'::character varying]::text[])", name: "signature_review_invitations_email_status"
+    t.check_constraint "decision IS NULL OR (decision::text = ANY (ARRAY['approved'::character varying::text, 'changes_requested'::character varying::text]))", name: "signature_review_invitations_decision"
+    t.check_constraint "email_status::text = ANY (ARRAY['queued'::character varying::text, 'sent'::character varying::text, 'failed'::character varying::text])", name: "signature_review_invitations_email_status"
   end
 
   create_table "solid_cable_messages", force: :cascade do |t|
@@ -2917,28 +2917,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
     t.index ["user_id"], name: "index_wise_accounts_on_user_id"
   end
 
-  add_foreign_key "payroll_consultant_invoice_deliveries", "payroll_consultant_invoices"
-  add_foreign_key "payroll_consultant_invoice_deliveries", "users", column: "reviewed_by_id"
-  add_foreign_key "payroll_consultant_invoice_deliveries", "users", column: "reconciled_by_id"
-  add_foreign_key "payroll_consultant_invoices", "active_storage_blobs", column: "original_blob_id"
-  add_foreign_key "payroll_consultant_invoices", "active_storage_blobs", column: "pdf_blob_id"
-  add_foreign_key "payroll_consultant_invoices", "companies"
-  add_foreign_key "payroll_consultant_invoices", "consultant_invoice_authorizations", column: "authorization_id"
-  add_foreign_key "payroll_consultant_invoices", "employments"
-  add_foreign_key "payroll_consultant_invoices", "payroll_india_handoffs"
-  add_foreign_key "payroll_consultant_invoices", "payroll_invoice_preparations", column: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "preparation_id"], primary_key: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "id"], name: "consultant_invoice_preparation_tenant"
-  add_foreign_key "payroll_consultant_invoices", "payroll_payment_groups"
-  add_foreign_key "payroll_consultant_invoices", "payroll_razorpay_payouts"
-  add_foreign_key "payroll_consultant_invoices", "payroll_revisions"
-  add_foreign_key "payroll_consultant_invoices", "payroll_runs"
-  add_foreign_key "payroll_consultant_invoices", "users", column: "issuer_id"
-  add_foreign_key "payroll_invoice_preparations", "active_storage_blobs", column: "original_blob_id"
-  add_foreign_key "payroll_invoice_preparations", "companies"
-  add_foreign_key "payroll_invoice_preparations", "employments"
-  add_foreign_key "payroll_invoice_preparations", "payroll_invoice_preparations", column: "previous_preparation_id"
-  add_foreign_key "payroll_invoice_preparations", "payroll_revisions"
-  add_foreign_key "payroll_invoice_preparations", "payroll_runs"
-  add_foreign_key "payroll_invoice_preparations", "users", column: "actor_id"
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "agent_keys", "agents"
@@ -3132,6 +3110,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
   add_foreign_key "payroll_bank_change_notices", "companies"
   add_foreign_key "payroll_bank_change_notices", "employments", column: ["company_id", "employment_id"], primary_key: ["company_id", "id"]
   add_foreign_key "payroll_bank_change_notices", "users", column: "recipient_id"
+  add_foreign_key "payroll_consultant_invoice_deliveries", "payroll_consultant_invoices"
+  add_foreign_key "payroll_consultant_invoice_deliveries", "users", column: "reconciled_by_id"
+  add_foreign_key "payroll_consultant_invoice_deliveries", "users", column: "reviewed_by_id"
+  add_foreign_key "payroll_consultant_invoices", "active_storage_blobs", column: "original_blob_id"
+  add_foreign_key "payroll_consultant_invoices", "active_storage_blobs", column: "pdf_blob_id"
+  add_foreign_key "payroll_consultant_invoices", "companies"
+  add_foreign_key "payroll_consultant_invoices", "consultant_invoice_authorizations", column: "authorization_id"
+  add_foreign_key "payroll_consultant_invoices", "employments"
+  add_foreign_key "payroll_consultant_invoices", "payroll_india_handoffs"
+  add_foreign_key "payroll_consultant_invoices", "payroll_invoice_preparations", column: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "preparation_id"], primary_key: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "id"], name: "consultant_invoice_preparation_tenant"
+  add_foreign_key "payroll_consultant_invoices", "payroll_payment_groups"
+  add_foreign_key "payroll_consultant_invoices", "payroll_razorpay_payouts"
+  add_foreign_key "payroll_consultant_invoices", "payroll_revisions"
+  add_foreign_key "payroll_consultant_invoices", "payroll_runs"
+  add_foreign_key "payroll_consultant_invoices", "users", column: "issuer_id"
   add_foreign_key "payroll_expense_reservations", "companies"
   add_foreign_key "payroll_expense_reservations", "employments"
   add_foreign_key "payroll_expense_reservations", "expenses"
@@ -3149,6 +3142,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_113200) do
   add_foreign_key "payroll_india_handoffs", "payroll_revisions"
   add_foreign_key "payroll_india_handoffs", "payroll_runs"
   add_foreign_key "payroll_india_handoffs", "users", column: "created_by_id"
+  add_foreign_key "payroll_invoice_preparations", "active_storage_blobs", column: "original_blob_id"
+  add_foreign_key "payroll_invoice_preparations", "companies"
+  add_foreign_key "payroll_invoice_preparations", "employments"
+  add_foreign_key "payroll_invoice_preparations", "payroll_invoice_preparations", column: "previous_preparation_id"
+  add_foreign_key "payroll_invoice_preparations", "payroll_revisions"
+  add_foreign_key "payroll_invoice_preparations", "payroll_runs"
+  add_foreign_key "payroll_invoice_preparations", "users", column: "actor_id"
   add_foreign_key "payroll_mercury_connections", "companies"
   add_foreign_key "payroll_mercury_connections", "users", column: "configured_by_id"
   add_foreign_key "payroll_mercury_connections", "users", column: "verified_by_id"

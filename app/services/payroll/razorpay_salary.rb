@@ -2,7 +2,7 @@
 
 module Payroll
   class RazorpaySalary
-    PAYOUT_STATUSES = %w[queued pending processing processed failed reversed cancelled].freeze
+    PAYOUT_STATUSES = %w[queued pending processing processed failed rejected reversed cancelled].freeze
 
     def initialize(run)
       @run = run
@@ -124,9 +124,8 @@ module Payroll
         blockers = prepared[:blockers] + india_handoff_blockers(employment)
         blocked!(blockers) if blockers.any?
         report = prepared.fetch(:report)
-        details = IndiaReport.bank_details(employment)
+        details = report.fetch("bank_details")
         blocked!("bank_profile_incomplete") unless IndiaReport.bank_complete?(details)
-        blocked!("bank_details_changed") unless report["bank_digest"] == MercurySetup.digest(details.sort.to_h)
         amount = report["entitlement_minor"]
         blocked!("invalid_net_amount") unless amount.is_a?(Integer) && amount >= 100
         prepared.merge(details:, amount:)
@@ -173,10 +172,10 @@ module Payroll
         ensure_writable!(source)
         payout ||= create_payout!(actor, employment, prepared, source)
         body = client(source).validate_bank_account(validation_payload(employment, prepared.fetch(:details), source))
-        apply_validation!(payout, body)
+        apply_validation!(payout, body, account_name: prepared.dig(:details, "bank_account_name"))
       end
 
-      def apply_validation!(payout, body, expected_id: nil)
+      def apply_validation!(payout, body, account_name:, expected_id: nil)
         status = validation_status!(body, expected_id)
         name = body.dig("validation_results", "registered_name")
         name = name.is_a?(String) ? name.strip.presence : nil
@@ -184,7 +183,7 @@ module Payroll
         if status == "active" && (name.blank? || !fund_account_id.is_a?(String) || !fund_account_id.match?(/\Afa_[A-Za-z0-9]+\z/))
           blocked!("bank_validation_response_invalid")
         end
-        match = status == "active" ? (names_match?(name, payout.employment) ? "matched" : "review") : "pending"
+        match = status == "active" ? (names_match?(name, account_name) ? "matched" : "review") : "pending"
         payout.update!(validation_id: body["id"], validation_status: status, name_match: match,
           validated_fund_account_id: status == "active" ? fund_account_id : nil,
           registered_name: name, validated_at: Time.current, failure_code: nil)
@@ -247,7 +246,6 @@ module Payroll
       def normalized_payout_status(status)
         case status
         when "initiated" then "processing"
-        when "rejected" then "failed"
         else status if status.in?(PAYOUT_STATUSES)
         end
       end
@@ -265,7 +263,11 @@ module Payroll
       def refresh_validation!(payout, source)
         return payout unless payout.validation_id.present?
 
-        apply_validation!(payout, client(source).fetch_bank_validation(payout.validation_id), expected_id: payout.validation_id)
+        details = IndiaReport.bank_details(payout.employment)
+        blocked!("bank_details_changed") unless payout.bank_details_digest == MercurySetup.digest(details.sort.to_h)
+
+        body = client(source).fetch_bank_validation(payout.validation_id)
+        apply_validation!(payout, body, account_name: details["bank_account_name"], expected_id: payout.validation_id)
       end
 
       def refresh_payout!(payout, source)
@@ -315,8 +317,9 @@ module Payroll
         }
       end
 
-      def names_match?(registered, employment)
-        normalize(registered) == normalize(IndiaReport.bank_details(employment)["bank_account_name"]) && normalize(registered).present?
+      def names_match?(registered, account_name)
+        normalized = normalize(registered)
+        normalized.present? && normalized == normalize(account_name)
       end
 
       def normalize(value)

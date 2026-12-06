@@ -126,15 +126,17 @@ const RazorpaySalaryPanel = ({
     setActionError("");
     setNotice("");
     try {
-      const response = await action();
-      setData(response.data.razorpay_salary);
+      const {
+        data: { razorpay_salary: review },
+      } = await action();
+      setData(review);
       setNotice("RazorpayX salary status updated.");
 
-      return true;
+      return review;
     } catch (reason) {
       setActionError(errorMessage(reason, issueLabel));
 
-      return false;
+      return null;
     } finally {
       setBusy(false);
     }
@@ -343,8 +345,8 @@ const RazorpaySalaryPanel = ({
                   creditStatus === "settlement_review") && (
                   <BankCreditForm
                     busy={busy}
-                    record={credit =>
-                      perform(() =>
+                    record={async credit => {
+                      const review = await perform(() =>
                         payrollApi.razorpayPayoutAction(
                           runId,
                           payout.id,
@@ -357,8 +359,14 @@ const RazorpaySalaryPanel = ({
                             },
                           }
                         )
-                      )
-                    }
+                      );
+
+                      const updatedPayout = review?.lines.find(
+                        candidate => candidate.payout?.id === payout.id
+                      )?.payout;
+
+                      return updatedPayout?.bank_credit_status === "confirmed";
+                    }}
                   >
                     Match the bank statement to this payout and enter the full
                     amount credited.
