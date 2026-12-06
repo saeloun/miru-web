@@ -13,11 +13,11 @@ const proofs = {
     "minimatch.js":
       "746849f267c4868a53729225bd85c7dccd387712136fb305fcc0a3eadd4a3d9d",
   },
-  "minimatch@11.0.8": {
+  "minimatch@11.0.10": {
     "package.json":
-      "e041e4eea42d4e631dcc9ec8d3e0a1ee7a29a2873f6be55ad92b5567ef0d4177",
+      "61fb2aeeb35887e9235d34ac6826005ee347406b93cc859e16d223bfdd2c8cca",
     "dist/commonjs/index.js":
-      "3a05f12c52b1a5eddb16b770feb555cc0d9a5cee43672dc68198603ba706c4d2",
+      "3a1b002635ceba395e129af8cb390d6d85da6ff3009fdec6d6eddc33faa6257d",
     "dist/commonjs/assert-valid-pattern.js":
       "fcd3b0e6efee67b11249804cc64bf4d22c883395491f79bfb484869d61823600",
     "dist/commonjs/escape.js":
@@ -25,13 +25,33 @@ const proofs = {
     "dist/commonjs/unescape.js":
       "62202d293ceb3484667a75ad0d0a72f4d418288809bed1abf8ecf226ab8146b4",
     "dist/esm/index.js":
-      "93febcb588ba35a0052b3cfbb167fd3757bfadfd083731fa157b7a9fb62378de",
+      "10de32724dc2c9971a1d6a4c3f78a992b8f5c8c1d140d7be092e9ca3eb0928d9",
     "dist/esm/assert-valid-pattern.js":
       "90e8d3327d573b9d2391edf03dc7d50c1c0b468d720a4c0fb4a08a36ee5c50dc",
     "dist/esm/escape.js":
       "866b7036b62593530a94d0ba5e491ba35b9f41adbccf5cde6174638ad5377592",
     "dist/esm/unescape.js":
       "be743543d520b616a924c9f58c1ff34413cc3bbb39d1ea4f234ce53b16a5554b",
+  },
+  "@isaacs/nonrecursive-glob-match@1.1.0": {
+    "package.json":
+      "8c5a050303b8ac93b506cbd1e67cc8e1a77b331b8fb16309581f4e4c97b20f60",
+    "dist/commonjs/index.js":
+      "db3fde86155ed1afb7bc7500ea5c2c6582b0c6322a64d03c3c7540cc614bf164",
+    "dist/commonjs/parse-class.js":
+      "7cb0ca86cf8daffc46ddacc8de1a835935bb6176761819d3bb98216fd25bbf5e",
+    "dist/commonjs/numeric-range.js":
+      "4c94f34dadcb418b41ee4cb4b0b96a0824e49ad106be1eabb1283fc1447ef868",
+    "dist/commonjs/package.json":
+      "8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a",
+    "dist/esm/index.js":
+      "8d93365228c0d33af196fcd8a871e23d219b860a00d31f86e6d395bb3d5a0ee6",
+    "dist/esm/parse-class.js":
+      "26995e1481cf6853c33a541ebf30ee198e9d3796b15441f1cfdc128e3dbd0ab5",
+    "dist/esm/numeric-range.js":
+      "7ef4d4f83adb694298ac879aa5e9c43bce62f9ff30a990478a86c838384f59c3",
+    "dist/esm/package.json":
+      "3ca9d4afd21425087cf31893b8f9f63c81b0b8408db5e343ca76e5f8aa26ab9a",
   },
   "glob@14.0.6": {
     "package.json":
@@ -133,7 +153,7 @@ export function verifyAudit(report, installed) {
   const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
   const verified = new Set();
   for (const pkg of installed) {
-    if (!["minimatch", "deepmerge", "glob"].includes(pkg.name)) continue;
+    if (!["minimatch", "deepmerge", "glob", "@isaacs/nonrecursive-glob-match"].includes(pkg.name)) continue;
     const id = `${pkg.name}@${pkg.version}`;
     assert.ok(proofs[id], `unreviewed installed version: ${id}`);
     for (const [file, expected] of Object.entries(proofs[id])) {
@@ -149,6 +169,9 @@ export function verifyAudit(report, installed) {
     verified.add(id);
   }
   assert.ok(verified.size > 0, "no protected dependency was verified");
+  if (verified.has("minimatch@11.0.10")) {
+    assert.ok(verified.has("@isaacs/nonrecursive-glob-match@1.1.0"), "missing minimatch runtime helper");
+  }
   const checked = new Set();
   for (const advisory of Object.values(report.advisories)) {
     assert.deepEqual(
@@ -163,7 +186,7 @@ export function verifyAudit(report, installed) {
     for (const finding of advisory.findings) {
       const id = `${advisory.module_name}@${finding.version}`;
       assert.ok(
-        proofs[id] && id !== "minimatch@11.0.8",
+        proofs[id] && !id.startsWith("minimatch@11.") && !id.startsWith("@isaacs/nonrecursive-glob-match@"),
         `unreviewed advisory version: ${id}`
       );
       assert.ok(verified.has(id), `no installed copy for ${id}`);
@@ -212,7 +235,7 @@ if (
         "npm",
         [
           "query",
-          '[name="minimatch"], [name="deepmerge"], [name="glob"]',
+          '[name="minimatch"], [name="deepmerge"], [name="glob"], [name="@isaacs/nonrecursive-glob-match"]',
           "--prefix",
           dir,
         ],

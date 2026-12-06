@@ -22,6 +22,7 @@ interface TimeInputProps {
   autoFocus?: boolean;
   initTime?: string;
   disabled?: boolean;
+  required?: boolean;
   mountFocus?: string;
   onTimeChange?: (val: string) => void;
   type?: string;
@@ -38,6 +39,7 @@ export const TimeInput = React.forwardRef<HTMLInputElement, TimeInputProps>(
       autoFocus = false,
       initTime = "",
       disabled,
+      required,
       mountFocus,
       onTimeChange,
       type,
@@ -109,6 +111,7 @@ export const TimeInput = React.forwardRef<HTMLInputElement, TimeInputProps>(
           className
         )}
         disabled={disabled}
+        aria-required={required || undefined}
         id={id}
         key={key}
         name={name || undefined}

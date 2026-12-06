@@ -3,7 +3,7 @@
 class PayrollSplitArrangement < ApplicationRecord
   KINDS = %w[percentage fixed_inr].freeze
   PARTIES = %w[consultant spouse].freeze
-  DETAIL_KEYS = EmployeeRecord::BANK_KEYS
+  DETAIL_KEYS = %w[bank_account_name bank_name bank_branch bank_country bank_account_currency bank_account_number bank_ifsc bank_swift].freeze
   FROZEN_FIELDS = %w[company_id employment_id requested_by_id details allocation_kind allocation_value allocated_to remainder_to].freeze
 
   self.filter_attributes += [:details]

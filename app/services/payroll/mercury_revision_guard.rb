@@ -63,7 +63,7 @@ module Payroll
     private
 
       def open_usd_payouts
-        PayrollMercuryUsdPayout.open.where(company_id: @run.company_id, payroll_run_id: @run.id).reject(&:retryable?)
+        PayrollMercuryUsdPayout.open.where(company_id: @run.company_id, payroll_run_id: @run.id)
       end
 
       def protected_line_with_reports?(line, reports)
@@ -76,7 +76,7 @@ module Payroll
         end
 
         return true if reports.any? { |report| report.employment_id == employment_id && protected_india_report?(report, line) }
-        return true if open_usd_payouts.any? { |payout| payout.employment_id == employment_id && IndiaHandoff.line_digest(line) == payout.line_digest }
+        return true if line["currency"] == "USD" && protected_usd_payout?(line)
 
         groups.where(employment_id:).any? do |group|
           group.in_flight_legs.any? do |leg|
@@ -88,6 +88,12 @@ module Payroll
         end
       rescue NoMethodError, KeyError, TypeError
         false
+      end
+
+      def protected_usd_payout?(line)
+        open_usd_payouts.any? do |payout|
+          payout.employment_id == line["employment_id"] && IndiaHandoff.line_digest(line) == payout.line_digest
+        end
       end
 
       def protected_india_report?(handoff, line)

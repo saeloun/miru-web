@@ -16,6 +16,8 @@ type UsdPayout = {
   amount_minor: number;
   account_mask: string;
   provider_request_id: string | null;
+  can_reconcile: boolean;
+  can_relink: boolean;
   failure_reason: string | null;
   settled: boolean;
 };
@@ -44,6 +46,7 @@ const MercuryUsdPaymentsPanel = ({
 }) => {
   const [review, setReview] = useState<UsdReview | null>(null);
   const [recipientIds, setRecipientIds] = useState<Record<number, string>>({});
+  const [requestIds, setRequestIds] = useState<Record<number, string>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -72,6 +75,7 @@ const MercuryUsdPaymentsPanel = ({
       await load();
     } catch (failure) {
       setError(errorMessage(failure));
+      await load().catch(() => setReview(null));
     } finally {
       setBusy(false);
     }
@@ -119,7 +123,7 @@ const MercuryUsdPaymentsPanel = ({
                   ))}
                 </ul>
               )}
-              {!payout && (
+              {(!payout || payout.can_relink) && (
                 <form
                   className="flex flex-wrap items-end gap-3"
                   onSubmit={event => {
@@ -153,7 +157,7 @@ const MercuryUsdPaymentsPanel = ({
                   </Button>
                 </form>
               )}
-              {payout?.payout_status === "unsent" && (
+              {payout?.payout_status === "unsent" && !payout.can_relink && (
                 <Button
                   disabled={busy || blocked || !review?.writes_enabled}
                   type="button"
@@ -171,7 +175,52 @@ const MercuryUsdPaymentsPanel = ({
                   Send ACH for approval
                 </Button>
               )}
-              {payout && payout.payout_status !== "unsent" && (
+              {payout?.payout_status === "submission_uncertain" && (
+                <p className="text-sm text-muted-foreground">
+                  Confirm the request in Mercury before starting another payout.
+                </p>
+              )}
+              {payout?.can_reconcile && (
+                <form
+                  className="flex flex-wrap items-end gap-3"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    run(() =>
+                      payrollApi.mercuryUsdAction(
+                        runId,
+                        String(payout.id),
+                        "reconcile",
+                        companyId,
+                        { request_id: requestIds[payout.id]?.trim() }
+                      )
+                    );
+                  }}
+                >
+                  <div className="min-w-[16rem] flex-1 space-y-1">
+                    <Label htmlFor={`usd-request-${payout.id}`}>
+                      Mercury approval request ID
+                    </Label>
+                    <Input
+                      id={`usd-request-${payout.id}`}
+                      required
+                      value={requestIds[payout.id] || ""}
+                      onChange={event =>
+                        setRequestIds({
+                          ...requestIds,
+                          [payout.id]: event.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                  <Button
+                    disabled={busy || !requestIds[payout.id]?.trim()}
+                    type="submit"
+                  >
+                    Link original Mercury request
+                  </Button>
+                </form>
+              )}
+              {payout?.provider_request_id && (
                 <Button
                   disabled={busy}
                   type="button"

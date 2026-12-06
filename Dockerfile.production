@@ -39,6 +39,7 @@ RUN apt-get update -qq && \
     curl \
     gnupg \
     ca-certificates \
+    libjemalloc2 \
     libvips \
     imagemagick \
     && rm -rf /var/lib/apt/lists/*
@@ -114,7 +115,9 @@ ENV RAILS_ENV=production \
     GEM_HOME=/app/vendor/bundle \
     PATH="/app/vendor/bundle/ruby/${RUBY_ABI_VERSION}/bin:${PATH}" \
     BUNDLE_WITHOUT="development:test" \
-    BUNDLE_DEPLOYMENT=true
+    BUNDLE_DEPLOYMENT=true \
+    LD_PRELOAD="libjemalloc.so.2" \
+    MALLOC_CONF="dirty_decay_ms:1000,narenas:2,background_thread:true"
 
 # Switch to rails user
 USER rails

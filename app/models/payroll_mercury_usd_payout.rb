@@ -2,7 +2,6 @@
 
 class PayrollMercuryUsdPayout < ApplicationRecord
   STATUSES = %w[unsent pending_approval approved rejected cancelled sent failed reversed].freeze
-  RETRYABLE = %w[rejected cancelled failed reversed].freeze
 
   self.filter_attributes += [:idempotency_key, :bank_details_digest, :recipient_digest]
   belongs_to :company
@@ -25,14 +24,17 @@ class PayrollMercuryUsdPayout < ApplicationRecord
 
   scope :open, -> { where(released_at: nil) }
 
-  # A terminal provider rejection can be replaced. An unsent or in-flight ACH request cannot.
-  def retryable?
-    payout_status.in?(RETRYABLE)
+  def submission_unconfirmed?
+    payout_status == "unsent" && provider_request_id.blank? && (submitted_at.present? || submitted_by_id.present?)
+  end
+
+  def request_conflicted?
+    failure_reason == "provider_request_conflict"
   end
 
   # The ACH request was accepted by Mercury and the transaction is marked sent.
   def settled?
-    released_at.nil? && payout_status == "sent" && settled_at.present? && provider_request_id.present?
+    released_at.nil? && payout_status == "sent" && settled_at.present? && provider_request_id.present? && !request_conflicted?
   end
 
   private

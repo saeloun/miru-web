@@ -146,12 +146,13 @@ const ClientEditor = ({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3, delay: 0 }}
             >
-              <Label htmlFor="name">
-                {i18n.t("name")} <span className="text-red-500">*</span>
+              <Label htmlFor="name" required>
+                {i18n.t("name")}
               </Label>
               <Input
                 autoFocus
                 id="name"
+                aria-required="true"
                 name="name"
                 value={values.name}
                 onChange={handleChange}
@@ -214,12 +215,12 @@ const ClientEditor = ({
             <AgreementDetailsFields />
             {/* Address Line 1 */}
             <div className="space-y-2">
-              <Label htmlFor="address1">
-                {i18n.t("clients.addressLine1")}{" "}
-                <span className="text-red-500">*</span>
+              <Label htmlFor="address1" required>
+                {i18n.t("clients.addressLine1")}
               </Label>
               <Input
                 id="address1"
+                aria-required="true"
                 name="address1"
                 value={values.address1}
                 onChange={handleChange}
@@ -253,8 +254,8 @@ const ClientEditor = ({
             <div className="grid grid-cols-2 gap-4">
               {/* Country */}
               <div className="space-y-2">
-                <Label htmlFor="country">
-                  {i18n.t("country")} <span className="text-red-500">*</span>
+                <Label htmlFor="country" required>
+                  {i18n.t("country")}
                 </Label>
                 <Select
                   value={values.country?.value || ""}
@@ -269,6 +270,8 @@ const ClientEditor = ({
                   }}
                 >
                   <SelectTrigger
+                    id="country"
+                    aria-required="true"
                     className={
                       errors.country && touched.country ? "border-red-500" : ""
                     }
@@ -291,11 +294,12 @@ const ClientEditor = ({
               </div>
               {/* State */}
               <div className="space-y-2">
-                <Label htmlFor="state">
-                  {i18n.t("state")} <span className="text-red-500">*</span>
+                <Label htmlFor="state" required>
+                  {i18n.t("state")}
                 </Label>
                 <Input
                   id="state"
+                  aria-required="true"
                   name="state"
                   value={values.state}
                   onChange={handleChange}
@@ -313,11 +317,12 @@ const ClientEditor = ({
             <div className="grid grid-cols-2 gap-4">
               {/* City */}
               <div className="space-y-2">
-                <Label htmlFor="city">
-                  {i18n.t("city")} <span className="text-red-500">*</span>
+                <Label htmlFor="city" required>
+                  {i18n.t("city")}
                 </Label>
                 <Input
                   id="city"
+                  aria-required="true"
                   name="city"
                   value={values.city}
                   onChange={handleChange}
@@ -332,11 +337,12 @@ const ClientEditor = ({
               </div>
               {/* Zipcode */}
               <div className="space-y-2">
-                <Label htmlFor="zipcode">
-                  {i18n.t("zipcode")} <span className="text-red-500">*</span>
+                <Label htmlFor="zipcode" required>
+                  {i18n.t("zipcode")}
                 </Label>
                 <Input
                   id="zipcode"
+                  aria-required="true"
                   name="zipcode"
                   value={values.zipcode}
                   onChange={handleChange}
@@ -352,8 +358,8 @@ const ClientEditor = ({
             </div>
             {/* Currency */}
             <div className="space-y-2">
-              <Label htmlFor="currency">
-                {i18n.t("currency")} <span className="text-red-500">*</span>
+              <Label htmlFor="currency" required>
+                {i18n.t("currency")}
               </Label>
               <Select
                 value={values.currency?.value || ""}
@@ -365,6 +371,8 @@ const ClientEditor = ({
                 }}
               >
                 <SelectTrigger
+                  id="currency"
+                  aria-required="true"
                   className={
                     errors.currency && touched.currency ? "border-red-500" : ""
                   }
@@ -416,7 +424,7 @@ const ClientEditor = ({
               )}
               <Button
                 type="submit"
-                className="w-full bg-gray-900 hover:bg-gray-800 text-white"
+                className="w-full"
                 disabled={disableBtn(values, errors, submitting)}
               >
                 {submitting

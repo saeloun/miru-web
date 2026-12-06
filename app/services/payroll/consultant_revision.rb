@@ -145,7 +145,7 @@ module Payroll
       def bank_activity?(employment)
         PayrollIndiaHandoff.active.exists?(payroll_run_id: @run.id, employment_id: employment.id) ||
           PayrollPaymentGroup.where(payroll_run_id: @run.id, employment_id: employment.id).any? { |group| group.in_flight_legs.exists? } ||
-          PayrollMercuryUsdPayout.open.where(payroll_run_id: @run.id, employment_id: employment.id).any? { |payout| !payout.retryable? }
+          PayrollMercuryUsdPayout.open.exists?(payroll_run_id: @run.id, employment_id: employment.id)
       end
 
       def review_for(employment, cutoff, inputs)

@@ -62,9 +62,10 @@ RSpec.describe "Consultant service-period fee review", type: :system, js: true d
   [1440, 375].each do |width|
     it "reviews the explicit basis, unpaid time and both approvals at #{width}px" do
       open_fee_review(width)
+      expect(page).to have_text("Fee estimate Unavailable")
       capture_viewport("service-fee-input-#{width}", find_field("Service-period base fee (INR)"))
       click_button "Save service-period basis"
-      expect(page).to have_no_field("Service-period base fee (INR)")
+      expect(page).to have_text("Fee estimate INR 50,000.00")
       find("summary", text: "Approved leave decisions and history", exact_text: true).click
       select "Deduct confirmed unpaid this month", from: "Current leave treatment"
       fill_in "Leave decision reason", with: "Eight explicitly unpaid hours"

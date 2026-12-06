@@ -512,14 +512,16 @@ export const payrollApi = {
   mercuryUsdAction: (
     id: string,
     payoutId: string,
-    action: "submit" | "refresh",
-    companyId: string
+    action: "submit" | "refresh" | "reconcile",
+    companyId: string,
+    payload?: Payload
   ) =>
     post(
       `/payroll_runs/${encodeURIComponent(
         id
       )}/mercury_usd_payments/${encodeURIComponent(payoutId)}/${action}`,
-      companyId
+      companyId,
+      payload
     ),
   mercury: (id: string, companyId: string, signal: RequestSignal) =>
     get(

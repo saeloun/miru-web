@@ -60,6 +60,7 @@ Keep this file short. Treat it as a router for repo-specific rules.
 
 ## Load On Demand
 
+- Security policy and threat model: `SECURITY.md`
 - Repo testing rules: `docs/ai/testing.md`
 - Production and deploy discipline: `docs/ai/production.md`
 - Repo delivery and GitHub workflow rules: `docs/ai/workflow.md`

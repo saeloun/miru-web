@@ -166,6 +166,10 @@ const labels: Record<string, string> = {
   mercury_writes_disabled: "Mercury writes are off for this environment",
   payout_not_unsent: "This ACH payout was already sent",
   request_missing: "Mercury has not accepted this payout yet",
+  mercury_recovery_unavailable:
+    "This payout needs manual reconciliation in Mercury",
+  mercury_recovery_terminal:
+    "This request is closed in Mercury. Keep the payout on hold for review.",
   run_not_usd: "Open the USD payroll run to pay by ACH",
   usd_reimbursement_unsupported:
     "USD ACH payroll cannot include an INR reimbursement",

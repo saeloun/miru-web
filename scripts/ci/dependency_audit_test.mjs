@@ -21,20 +21,21 @@ const installed = JSON.parse(
     "npm",
     [
       "query",
-      '[name="minimatch"], [name="deepmerge"], [name="glob"]',
+      '[name="minimatch"], [name="deepmerge"], [name="glob"], [name="@isaacs/nonrecursive-glob-match"]',
       "--prefix",
       "docs",
     ],
     { encoding: "utf8" }
   )
 );
-installed.push(
-  ...JSON.parse(
-    execFileSync("npm", ["query", '[name="glob"]', "--prefix", "."], {
-      encoding: "utf8",
-    })
-  )
-);
+for (const dir of [".", "apps/mobile"])
+  installed.push(
+    ...JSON.parse(
+      execFileSync("npm", ["query", '[name="glob"]', "--prefix", dir], {
+        encoding: "utf8",
+      })
+    )
+  );
 const advisory = {
   module_name: "deepmerge",
   severity: "low",
@@ -106,6 +107,7 @@ test("rejects extra stale versions even when absent from the lockfile report", (
     ["minimatch", "10.2.6"],
     ["minimatch", "11.0.3"],
     ["minimatch", "11.0.5"],
+    ["minimatch", "11.0.8"],
   ]) {
     assert.throws(
       () =>
@@ -160,35 +162,24 @@ test("rejects altered glob entry metadata and transitive helpers on a clean repo
   const clean = report();
   clean.advisories = {};
   clean.metadata.vulnerabilities.low = 0;
-  for (const [version, files] of [
-    [
-      "14.0.6",
-      [
-        "package.json",
-        "dist/commonjs/walker.js",
-        "dist/esm/processor.js",
-        "dist/esm/package.json",
-      ],
-    ],
-    ["7.2.3", ["common.js"]],
+  const glob = installed.filter(pkg => pkg.name === "glob");
+  assert.deepEqual([...new Set(glob.map(pkg => pkg.version))], ["14.0.6"]);
+  for (const file of [
+    "package.json",
+    "dist/commonjs/walker.js",
+    "dist/esm/processor.js",
+    "dist/esm/package.json",
   ]) {
-    const original = installed.find(
-      p => p.name === "glob" && p.version === version
-    );
-    assert.ok(original, `glob ${version} must be installed`);
-    for (const file of files) {
-      const scratch = mkdtempSync(join(tmpdir(), "miru-glob-audit-"));
-      try {
-        cpSync(original.path, scratch, { recursive: true });
-        writeFileSync(join(scratch, file), "synthetic altered runtime file");
-        assert.throws(
-          () =>
-            verifyAudit(clean, [...installed, { ...original, path: scratch }]),
-          /unverified installed file:/
-        );
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
+    const scratch = mkdtempSync(join(tmpdir(), "miru-glob-audit-"));
+    try {
+      cpSync(glob[0].path, scratch, { recursive: true });
+      writeFileSync(join(scratch, file), "synthetic altered runtime file");
+      assert.throws(
+        () => verifyAudit(clean, [...installed, { ...glob[0], path: scratch }]),
+        /unverified installed file:/
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
     }
   }
 });
@@ -228,7 +219,7 @@ test("rejects an altered copy even when another installed copy is patched", () =
 
 test("rejects altered minimatch 11 runtime files even on a clean report", () => {
   const original = installed.find(
-    p => p.name === "minimatch" && p.version === "11.0.8"
+    p => p.name === "minimatch" && p.version === "11.0.10"
   );
   assert.ok(original, "docs must install the reviewed minimatch release");
   const clean = report();
@@ -260,6 +251,27 @@ test("rejects altered minimatch 11 runtime files even on a clean report", () => 
   }
 });
 
+test("requires the exact installed minimatch runtime helper", () => {
+  const name = "@isaacs/nonrecursive-glob-match";
+  const original = installed.find(pkg => pkg.name === name);
+  assert.equal(original?.version, "1.1.0");
+  assert.throws(
+    () => verifyAudit(report(), installed.filter(pkg => pkg.name !== name)),
+    /missing minimatch runtime helper/
+  );
+  const scratch = mkdtempSync(join(tmpdir(), "miru-glob-match-audit-"));
+  try {
+    cpSync(original.path, scratch, { recursive: true });
+    writeFileSync(join(scratch, "dist/commonjs/parse-class.js"), "synthetic change");
+    assert.throws(
+      () => verifyAudit(report(), [...installed, { ...original, path: scratch }]),
+      /unverified installed file:/
+    );
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("does not excuse an advisory against upstream-fixed minimatch 11", () => {
   const raw = report();
   raw.advisories[2] = {
@@ -267,12 +279,12 @@ test("does not excuse an advisory against upstream-fixed minimatch 11", () => {
     severity: "moderate",
     cves: ["CVE-2026-118764"],
     url: "https://github.com/advisories/GHSA-g3hv-75wg-m249",
-    findings: [{ version: "11.0.8", paths: [] }],
+    findings: [{ version: "11.0.10", paths: [] }],
   };
   raw.metadata.vulnerabilities.moderate = 1;
   assert.throws(
     () => verifyAudit(raw, installed),
-    /unreviewed advisory version: minimatch@11\.0\.8/
+    /unreviewed advisory version: minimatch@11\.0\.10/
   );
 });
 
