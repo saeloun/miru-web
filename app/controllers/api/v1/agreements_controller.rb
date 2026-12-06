@@ -57,18 +57,20 @@ class Api::V1::AgreementsController < Api::V1::ApplicationController
     return unless current_agreement_workspace?(attributes)
 
     template = AgreementTemplate.where(company: current_company).find(attributes[:agreement_template_id])
-    return unless current_template_version?(template, attributes)
+    record = template.with_lock do
+      return unless current_template_version?(template, attributes)
 
-    client = current_company.clients.kept.find(attributes[:client_id]) if attributes[:client_id].present?
-    employment = current_company.employments.kept.find(attributes[:employment_id]) if attributes[:employment_id].present?
-    party = client || employment&.user
-    values = identity_values(party, employment).slice(*template.fields.pluck("key"))
-    unless attributes.fetch(:field_values, {}).is_a?(Hash)
-      return render json: { errors: "Field values must be an object" }, status: 422
+      client = current_company.clients.kept.find(attributes[:client_id]) if attributes[:client_id].present?
+      employment = current_company.employments.kept.find(attributes[:employment_id]) if attributes[:employment_id].present?
+      party = client || employment&.user
+      values = identity_values(party, employment).slice(*template.fields.pluck("key"))
+      unless attributes.fetch(:field_values, {}).is_a?(Hash)
+        return render json: { errors: "Field values must be an object" }, status: 422
+      end
+
+      template.build_agreement(created_by: current_user, client:, employment:, title: attributes[:title],
+        field_values: values.merge(attributes.fetch(:field_values, {}))).tap(&:save!)
     end
-    record = template.build_agreement(created_by: current_user, client:, employment:, title: attributes[:title],
-      field_values: values.merge(attributes.fetch(:field_values, {})))
-    record.save!
     render json: { agreement: details(record) }, status: 201
   end
 
