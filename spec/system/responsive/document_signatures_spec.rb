@@ -21,7 +21,7 @@ RSpec.describe "Uploaded documents for signing", type: :system, js: true do
   end
 
   # sign_in resets the browser session, so apply any requested viewport afterward.
-  def open_documents(files: [main_pdf, addendum], width: nil, client: nil)
+  def open_documents(files: [main_pdf, addendum], width: nil, client: nil, consultant: nil)
     sign_in(admin)
     page.current_window.resize_to(width, 1000) if width
     @console_errors = []
@@ -34,6 +34,9 @@ RSpec.describe "Uploaded documents for signing", type: :system, js: true do
     if client
       select "Client", from: "Link to a profile (optional)"
       select "#{client.name} — #{client.email}", from: "Linked profile"
+    elsif consultant
+      select "Employee or consultant", from: "Link to a profile (optional)"
+      select "#{consultant.user.full_name} — #{consultant.user.email}", from: "Linked profile"
     end
     click_button "Create signing draft"
     expect(page).to have_current_path(%r{/agreements/documents/\d+})
@@ -198,6 +201,59 @@ RSpec.describe "Uploaded documents for signing", type: :system, js: true do
     refresh
     expect(page).to have_button("Use linked client signatory", disabled: true)
     expect(@console_errors).to be_empty
+  end
+
+  it "adds the linked consultant from their registered account only after explicit selection and save" do
+    user = create(:user, first_name: "Synthetic", last_name: "Consultant", email: "registered@example.test",
+      personal_email_id: "personal@example.test")
+    consultant = create(:employment, company:, user:, employment_type: "contractor",
+      joined_at: company.resolved_time_zone.today + 14, resigned_at: nil)
+    open_documents(files: [main_pdf], width: 375, consultant:)
+    record = SignatureRequest.find_by!(title: "Synthetic uploaded agreement", employment: consultant)
+    expect(page).not_to have_css('fieldset[aria-label="Recipient 1"]')
+    add_signer(name: "Synthetic Company Signer", email: "company-signer@example.test")
+
+    click_button "Use linked consultant"
+    within("fieldset[aria-label='Recipient 2']") do
+      expect(page).to have_field("Name", with: "Synthetic Consultant")
+      expect(page).to have_field("Email", with: "registered@example.test")
+      expect(page).to have_select("Role", selected: "Signer")
+      expect(page).to have_select("Signing verification", selected: "Email code at completion")
+      fill_in "Email", with: "REGISTERED@example.test"
+    end
+    expect(page).to have_button("Use linked consultant", disabled: true)
+    expect(record.reload.current_revision.recipients).to be_empty
+    click_button "Save changes"
+    expect(page).to have_css('[role="status"]', text: "All changes saved")
+    expect(record.reload.current_revision.recipients).to contain_exactly(
+      hash_including("email" => "company-signer@example.test", "role" => "signer"),
+      hash_including("name" => "Synthetic Consultant", "email" => "REGISTERED@example.test", "role" => "signer"))
+    expect(record.current_revision).to have_attributes(status: "draft", provider_envelope_id: nil)
+    expect(record.current_revision.review_invitations).to be_empty
+    expect(record.current_revision.signature_operations).to be_empty
+    expect(page.evaluate_script("window.innerWidth")).to eq(375)
+    capture_consultant_signer("mobile")
+
+    select "Version 1", from: "Document version"
+    expect(page).to have_text("This historical version is read-only.")
+    expect(page).not_to have_button("Use linked consultant", disabled: :all)
+    page.current_window.resize_to(1440, 1000)
+    select "Version #{record.current_revision.number}", from: "Document version"
+    refresh
+    expect(page).to have_button("Use linked consultant", disabled: true)
+    expect(page).to have_field("Email", with: "REGISTERED@example.test")
+    expect(page).not_to have_field("Email", with: user.personal_email_id)
+    expect(page.evaluate_script("window.innerWidth")).to eq(1440)
+    capture_consultant_signer("desktop")
+    expect(@console_errors).to be_empty
+  end
+
+  def capture_consultant_signer(viewport)
+    return unless ENV["LINKED_CONSULTANT_SHOTS"]
+
+    page.scroll_to(find("[aria-label='Recipients']"), align: :center)
+    area = page.evaluate_script("({x: window.scrollX, y: window.scrollY, width: window.innerWidth, height: window.innerHeight})")
+    page.save_screenshot(Rails.root.join("tmp", "linked-consultant-signer-#{viewport}.png"), area:)
   end
 
   it "uploads individual PDFs and saves repeated signature blocks with keyboard placement on mobile" do
