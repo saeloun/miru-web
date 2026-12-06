@@ -233,7 +233,9 @@ module Payroll
 
         body, blocker = dispatch_with_current_provider(payout, payload, source)
         if blocker
-          clear_undispatched_claim!(payout)
+          failure_code = blocker if blocker == "razorpay_payout_authentication_declined"
+          return payout unless clear_unapplied_claim!(payout, failure_code:)
+
           blocked!(blocker)
         end
 
@@ -256,15 +258,19 @@ module Payroll
 
           [client(current).create_bank_payout(payload, idempotency_key: payout.idempotency_key), nil]
         end
+      rescue PaymentProviders::RazorpayClient::BankPayoutAuthenticationDeclined
+        [nil, "razorpay_payout_authentication_declined"]
       end
 
-      def clear_undispatched_claim!(payout)
-        claim = payout.slice("submitted_at", "submitted_by_id")
+      def clear_unapplied_claim!(payout, failure_code:)
+        claim = payout.slice("submitted_at", "submitted_by_id", "dispatch_payload_digest", "failure_code")
         @run.with_lock do
           payout.lock!
-          if payout.submission_unknown? && payout.razorpay_payout_id.blank? && payout.slice(*claim.keys) == claim
-            payout.update!(submitted_at: nil, submitted_by: nil, failure_code: nil)
-          end
+          return false unless payout.submission_unknown? && payout.released_at.nil? && payout.razorpay_payout_id.nil?
+          return false unless payout.slice(*claim.keys) == claim
+          return false if payout.settled_at || payout.credit_settled_at || payout.bank_credit
+
+          payout.update!(submitted_at: nil, submitted_by: nil, failure_code:)
         end
       end
 

@@ -86,6 +86,39 @@ RSpec.describe PaymentProviders::RazorpayClient do
         end
     end
 
+    ["key", "secret"].each do |credential|
+      it "identifies a direct bank payout 401 rejecting the API #{credential}" do
+        body = { error: { code: "BAD_REQUEST_ERROR", description: "The api #{credential} provided is invalid",
+          source: "NA", step: "NA", reason: "NA", metadata: {} } }
+        request = create_request.to_return(status: 401, body: body.to_json,
+          headers: { "Content-Type" => "application/json", "WWW-Authenticate" => 'Basic realm="Razorpay"' })
+
+        expect { client.create_bank_payout(payload, idempotency_key: "idem-fixture") }
+          .to raise_error(described_class::Error) do |failure|
+            expect(failure.class.name).to eq("PaymentProviders::RazorpayClient::BankPayoutAuthenticationDeclined")
+          end
+        expect(request).to have_been_requested.once
+      end
+    end
+
+    [
+      [400, 'Basic realm="Razorpay"', {}],
+      [403, 'Basic realm="Razorpay"', {}],
+      [401, nil, {}],
+      [401, 'Bearer realm="Razorpay"', {}],
+      [401, 'Basic realm="Razorpay"', { id: "pout_conflicting" }],
+      [401, 'Basic realm="Razorpay"', { error: { code: "BAD_REQUEST_ERROR", description: "IP is not allowed" } }]
+    ].each do |status, challenge, extra|
+      it "holds ambiguous status #{status}, challenge #{challenge.inspect}, extra fields #{extra.keys}" do
+        body = { error: { code: "BAD_REQUEST_ERROR", description: "The api key provided is invalid" } }.merge(extra)
+        headers = { "Content-Type" => "application/json", "WWW-Authenticate" => challenge }.compact
+        request = create_request.to_return(status:, body: body.to_json, headers:)
+        expect { client.create_bank_payout(payload, idempotency_key: "idem-fixture") }
+          .to raise_error(described_class::Error) { |failure| expect(failure).to be_an_instance_of(described_class::Error) }
+        expect(request).to have_been_requested.once
+      end
+    end
+
     it "treats a transport timeout as an unconfirmed outcome" do
       create_request.to_timeout
 
@@ -94,9 +127,29 @@ RSpec.describe PaymentProviders::RazorpayClient do
           expect(error).to be_an_instance_of(described_class::Error)
         end
     end
+
+    it "holds a credential-shaped 401 with conflicting duplicate JSON fields" do
+      create_request.to_return(status: 401, body: '{"error":{"code":"BAD_REQUEST_ERROR","description":"IP is not allowed",' \
+        '"description":"The api key provided is invalid"}}',
+        headers: { "Content-Type" => "application/json", "WWW-Authenticate" => 'Basic realm="Razorpay"' })
+
+      expect { client.create_bank_payout(payload, idempotency_key: "idem-fixture") }
+        .to raise_error(described_class::Error, /could not be confirmed/) { |failure| expect(failure).to be_an_instance_of(described_class::Error) }
+    end
   end
 
   describe "#fetch_bank_payout" do
+    it "does not classify a read failure as a rejected submission" do
+      body = { error: { code: "BAD_REQUEST_ERROR", description: "The api key provided is invalid" } }
+      stub_request(:get, "https://api.razorpay.com/v1/payouts/pout_fixture")
+        .to_return(status: 401, body: body.to_json,
+          headers: { "Content-Type" => "application/json", "WWW-Authenticate" => 'Basic realm="Razorpay"' })
+
+      expect { client.fetch_bank_payout("pout_fixture") }.to raise_error(described_class::Error) do |failure|
+        expect(failure).to be_an_instance_of(described_class::Error)
+      end
+    end
+
     it "never follows a 303 to another origin" do
       destination = "https://unexpected.example.test/payouts/pout_fixture"
       request = stub_request(:get, "https://api.razorpay.com/v1/payouts/pout_fixture")

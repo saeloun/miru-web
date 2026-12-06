@@ -172,7 +172,7 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     end
   end
 
-  it "lets an owner resume an unclaimed Razorpay payout on the same approved line" do
+  it "lets an owner resume an unclaimed Razorpay payout and retry after rejected credentials" do
     allow(ENV).to receive(:[]).with("MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT").and_return("live")
     provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
       settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
@@ -195,6 +195,10 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
       hash_including(reference_id: payout.idempotency_key, amount: payout.amount_minor), idempotency_key: payout.idempotency_key
     ) do
       expect_provider_change_to_be_blocked(provider, payout)
+      if provider.reload.key_id == "rzp_live_synthetic"
+        raise PaymentProviders::RazorpayClient::BankPayoutAuthenticationDeclined
+      end
+
       {
         "id" => "pout_synthetic", "entity" => "payout", "status" => "processing", "currency" => "INR",
         "amount" => payout.amount_minor, "reference_id" => payout.idempotency_key, "fund_account_id" => "fa_synthetic",
@@ -213,12 +217,18 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
         expect(client).not_to have_received(:create_bank_payout)
 
         click_button "Pay with RazorpayX"
+        expect(page).to have_text("RazorpayX rejected the payout credentials. Update the API keys in Payment settings before trying again.")
+        expect(payout.reload).to have_attributes(submitted_at: nil, failure_code: "razorpay_payout_authentication_declined")
+        expect(client).to have_received(:create_bank_payout).once
+        provider.update!(settings: provider.settings.merge("key_id" => "rzp_live_synthetic_rotated"))
+
+        click_button "Pay with RazorpayX"
         expect(page).to have_text("active · processing")
         expect(page).to have_button("Pay with RazorpayX", disabled: true)
       end
     end
 
-    expect(client).to have_received(:create_bank_payout).once
+    expect(client).to have_received(:create_bank_payout).twice
     expect(payout.reload).to have_attributes(razorpay_payout_id: "pout_synthetic", submitted_at: be_present)
   end
 

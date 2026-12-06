@@ -156,6 +156,42 @@ RSpec.describe Payroll::RazorpaySalary do
     expect(service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest).payout_status).to eq("processed")
   end
 
+  it "releases only a confirmed authentication rejection and retries the same approved payout explicitly" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    allow(PaymentProviders::RazorpayClient).to receive(:new).and_call_original
+    endpoint = "https://api.razorpay.com/v1/payouts"
+    payloads = []
+    headers = { "X-Payout-Idempotency" => payout.idempotency_key }
+    rejected = stub_request(:post, endpoint).with(basic_auth: ["rzp_test_salary", "secret"], headers:).to_return do |request|
+      payloads << request.body
+      { status: 401, body: { error: { code: "BAD_REQUEST_ERROR", description: "The api key provided is invalid" } }.to_json,
+        headers: { "Content-Type" => "application/json", "WWW-Authenticate" => 'Basic realm="Razorpay"' } }
+    end
+
+    expect { service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest) }
+      .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["razorpay_payout_authentication_declined"]) }
+    expect(payout.reload).to have_attributes(submitted_at: nil, submitted_by_id: nil, payout_status: "unsent",
+      razorpay_payout_id: nil, dispatch_payload_digest: be_present, failure_code: "razorpay_payout_authentication_declined")
+    frozen_payload = payout.dispatch_payload_digest
+    expect(rejected).to have_been_requested.once
+
+    provider.update!(settings: provider.settings.merge("key_id" => "rzp_test_rotated", "key_secret" => "rotated-synthetic"))
+    accepted = stub_request(:post, endpoint).with(basic_auth: ["rzp_test_rotated", "rotated-synthetic"], headers:).to_return do |request|
+      payloads << request.body
+      { status: 201, body: payout_response(payout).to_json, headers: { "Content-Type" => "application/json" } }
+    end
+    expect(accepted).not_to have_been_requested
+
+    retried = service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    expect(retried).to have_attributes(id: payout.id, razorpay_payout_id: "pout_synthetic",
+      dispatch_payload_digest: frozen_payload, payout_status: "processing")
+    expect(accepted).to have_been_requested.once
+    expect(payloads.size).to eq(2)
+    expect(payloads.first).to eq(payloads.last)
+  end
+
   it "holds legacy and changed-source unresolved submissions" do
     revision = approve_revision
     allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
@@ -173,6 +209,25 @@ RSpec.describe Payroll::RazorpaySalary do
     end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_payout_source_changed") }
     expect(PayrollRazorpayPayout.bank_activity).to exist(id: payout.id)
     expect(payout.reload.released_at).to be_nil
+  end
+
+  it "preserves provider evidence that arrives before the rejected claim can be cleared" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    allow(client).to receive(:create_bank_payout).and_raise(PaymentProviders::RazorpayClient::BankPayoutAuthenticationDeclined)
+    allow(service).to receive(:clear_unapplied_claim!).and_wrap_original do |clear, claimed, **options|
+      claimed.payroll_run.with_lock do
+        PayrollRazorpayPayout.lock.find(claimed.id).observe_provider_status!(
+          external_id: "pout_observed", status: "processing", failure_code: nil
+        )
+      end
+      clear.call(claimed, **options)
+    end
+
+    result = service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    expect(result).to have_attributes(razorpay_payout_id: "pout_observed", payout_status: "processing", submitted_at: be_present)
+    expect(client).to have_received(:create_bank_payout).once
   end
 
   it "requires revalidation after a new approval even when the payout amount is unchanged" do

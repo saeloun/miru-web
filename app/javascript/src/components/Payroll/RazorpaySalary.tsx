@@ -26,6 +26,8 @@ const issueLabel = (code: string) =>
       "Set MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT to test or live, matching the Razorpay key, before checking or paying.",
     razorpayx_not_configured:
       "Save a RazorpayX API key id and secret in Payment settings.",
+    razorpay_payout_authentication_declined:
+      "RazorpayX rejected the payout credentials. Update the API keys in Payment settings before trying again.",
     razorpay_key_environment_unknown:
       "The Razorpay key must start with rzp_test_ or rzp_live_.",
     razorpayx_account_missing:
