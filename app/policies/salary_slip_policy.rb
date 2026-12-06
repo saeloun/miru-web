@@ -14,6 +14,10 @@ class SalarySlipPolicy < ApplicationPolicy
   alias_method :withdraw?, :create?
   alias_method :email?, :create?
 
+  def destroy?
+    create? && record.employment.company_id == user.current_workspace_id
+  end
+
   def roles
     user.roles.where(resource_type: "Company", resource_id: user.current_workspace_id)
   end

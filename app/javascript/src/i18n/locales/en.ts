@@ -479,6 +479,9 @@ const en = {
     withdrawn: "Withdrawn",
     publish: "Publish salary slip",
     withdraw: "Withdraw salary slip",
+    delete: "Delete salary slip",
+    deleteHelp:
+      "Permanently delete this salary slip and its PDF from the archive.",
     email: "Email employee",
     emailHelp:
       "Send a private sign-in link to this employee. No PDF is attached.",

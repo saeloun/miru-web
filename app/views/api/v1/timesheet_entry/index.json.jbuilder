@@ -12,6 +12,7 @@ json.entries do
             json.type entry[:type]
             json.work_date CompanyDateFormattingService.new(entry[:work_date], company:).process
             json.bill_status entry[:bill_status]
+            json.task_type entry[:task_type]
             json.client entry[:client]
             json.project entry[:project]
             json.project_id entry[:project_id]

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 
 import { IndiaHandoff, IndiaHandoffs, IndiaReport, payrollApi } from "./api";
 import { exactAmount } from "./amount";
+import BankCreditForm from "./BankCreditForm";
 import { errorMessage } from "./paymentLabels";
 import { PtoSummary } from "./PtoPanel";
 import { Badge } from "../ui/badge";
@@ -82,7 +83,7 @@ const issueLabel = (code: string) =>
     mercury_activity_exists:
       "A Mercury payment instruction exists. Resolve it before preparing an India payment.",
     razorpay_salary_activity:
-      "A RazorpayX salary payout has already been sent for this consultant. Do not send another payment.",
+      "A RazorpayX salary payout is already in progress for this consultant.",
     split_not_supported:
       "An active or pending spouse split exists. Withdraw it before using the India account; splits use Mercury.",
     creator_no_longer_authorized:
@@ -185,9 +186,6 @@ const Handoff = ({
   companyId,
   runId,
 }: Actions & { handoff: IndiaHandoff }) => {
-  const [amount, setAmount] = useState("");
-  const [date, setDate] = useState("");
-  const [reference, setReference] = useState("");
   const [evidence, setEvidence] = useState("");
   const [outcome, setOutcome] = useState("delivered");
   const [stopped, setStopped] = useState(false);
@@ -328,68 +326,13 @@ const Handoff = ({
         </form>
       )}
       {handoff.actions.record_credit && (
-        <form
-          className="grid gap-3 sm:grid-cols-2"
-          onSubmit={async event => {
-            event.preventDefault();
-            if (
-              await action("record_credit", {
-                amount,
-                credited_on: date,
-                reference,
-              })
-            ) {
-              setAmount("");
-              setReference("");
-            }
-          }}
+        <BankCreditForm
+          busy={busy}
+          record={credit => action("record_credit", credit)}
         >
-          <p className="text-sm text-muted-foreground sm:col-span-2">
-            Record money actually credited to the beneficiary. This records
-            accounts evidence and does not send a bank transfer. Partial credit
-            keeps reimbursements reserved.
-          </p>
-          <div className="space-y-1">
-            <Label htmlFor={`credit-${handoff.id}`}>Actual INR credit</Label>
-            <Input
-              id={`credit-${handoff.id}`}
-              inputMode="decimal"
-              pattern="[0-9]+(\.[0-9]{1,2})?"
-              required
-              value={amount}
-              onChange={e => setAmount(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor={`date-${handoff.id}`}>Credit date</Label>
-            <Input
-              id={`date-${handoff.id}`}
-              type="date"
-              required
-              value={date}
-              onChange={e => setDate(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1 sm:col-span-2">
-            <Label htmlFor={`reference-${handoff.id}`}>
-              Bank transaction reference
-            </Label>
-            <Input
-              id={`reference-${handoff.id}`}
-              autoComplete="off"
-              required
-              maxLength={200}
-              value={reference}
-              onChange={e => setReference(e.target.value)}
-            />
-          </div>
-          <Button
-            className="sm:col-span-2 sm:justify-self-start"
-            disabled={busy}
-          >
-            Record confirmed credit
-          </Button>
-        </form>
+          Record money actually credited to the beneficiary. Partial credit
+          keeps reimbursements reserved.
+        </BankCreditForm>
       )}
     </section>
   );

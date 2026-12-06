@@ -16,6 +16,7 @@ import {
   Storefront,
   TerminalWindow,
 } from "phosphor-react";
+import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 
 import { subscriptionsApi } from "apis/api";
@@ -59,6 +60,7 @@ type BillingSummary = {
 };
 
 const Billing = () => {
+  const location = useLocation();
   const [status, setStatus] = useState<ApiStatus>(ApiStatus.IDLE);
   const [summary, setSummary] = useState<BillingSummary | null>(null);
   const [processingCheckout, setProcessingCheckout] = useState(false);
@@ -139,14 +141,23 @@ const Billing = () => {
   };
 
   useEffect(() => {
+    const query = new URLSearchParams(location.search);
+    setFeatureGate(query.get("feature"));
+  }, [location.search]);
+
+  useEffect(() => {
     sendGAPageView();
     const query = new URLSearchParams(window.location.search);
     const billing = query.get("billing");
-    const feature = query.get("feature");
-    setFeatureGate(feature);
-    if (billing || feature) {
-      if (billing) setBillingResult(billing);
-      window.history.replaceState({}, "", window.location.pathname);
+    if (billing) {
+      setBillingResult(billing);
+      query.delete("billing");
+      const nextSearch = query.toString();
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`
+      );
     }
 
     if (billing !== "success") {

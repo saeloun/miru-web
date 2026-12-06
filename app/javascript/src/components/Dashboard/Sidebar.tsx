@@ -46,6 +46,7 @@ interface SidebarProps {
     avatar?: string;
     currentWorkspaceId?: number;
   };
+  workspaces?: any[];
 }
 
 const userInitials = (name: string) =>
@@ -65,7 +66,36 @@ const SidebarItem: React.FC<{
   const location = useLocation();
   const [isExpanded, setIsExpanded] = React.useState(false);
 
-  const isActive = item.isActive ?? location.pathname === item.href;
+  const isHrefActive = (href: string) => {
+    if (href.includes("?")) {
+      const [hrefPath, hrefQuery = ""] = href.split("?");
+      if (location.pathname !== hrefPath) {
+        return false;
+      }
+
+      const currentParams = new URLSearchParams(location.search);
+      const hrefParams = new URLSearchParams(hrefQuery);
+
+      return Array.from(hrefParams.entries()).every(
+        ([key, value]) => currentParams.get(key) === value
+      );
+    }
+
+    if (location.pathname === href) {
+      if (href === "/settings/billing") {
+        const feature = new URLSearchParams(location.search).get("feature");
+        if (feature === "reports" || feature === "analytics") {
+          return false;
+        }
+      }
+
+      return true;
+    }
+
+    return href !== "/" && location.pathname.startsWith(`${href}/`);
+  };
+
+  const isActive = item.isActive ?? isHrefActive(item.href);
   const hasChildren = item.children && item.children.length > 0;
   const Icon = item.icon;
 
@@ -217,9 +247,11 @@ const Sidebar: React.FC<SidebarProps> = ({
   className,
   logo,
   user,
+  workspaces: workspacesProp,
 }) => {
   const displayAvatarUrl = getDisplayAvatarUrl(user?.avatar, user?.email, 64);
-  const [workspaces, setWorkspaces] = React.useState<any[]>([]);
+  const [fetchedWorkspaces, setFetchedWorkspaces] = React.useState<any[]>([]);
+  const workspaces = workspacesProp ?? fetchedWorkspaces;
   const [isWorkspaceDialogOpen, setIsWorkspaceDialogOpen] =
     React.useState(false);
 
@@ -228,15 +260,27 @@ const Sidebar: React.FC<SidebarProps> = ({
   >(null);
 
   React.useEffect(() => {
-    if (!user) return;
+    if (!user || workspacesProp !== undefined) return;
+
+    let cancelled = false;
 
     const fetchWorkspaces = async () => {
-      const response = await WorkspaceApi.get();
-      setWorkspaces(response.data.workspaces || []);
+      try {
+        const response = await WorkspaceApi.get();
+        if (!cancelled) {
+          setFetchedWorkspaces(response.data.workspaces || []);
+        }
+      } catch {
+        // Keep current workspace list on transient failure
+      }
     };
 
     fetchWorkspaces();
-  }, [user?.id, user?.currentWorkspaceId]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.currentWorkspaceId, workspacesProp]);
 
   const currentWorkspace = React.useMemo(
     () =>

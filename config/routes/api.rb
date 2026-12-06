@@ -136,7 +136,7 @@ namespace :api, defaults: { format: "json" } do
       get :payments
       post :payments, action: :create_payment
     end
-    resources :salary_slips, only: [:index, :create] do
+    resources :salary_slips, only: [:index, :create, :destroy] do
       member do
         post :publish
         post :withdraw
@@ -485,6 +485,7 @@ namespace :api, defaults: { format: "json" } do
           post :confirm_name
           post :submit
           post :refresh
+          post :record_credit
         end
       end
       resources :india_handoffs, only: [:index, :create], controller: "payroll_india_handoffs" do

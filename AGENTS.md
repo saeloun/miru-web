@@ -41,6 +41,15 @@ Keep this file short. Treat it as a router for repo-specific rules.
 - Before non-trivial planning, review, or bug work, query gbrain for relevant Miru/HaulHub/review history when it is available; if gbrain is unhealthy, continue with local repo evidence and say so plainly.
 - Do not paste secrets or private raw dumps into prompts. Prefer `gbrain query`, `gbrain search`, `gbrain capture`, or source-backed summaries over loading large private corpora directly.
 
+## Agent swarm for releases and larger fixes
+
+- At the start of a release batch, identify what blocks the next production deploy. Start separate implementation, independent review, and CI or deploy-readiness lanes as soon as their inputs are available. While hosted checks run, use free slots for the next release blocker.
+- Use signed-in AGY/Neon for the first bounded implementation, Claude Code for independent review or a separate fix, Kimi for read-only tracing and test gaps, and the configured GLM coding-plan route for another independent task. Use local Qwen or Inkling when a subscription is unavailable or a task fits local compute. Use included quotas only. Keep secrets and customer data out of worker prompts.
+- Launch worker processes with only the environment they need. Scope deployment credentials to the command that uses them. For process diagnostics, select fields explicitly, such as PID, status, and command name.
+- Give a stalled task to an available provider once the original writer is idle and its partial changes have been inspected. Keep the other lanes moving while that handoff happens.
+- Assign each worker a base SHA, owned files or read scope, focused checks, and a time limit. Give every writing worker its own linked worktree and isolate test resources that can collide. Follow `~/.codex/docs/coding-agents.md` for installed routes and restrictions.
+- Codex integrates the patches, verifies the current head, and owns merges, deploys, and production smoke checks. Keep shippable batches moving as they pass their checks while other workers resolve unrelated blockers.
+
 ## Local Development
 
 - Primary local app URL: `http://127.0.0.1:3000`

@@ -95,7 +95,7 @@ class Payroll::ConsultantInvoicePreparation
     def store_preparation!(employment_id:, facts:, reviewed:, expected_revision_digest:, expected_preparation_id:, idempotency_key:, command:, descriptor:, staged:)
       @run.with_lock do
         employment = @run.company.employments.kept.find(employment_id)
-        sources = lock_settlement_sources(employment)
+        sources = Payroll::ConsultantInvoiceIssue.lock_settlement_sources(@run, employment.id)
         employment.with_lock do
           authorize!(employment, reviewed:, mode: facts["mode"])
           scope = preparations(employment)
@@ -133,8 +133,7 @@ class Payroll::ConsultantInvoicePreparation
       validate_current_financial_year!(facts)
       line = revision&.payroll_payload&.fetch("lines", [])&.find { |entry| entry["employment_id"] == employment.id && entry["pay_type"] == "consultant" }
       currently_approved = Payroll::Workflow.new(@run).status == "approved"
-      group, legs, handoff, payout = sources
-      historical_credit = !currently_approved && line && Payroll::ConsultantInvoiceIssue.new(@run, employment_id: employment.id).credited_source_for_review?(revision:, line:, group:, legs:, handoff:, payout:)
+      historical_credit = !currently_approved && line && Payroll::ConsultantInvoiceIssue.new(@run, employment_id: employment.id).credited_source_for_review?(revision:, line:, **sources)
       unless line && Payroll::ConsultantInvoiceIssue.revision_intact?(@run, revision) && (currently_approved || historical_credit)
         raise Payroll::Workflow::Conflict, "An approved consultant revision or intact confirmed historical credit is required"
       end
@@ -170,14 +169,6 @@ class Payroll::ConsultantInvoicePreparation
 
     def preparations(employment)
       PayrollInvoicePreparation.where(company_id: @run.company_id, payroll_run: @run, employment:)
-    end
-
-    def lock_settlement_sources(employment)
-      group = PayrollPaymentGroup.where(company_id: @run.company_id, payroll_run: @run, employment:).lock.first
-      legs = group ? group.payroll_payment_instructions.order(:id).lock.to_a : []
-      handoff = PayrollIndiaHandoff.active.where(company_id: @run.company_id, payroll_run: @run, employment:).lock.first
-      payout = PayrollRazorpayPayout.open.where(company_id: @run.company_id, payroll_run: @run, employment:).lock.first
-      [group, legs, handoff, payout]
     end
 
     def replay(scope, key, command)

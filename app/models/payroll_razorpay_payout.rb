@@ -4,6 +4,7 @@ class PayrollRazorpayPayout < ApplicationRecord
   VALIDATION_STATUSES = %w[pending active invalid failed].freeze
   NAME_MATCHES = %w[pending matched review].freeze
   PAYOUT_STATUSES = %w[unsent queued pending processing processed failed reversed cancelled].freeze
+  ACTIVE_STATUS_RANK = { "pending" => 0, "queued" => 1, "processing" => 2, "processed" => 3 }.freeze
 
   belongs_to :company
   belongs_to :payroll_run
@@ -13,12 +14,11 @@ class PayrollRazorpayPayout < ApplicationRecord
   belongs_to :prepared_by, class_name: "User"
   belongs_to :submitted_by, class_name: "User", optional: true
   belongs_to :name_confirmed_by, class_name: "User", optional: true
-
-  after_update_commit :enqueue_consultant_invoice, if: :newly_processed?
+  has_one :bank_credit, class_name: "PayrollIndiaCredit", dependent: :restrict_with_exception
 
   attr_readonly :company_id, :payroll_run_id, :payroll_revision_id, :employment_id,
     :consultant_compensation_id, :prepared_by_id, :amount_minor, :bank_details_digest,
-    :account_mask, :idempotency_key
+    :account_mask, :idempotency_key, :source_context_digest
 
   validates :amount_minor, numericality: { only_integer: true, greater_than: 0 }
   validates :validation_status, inclusion: { in: VALIDATION_STATUSES }
@@ -27,21 +27,77 @@ class PayrollRazorpayPayout < ApplicationRecord
   validates :idempotency_key, :bank_details_digest, :account_mask, presence: true
 
   scope :open, -> { where(released_at: nil) }
-  scope :bank_activity, -> { open.where.not(payout_status: %w[unsent failed cancelled reversed]) }
+  scope :bank_activity, -> {
+    where.not(payout_status: %w[unsent cancelled reversed])
+      .or(where(payout_status: "unsent").where.not(submitted_at: nil))
+      .or(where(payout_status: %w[cancelled reversed]).where.not(settled_at: nil)).open
+  }
+  after_update_commit :enqueue_consultant_invoice,
+    if: -> { saved_change_to_credit_settled_at? && credit_settled_at_before_last_save.nil? && credit_settled_at.present? }
+
+  def self.source_digest(provider)
+    return unless provider&.id && provider.name == PaymentsProvider::RAZORPAY_PROVIDER
+
+    mode = Payroll::RazorpayWrites.environment_for(provider.key_id)
+    account_number = provider.payout_account_number.to_s
+    return unless mode && account_number.match?(/\A\d{5,30}\z/)
+
+    key = ActiveRecord::Encryption.config.deterministic_key
+    return unless key.is_a?(String) && key.present?
+
+    payload = JSON.generate(["payroll_razorpay_payout_source:v1", provider.company_id, provider.id, mode, account_number])
+    OpenSSL::HMAC.hexdigest("SHA256", key, payload)
+  end
+
+  def source_matches?(provider)
+    source_context_digest.present? && provider&.company_id == company_id && source_context_digest == self.class.source_digest(provider)
+  end
+
+  def provider_reference
+    idempotency_key
+  end
 
   def retryable?
-    payout_status.in?(%w[failed cancelled reversed])
+    payout_status.in?(%w[cancelled reversed]) && settled_at.nil?
   end
 
   def sent?
-    razorpay_payout_id.present? || !payout_status.in?(%w[unsent failed])
+    submission_unknown? || razorpay_payout_id.present? || payout_status != "unsent"
+  end
+
+  def bank_credit_status
+    return "reversed_review" if payout_status == "reversed" && settled_at.present?
+    return unless payout_status == "processed"
+    return "confirmed" if credit_settled_at.present?
+
+    bank_credit ? "settlement_review" : "awaiting_confirmation"
+  end
+
+  def observe_provider_status!(external_id:, status:, failure_code:)
+    return unless provider_transition_allowed?(status)
+
+    update!(razorpay_payout_id: external_id, payout_status: status, failure_code:,
+      settled_at: status == "processed" ? (settled_at || Time.current) : settled_at)
+    if status == "reversed" && credit_settled_at.present?
+      Payroll::PtoRecovery.returned!(payroll_run, employment_id, payroll_revision_id:)
+    end
+  end
+
+  def submission_unknown?
+    payout_status == "unsent" && submitted_at.present?
+  end
+
+  def provider_transition_allowed?(next_status)
+    return false unless PAYOUT_STATUSES.include?(next_status) && !next_status.in?(["unsent", payout_status])
+    return false if payout_status.in?(%w[cancelled reversed])
+    return next_status == "reversed" if payout_status.in?(%w[failed processed])
+
+    current_rank = ACTIVE_STATUS_RANK[payout_status]
+    next_rank = ACTIVE_STATUS_RANK[next_status]
+    !current_rank || !next_rank || next_rank > current_rank
   end
 
   private
-
-    def newly_processed?
-      saved_change_to_payout_status? && payout_status == "processed" && settled_at.present? && released_at.nil?
-    end
 
     def enqueue_consultant_invoice
       PayrollConsultantInvoiceIssueJob.enqueue_safely(payroll_run_id, employment_id)

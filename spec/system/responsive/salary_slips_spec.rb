@@ -86,6 +86,64 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
     end
   end
 
+  it "identifies the exact slip before deleting it and preserves another slip for the same month" do
+    slip = draft_slip
+    previous = employment.salary_slips.create!(uploaded_by: admin, source: "Original provider", pay_month: slip.pay_month,
+      file: { io: File.open(Rails.root.join("spec/support/fixtures/pdf-file.pdf")),
+              filename: "original.pdf", content_type: "application/pdf" })
+    previous.publish!(actor: admin)
+    slip.publish!(actor: admin)
+
+    with_forgery_protection do
+      sign_in(employee)
+      visit "/salary-slips"
+      within("tbody tr", text: "approved.pdf") do
+        expect(page).not_to have_button("Delete")
+      end
+
+      sign_in(admin)
+      visit "/salary-slips"
+      expect(page).to have_css("tbody tr", text: "original.pdf")
+      within("tbody tr", text: "approved.pdf") { click_button "Delete", exact: true }
+      within("[role='dialog']", text: "Delete salary slip") do |dialog|
+        expect(page).to have_content("approved.pdf")
+        expect(page).to have_content("Approved provider")
+        expect(page).to have_content("Published")
+        expect(page).not_to have_content("original.pdf")
+        description_id = dialog["aria-describedby"]
+        expect(page).to have_css("[id='#{description_id}']", text: "Permanently delete this salary slip and its PDF")
+        page.save_screenshot(Rails.root.join("tmp", "salary-slip-delete-confirmation.png"))
+        click_button "Cancel"
+      end
+      expect(page).not_to have_css("[role='dialog']")
+      within("tbody tr", text: "approved.pdf") do
+        expect(page).to have_css("button:focus", text: "Delete", exact_text: true)
+      end
+      expect(SalarySlip.exists?(slip.id)).to be(true)
+
+      page.current_window.resize_to(390, 844)
+      within("tbody tr", text: "approved.pdf") do
+        delete_button = find_button("Delete", exact: true)
+        delete_button.execute_script("this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })")
+        delete_button.click
+      end
+      within("[role='dialog']") do
+        expect(page).to have_content("approved.pdf")
+        page.save_screenshot(Rails.root.join("tmp", "salary-slip-delete-confirmation-mobile.png"))
+        click_button "Delete salary slip", exact: true
+      end
+      expect(page).not_to have_css("[role='dialog']")
+      expect(page).not_to have_css("tbody tr", text: "approved.pdf")
+      expect(page).to have_css("tbody tr", text: "original.pdf")
+      expect(SalarySlip.exists?(slip.id)).to be(false)
+      expect(previous.reload.status).to eq("withdrawn")
+
+      sign_in(employee)
+      visit "/salary-slips"
+      expect(page).not_to have_css("tbody tr", text: "approved.pdf")
+    end
+  end
+
   it "shows a competing withdrawal's publication error inside the still-open confirmation" do
     slip = draft_slip
     sign_in(admin)

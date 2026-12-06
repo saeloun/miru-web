@@ -195,6 +195,7 @@ RSpec.describe "Internal feedback notice journeys", type: :system, js: true do
     HiringFeedbackRequestsJob.perform_now
     open_history(width: 375)
     expect(page).to have_text(candidate_name)
+    expect(page).to have_text("Approved feedback_prompt")
     admin.remove_role(:admin, company)
     click_button "Refresh message history"
     expect(page).to have_css('[role="alert"]', text: /authorized|Forbidden/i)
@@ -205,6 +206,7 @@ RSpec.describe "Internal feedback notice journeys", type: :system, js: true do
     capture("feedback-notices-admin-denied-mobile")
     admin.add_role(:admin, company)
     open_history(width: 375)
+    expect(page).to have_text("Approved feedback_prompt")
     allow_any_instance_of(Api::V1::Hiring::FeedbackMessagesController).to receive(:index) do |controller|
       controller.render(json: { company_id: company.id + 1, messages: [], pagination: { page: 1, per_page: 20, has_more: false } })
     end

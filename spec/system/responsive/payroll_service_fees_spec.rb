@@ -109,7 +109,7 @@ RSpec.describe "Consultant service-period fee review", type: :system, js: true d
     expect(page).to have_field("Service-period base fee (INR)", with: "50000", disabled: false)
     expect(page).to have_text("Scheduled service: 4320.0 minutes")
     click_button "Save service-period basis"
-    expect(page).to have_no_field("Service-period base fee (INR)")
+    expect(page).to have_no_field("Service-period base fee (INR)", disabled: :all)
     expect(ConsultantServiceFeeReview.count).to eq(1)
   end
 

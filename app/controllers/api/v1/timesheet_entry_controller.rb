@@ -76,6 +76,6 @@ class Api::V1::TimesheetEntryController < Api::V1::ApplicationController
     end
 
     def timesheet_entry_params
-      params.require(:timesheet_entry).permit(:project_id, :duration, :work_date, :note, :bill_status)
+      params.require(:timesheet_entry).permit(:project_id, :duration, :work_date, :note, :bill_status, :task_type)
     end
 end

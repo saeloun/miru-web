@@ -411,6 +411,14 @@ export interface RazorpaySalaryPayout {
   name_match: "pending" | "matched" | "review";
   registered_name: string | null;
   payout_status: string;
+  bank_credit_recorded: boolean;
+  bank_credit_status:
+    | "awaiting_confirmation"
+    | "confirmed"
+    | "settlement_review"
+    | "reversed_review"
+    | null;
+  retryable: boolean;
   razorpay_payout_id: string | null;
   failure_code: string | null;
   account_mask: string;
@@ -432,6 +440,7 @@ export interface RazorpaySalary {
   environment: "test" | "live" | null;
   source_account_configured: boolean;
   revision_digest: string | null;
+  permissions: { manage: boolean; record_credit: boolean };
   lines: RazorpaySalaryLine[];
 }
 
@@ -550,7 +559,7 @@ export const payrollApi = {
   razorpayPayoutAction: (
     id: string,
     payoutId: number,
-    action: "confirm_name" | "submit" | "refresh",
+    action: "confirm_name" | "submit" | "refresh" | "record_credit",
     companyId: string,
     payload: Payload
   ) =>

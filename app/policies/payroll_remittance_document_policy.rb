@@ -22,6 +22,11 @@ class PayrollRemittanceDocumentPolicy < ApplicationPolicy
   end
 
   def create?
-    show? && Payroll::Entitlement.enabled?(record.company_id) && record.submission_state == "accepted"
+    return false unless show? && Payroll::Entitlement.enabled?(record.company_id)
+    return record.submission_state == "accepted" unless record.is_a?(PayrollRazorpayPayout)
+
+    credit = record.bank_credit
+    record.payout_status == "processed" && record.released_at.nil? &&
+      credit&.company_id == record.company_id && credit.amount_minor == record.amount_minor
   end
 end

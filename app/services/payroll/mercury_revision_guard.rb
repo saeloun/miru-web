@@ -20,15 +20,7 @@ module Payroll
     end
 
     def check!(payload)
-      protected_reports = protected_india_handoffs.to_a
-      india_handoffs.find_each do |handoff|
-        line = payload["lines"].find { |entry| entry["employment_id"] == handoff.employment_id }
-        retained_report = protected_reports.find { |report| report.id == handoff.id }
-        next if line && (IndiaHandoff.line_digest(line) == handoff.line_digest ||
-          retained_report && protected_line_with_reports?(line, protected_reports) && protected_india_report?(retained_report, line))
-
-        raise Workflow::Conflict, "An India payroll handoff exists, so its approved report and claims must stay unchanged in this revision"
-      end
+      check_india_handoffs!(payload)
       in_flight_groups.each do |group|
         line = payload["lines"].find { |entry| entry["employment_id"] == group.employment_id }
         next if line && PayrollPaymentGroup.line_digest(line) == group.line_digest
@@ -64,14 +56,21 @@ module Payroll
 
     private
 
+      def check_india_handoffs!(payload)
+        protected_reports = protected_india_handoffs.to_a
+        india_handoffs.find_each do |handoff|
+          line = payload["lines"].find { |entry| entry["employment_id"] == handoff.employment_id }
+          retained_report = protected_reports.find { |report| report.id == handoff.id }
+          next if line && (IndiaHandoff.line_digest(line) == handoff.line_digest ||
+            retained_report && protected_line_with_reports?(line, protected_reports) && protected_india_report?(retained_report, line))
+
+          raise Workflow::Conflict, "An India payroll handoff exists, so its approved report and claims must stay unchanged in this revision"
+        end
+      end
+
       def protected_line_with_reports?(line, reports)
         employment_id = line["employment_id"]
-        current = @run.current_revision&.payroll_payload&.fetch("lines", [])&.find { |entry| entry["employment_id"] == employment_id }
-        return false unless current && self.class.same_line?(current, line)
-        unless current.dig("preparation", "billing_identity") == line.dig("preparation", "billing_identity")
-          employment = Employment.find_by(id: employment_id, company_id: @run.company_id)
-          return false unless employment && BillingIdentity.new(employment).valid_binding?(line.dig("preparation", "billing_identity"))
-        end
+        return false unless matches_current_line?(line, employment_id)
 
         return true if reports.any? { |report| report.employment_id == employment_id && protected_india_report?(report, line) }
         return true if protecting_payouts.where(employment_id:).any? { |payout| protected_payout?(payout, line) }
@@ -86,6 +85,17 @@ module Payroll
         end
       rescue NoMethodError, KeyError, TypeError
         false
+      end
+
+      def matches_current_line?(line, employment_id)
+        current = @run.current_revision&.payroll_payload&.fetch("lines", [])&.find { |entry| entry["employment_id"] == employment_id }
+        return false unless current && self.class.same_line?(current, line)
+
+        billing_identity = line.dig("preparation", "billing_identity")
+        return true if current.dig("preparation", "billing_identity") == billing_identity
+
+        employment = Employment.find_by(id: employment_id, company_id: @run.company_id)
+        employment && BillingIdentity.new(employment).valid_binding?(billing_identity)
       end
 
       def protected_india_report?(handoff, line)
