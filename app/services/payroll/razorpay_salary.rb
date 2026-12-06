@@ -148,10 +148,12 @@ module Payroll
       end
 
       def release_stale!(payout, prepared, source)
-        require_source!(payout, source) if payout.sent?
+        retryable = payout.retryable?
+        held = payout.sent? && !retryable
+        require_source!(payout, source) if held
         return if payout.bank_details_digest == prepared.dig(:report, "bank_digest") &&
-          payout.payroll_revision_id == @run.current_revision.id && payout.source_matches?(source) && !payout.retryable?
-        blocked!("bank_details_changed_after_payout") if payout.sent? && !payout.retryable?
+          payout.payroll_revision_id == @run.current_revision.id && payout.source_matches?(source) && !retryable
+        blocked!("bank_details_changed_after_payout") if held
 
         payout.update!(released_at: Time.current)
       end

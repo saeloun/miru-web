@@ -360,6 +360,26 @@ RSpec.describe Payroll::RazorpaySalary do
     end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_salary_activity") }
   end
 
+  it "validates a replacement under a new funding account after definitive rejection" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    payout.update!(payout_status: "pending", razorpay_payout_id: "pout_rejected")
+    allow(client).to receive(:fetch_bank_payout).with("pout_rejected")
+      .and_return(payout_response(payout, id: "pout_rejected", status: "rejected"))
+    expect(service.refresh!(actor: owner, payout_id: payout.id, expected_digest: revision.digest).payout_status).to eq("rejected")
+
+    account_number = "2323230003049620"
+    provider.update!(settings: provider.settings.merge("payout_account_number" => account_number))
+    replacement = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+
+    expect(payout.reload).to have_attributes(payout_status: "rejected", released_at: be_present)
+    expect(replacement.id).not_to eq(payout.id)
+    expect(replacement.idempotency_key).not_to eq(payout.idempotency_key)
+    expect(replacement).to be_source_matches(provider)
+    expect(client).to have_received(:validate_bank_account).with(hash_including(account_number:))
+  end
+
   it "keeps a payout reserved after a stale response or a reversal after processing completed" do
     revision = approve_revision
     allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))

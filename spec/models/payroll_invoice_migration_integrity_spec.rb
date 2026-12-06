@@ -18,12 +18,16 @@ RSpec.describe "Payroll invoice migration integrity" do
     ActiveRecord::Base.connection_pool.migration_context
   end
 
+  def run_migration(direction, version)
+    travel_back { migration_context.run(direction, version) }
+  end
+
   def remittance_migration(direction, mode)
     if mode == :direct
       migration = CreatePayrollRemittanceDocuments.new
       migration.safety_assured { migration.public_send(direction) }
     else
-      migration_context.run(direction, remittance_version)
+      run_migration(direction, remittance_version)
     end
   end
 
@@ -39,9 +43,9 @@ RSpec.describe "Payroll invoice migration integrity" do
     unless migration_context.get_all_versions.include?(review_version)
       migration = PreserveConsultantInvoiceDeliveryReviews.new
       migration.safety_assured { migration.down } if connection.column_exists?(:payroll_consultant_invoice_deliveries, :reconciled_by_id)
-      migration_context.run(:up, review_version)
+      run_migration(:up, review_version)
     end
-    Array(@rewound_remittance_versions).reverse_each { |version| migration_context.run(:up, version) }
+    Array(@rewound_remittance_versions).reverse_each { |version| run_migration(:up, version) }
     connection.schema_cache.clear!
     [PayrollRemittanceDocument, PayrollConsultantInvoiceDelivery].each(&:reset_column_information)
   end
@@ -91,19 +95,19 @@ RSpec.describe "Payroll invoice migration integrity" do
   end
 
   it "rolls back interrupted reconciliation DDL and permits a complete retry" do
-    migration_context.run(:down, review_version)
+    run_migration(:down, review_version)
     original = delivery_definition
     RSpec::Mocks.with_temporary_scope do
       allow(ActiveRecord::Base.connection).to receive(:validate_check_constraint).and_wrap_original do |method, *args, **options|
         method.call(*args, **options)
         raise "Synthetic interruption after reconciliation constraints"
       end
-      expect { migration_context.run(:up, review_version) }.to raise_error(StandardError, /Synthetic interruption/)
+      expect { run_migration(:up, review_version) }.to raise_error(StandardError, /Synthetic interruption/)
     end
     expect(delivery_definition).to eq(original)
     expect(migration_context.get_all_versions).not_to include(review_version)
 
-    migration_context.run(:up, review_version)
+    run_migration(:up, review_version)
     expect(ActiveRecord::Base.connection.columns(:payroll_consultant_invoice_deliveries).map(&:name))
       .to include("reconciled_by_id", "reconciled_at", "reconciliation_evidence")
     expect(migration_context.get_all_versions).to include(review_version)
@@ -129,7 +133,7 @@ RSpec.describe "Payroll invoice migration integrity" do
       ActiveRecord::Base.connection.execute("TRUNCATE payroll_remittance_documents")
       @rewound_remittance_versions = []
       (RAZORPAY_REMITTANCE_VERSIONS & migration_context.get_all_versions).reverse_each do |version|
-        migration_context.run(:down, version)
+        run_migration(:down, version)
         @rewound_remittance_versions << version
       end
       remittance_migration(:down, mode)

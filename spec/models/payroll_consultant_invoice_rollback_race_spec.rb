@@ -34,7 +34,7 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
     [CREATION_VERSION, REVIEW_VERSION].each do |version|
       @migration_context.schema_migration.create_version(version.to_s) unless @migration_context.get_all_versions.include?(version)
     end
-    Array(@rewound_invoice_versions).reverse_each { |version| @migration_context.run(:up, version) }
+    Array(@rewound_invoice_versions).reverse_each { |version| run_migration(:up, version) }
     connection.schema_cache.clear!
     [PayrollInvoicePreparation, PayrollConsultantInvoice, PayrollConsultantInvoiceDelivery].each(&:reset_column_information)
   end
@@ -44,13 +44,17 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
     PayrollRemittanceDocument.reset_column_information
   end
 
+  def run_migration(direction, version)
+    travel_back { @migration_context.run(direction, version) }
+  end
+
   def migrate_down(kind, mode)
     klass, version = kind == :preparation ? [CreatePayrollConsultantInvoices, CREATION_VERSION] : [PreserveConsultantInvoiceDeliveryReviews, REVIEW_VERSION]
     if mode == :direct
       migration = klass.new
       migration.safety_assured { migration.down }
     else
-      @migration_context.run(:down, version)
+      run_migration(:down, version)
     end
   end
 
@@ -145,7 +149,7 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
     it "rolls unused invoice metadata down and up through #{mode}" do
       @rewound_invoice_versions = []
       (RAZORPAY_INVOICE_VERSIONS & @migration_context.get_all_versions).reverse_each do |version|
-        @migration_context.run(:down, version)
+        run_migration(:down, version)
         @rewound_invoice_versions << version
       end
       migrate_down(:review, mode)

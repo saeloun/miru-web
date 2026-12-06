@@ -132,8 +132,7 @@ module PaymentProviders
       def salary_status
         return "rejected" if event == "payout.rejected"
 
-        mapped = STATUS_BY_EVENT.fetch(event) || status_from_payload
-        value = mapped.to_s
+        value = (STATUS_BY_EVENT.fetch(event) || payout_entity["status"]).to_s
         value = "processing" if value == "initiated"
         value if PayrollRazorpayPayout::PAYOUT_STATUSES.include?(value)
       end
