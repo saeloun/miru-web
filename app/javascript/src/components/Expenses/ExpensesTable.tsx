@@ -1127,12 +1127,13 @@ const ExpensesTable: React.FC = () => {
           </DialogHeader>
           <fieldset disabled={isSaving} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="date" className="text-right">
+              <Label htmlFor="date" required className="text-right">
                 {i18n.t("date")}
               </Label>
               <div className="col-span-3 relative" ref={addDatePickerRef}>
                 <Input
                   id="date"
+                  aria-required="true"
                   type="text"
                   readOnly
                   value={
@@ -1162,11 +1163,12 @@ const ExpensesTable: React.FC = () => {
               </div>
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="description" className="text-right">
+              <Label htmlFor="description" required className="text-right">
                 {i18n.t("description")}
               </Label>
               <Input
                 id="description"
+                aria-required="true"
                 value={formData.description}
                 onChange={e =>
                   setFormData({ ...formData, description: e.target.value })
@@ -1176,11 +1178,12 @@ const ExpensesTable: React.FC = () => {
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="amount" className="text-right">
+              <Label htmlFor="amount" required className="text-right">
                 {i18n.t("amount")}
               </Label>
               <Input
                 id="amount"
+                aria-required="true"
                 type="text"
                 inputMode="decimal"
                 value={formData.amount}
@@ -1192,7 +1195,7 @@ const ExpensesTable: React.FC = () => {
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="currency" className="text-right">
+              <Label htmlFor="currency" required className="text-right">
                 {i18n.t("currency")}
               </Label>
               <Select
@@ -1201,7 +1204,11 @@ const ExpensesTable: React.FC = () => {
                   setFormData({ ...formData, currency: value })
                 }
               >
-                <SelectTrigger id="currency" className="col-span-3">
+                <SelectTrigger
+                  id="currency"
+                  aria-required="true"
+                  className="col-span-3"
+                >
                   <SelectValue placeholder={i18n.t("currency")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -1214,14 +1221,18 @@ const ExpensesTable: React.FC = () => {
               </Select>
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="category" className="text-right">
+              <Label htmlFor="category" required className="text-right">
                 {i18n.t("expenses.category")}
               </Label>
               <Select
                 value={selectedCategoryValue}
                 onValueChange={updateCategorySelection}
               >
-                <SelectTrigger className="col-span-3">
+                <SelectTrigger
+                  id="category"
+                  aria-required="true"
+                  className="col-span-3"
+                >
                   <SelectValue
                     placeholder={i18n.t("expenses.selectCategory")}
                   />
@@ -1249,7 +1260,11 @@ const ExpensesTable: React.FC = () => {
             </div>
             {selectedCategoryValue === "Other" && (
               <div className="grid grid-cols-4 items-center gap-4">
-                <Label htmlFor="custom-category" className="text-right">
+                <Label
+                  htmlFor="custom-category"
+                  required
+                  className="text-right"
+                >
                   {i18n.t("expenses.customCategory")}
                 </Label>
                 <Input
@@ -1401,12 +1416,13 @@ const ExpensesTable: React.FC = () => {
           </DialogHeader>
           <fieldset disabled={isSaving} className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-date" className="text-right">
+              <Label htmlFor="edit-date" required className="text-right">
                 {i18n.t("date")}
               </Label>
               <div className="col-span-3 relative" ref={editDatePickerRef}>
                 <Input
                   id="edit-date"
+                  aria-required="true"
                   type="text"
                   readOnly
                   value={
@@ -1436,11 +1452,12 @@ const ExpensesTable: React.FC = () => {
               </div>
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-description" className="text-right">
+              <Label htmlFor="edit-description" required className="text-right">
                 {i18n.t("description")}
               </Label>
               <Input
                 id="edit-description"
+                aria-required="true"
                 value={formData.description}
                 onChange={e =>
                   setFormData({ ...formData, description: e.target.value })
@@ -1450,11 +1467,12 @@ const ExpensesTable: React.FC = () => {
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-amount" className="text-right">
+              <Label htmlFor="edit-amount" required className="text-right">
                 {i18n.t("amount")}
               </Label>
               <Input
                 id="edit-amount"
+                aria-required="true"
                 type="text"
                 inputMode="decimal"
                 value={formData.amount}
@@ -1466,7 +1484,7 @@ const ExpensesTable: React.FC = () => {
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-currency" className="text-right">
+              <Label htmlFor="edit-currency" required className="text-right">
                 {i18n.t("currency")}
               </Label>
               <Select
@@ -1475,7 +1493,11 @@ const ExpensesTable: React.FC = () => {
                   setFormData({ ...formData, currency: value })
                 }
               >
-                <SelectTrigger id="edit-currency" className="col-span-3">
+                <SelectTrigger
+                  id="edit-currency"
+                  aria-required="true"
+                  className="col-span-3"
+                >
                   <SelectValue placeholder={i18n.t("currency")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -1488,14 +1510,18 @@ const ExpensesTable: React.FC = () => {
               </Select>
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="edit-category" className="text-right">
+              <Label htmlFor="edit-category" required className="text-right">
                 {i18n.t("expenses.category")}
               </Label>
               <Select
                 value={selectedCategoryValue}
                 onValueChange={updateCategorySelection}
               >
-                <SelectTrigger className="col-span-3">
+                <SelectTrigger
+                  id="edit-category"
+                  aria-required="true"
+                  className="col-span-3"
+                >
                   <SelectValue
                     placeholder={i18n.t("expenses.selectCategory")}
                   />

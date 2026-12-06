@@ -185,6 +185,7 @@ const ExpenseForm = ({
           >
             <CustomInputText
               readOnly
+              required
               id="transactionDate"
               inputBoxClassName="cursor-pointer"
               label={i18n.t("payments.transactionDate")}
@@ -219,6 +220,7 @@ const ExpenseForm = ({
         </div>
         <div className="mt-6">
           <CustomInputText
+            required
             id="amount"
             label={i18n.t("amount")}
             name="amount"
@@ -229,8 +231,14 @@ const ExpenseForm = ({
           <ErrorSpan message="" />
         </div>
         <div className="mt-6">
-          <label className="text-base font-medium text-muted-foreground">
+          <label
+            htmlFor="expense-category"
+            className="text-base font-medium text-muted-foreground"
+          >
             {i18n.t("expenses.category")}
+            <span aria-hidden="true" className="ml-0.5 text-destructive">
+              *
+            </span>
           </label>
           <div className="mt-1">
             <Select
@@ -246,7 +254,7 @@ const ExpenseForm = ({
                   : (setCustomCategorySelected(false), setCategory(value))
               }
             >
-              <SelectTrigger>
+              <SelectTrigger id="expense-category" aria-required="true">
                 <SelectValue
                   placeholder={i18n.t("expenses.selectCategoryEllipsis")}
                 />
@@ -269,6 +277,7 @@ const ExpenseForm = ({
           {selectedCategoryValue === "Other" && (
             <div className="mt-4">
               <CustomInputText
+                required
                 id="customCategory"
                 label="Custom Category"
                 name="customCategory"

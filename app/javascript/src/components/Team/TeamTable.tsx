@@ -869,9 +869,13 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("contacts.firstName")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="invite-member-first-name"
+                aria-required="true"
                 name="firstName"
                 value={memberForm.firstName}
                 onChange={handleMemberFormChange("firstName")}
@@ -884,9 +888,13 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("contacts.lastName")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="invite-member-last-name"
+                aria-required="true"
                 name="lastName"
                 value={memberForm.lastName}
                 onChange={handleMemberFormChange("lastName")}
@@ -899,9 +907,13 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("email")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="invite-member-email"
+                aria-required="true"
                 name="email"
                 type="email"
                 value={memberForm.email}
@@ -915,9 +927,13 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("role")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <select
                 id="invite-member-role"
+                aria-required="true"
                 name="role"
                 value={memberForm.role}
                 onChange={handleMemberFormChange("role")}
@@ -972,9 +988,13 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("contacts.firstName")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="edit-member-first-name"
+                aria-required="true"
                 name="firstName"
                 value={memberForm.firstName}
                 onChange={handleMemberFormChange("firstName")}
@@ -987,9 +1007,13 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("contacts.lastName")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="edit-member-last-name"
+                aria-required="true"
                 name="lastName"
                 value={memberForm.lastName}
                 onChange={handleMemberFormChange("lastName")}
@@ -1002,9 +1026,13 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("email")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <input
                 id="edit-member-email"
+                aria-required="true"
                 name="email"
                 type="email"
                 value={memberForm.email}
@@ -1018,9 +1046,13 @@ const TeamTable: React.FC = () => {
                 className="text-sm font-medium text-foreground"
               >
                 {i18n.t("role")}
+                <span aria-hidden="true" className="ml-0.5 text-destructive">
+                  *
+                </span>
               </label>
               <select
                 id="edit-member-role"
+                aria-required="true"
                 name="role"
                 value={memberForm.role}
                 onChange={handleMemberFormChange("role")}

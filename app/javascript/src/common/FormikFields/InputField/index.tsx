@@ -25,6 +25,7 @@ const InputField = ({
   setFieldError = null,
   setFieldValue = null,
   marginBottom = "mb-2 xsm:mb-6",
+  required = false,
 }) => {
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const effectiveMarginBottom = hasError ? "mb-2" : marginBottom;
@@ -61,6 +62,7 @@ const InputField = ({
       {label && (
         <Label
           htmlFor={fieldId}
+          required={required}
           className={cn(
             "mb-2 block text-sm font-medium text-muted-foreground",
             labelClassName
@@ -74,6 +76,7 @@ const InputField = ({
           {({ field }) => (
             <Input
               {...field}
+              aria-required={required || undefined}
               autoComplete={autoComplete}
               autoFocus={autoFocus}
               disabled={disabled}
