@@ -1,5 +1,6 @@
 import React, { lazy, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { isAxiosError } from "axios";
 import Api from "apis/api";
 import { useUserContext } from "context/UserContext";
 import { Button } from "../ui/button";
@@ -35,6 +36,7 @@ const Generate = ({
   const [party, setParty] = useState<Party | null>(null);
   const [title, setTitle] = useState(template.title);
   const [error, setError] = useState("");
+  const [versionError, setVersionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const mounted = useRef(true);
@@ -74,7 +76,7 @@ const Generate = ({
 
   const generate = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!party || busy) return;
+    if (!party || busy || versionError) return;
     setBusy(true);
     setError("");
     try {
@@ -84,6 +86,7 @@ const Generate = ({
           agreement: {
             company_id: companyId,
             agreement_template_id: template.id,
+            template_lock_version: template.lock_version,
             title,
             [template.kind === "client" ? "client_id" : "employment_id"]:
               party.id,
@@ -93,7 +96,17 @@ const Generate = ({
       );
       if (mounted.current) navigate(`/agreements/drafts/${data.agreement.id}`);
     } catch (failure) {
-      if (mounted.current) setError(creationFailureMessage(failure, "draft"));
+      if (mounted.current) {
+        const message = creationFailureMessage(failure, "draft");
+        if (
+          isAxiosError(failure) &&
+          failure.response?.data?.code === "agreement_template_changed"
+        ) {
+          setVersionError(message);
+        } else {
+          setError(message);
+        }
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -196,10 +209,19 @@ const Generate = ({
               </Button>
             </div>
           )}
-          {error && (
+          {(versionError || error) && (
             <div role="alert" className="space-y-2">
-              <p className="text-sm text-destructive">{error}</p>
-              {!parties && (
+              <p className="text-sm text-destructive">
+                {versionError || error}
+              </p>
+              {versionError && (
+                <Button asChild variant="outline">
+                  <Link to={`/agreements/templates/${template.id}`}>
+                    Review current master
+                  </Link>
+                </Button>
+              )}
+              {!versionError && !parties && (
                 <Button
                   type="button"
                   variant="outline"
@@ -219,7 +241,7 @@ const Generate = ({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={!party || busy}>
+            <Button type="submit" disabled={!party || busy || !!versionError}>
               {busy ? "Generating…" : "Generate draft"}
             </Button>
           </div>

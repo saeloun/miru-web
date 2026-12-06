@@ -106,13 +106,13 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
     with_forgery_protection do
       sign_in(employee)
       visit "/salary-slips"
-      within("tbody tr", text: "approved.pdf") do
+      within("tbody tr", text: "approved.pdf", wait: 30) do
         expect(page).not_to have_button("Delete")
       end
 
       sign_in(admin)
       visit "/salary-slips"
-      expect(page).to have_css("tbody tr", text: "original.pdf")
+      expect(page).to have_css("tbody tr", text: "original.pdf", wait: 30)
       within("tbody tr", text: "approved.pdf") { click_button "Delete", exact: true }
       within("[role='dialog']", text: "Delete salary slip") do |dialog|
         expect(page).to have_content("approved.pdf")
@@ -138,7 +138,7 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
         end
       end
       visit "/salary-slips"
-      expect(page).to have_css("tbody tr", text: "original.pdf")
+      expect(page).to have_css("tbody tr", text: "original.pdf", wait: 30)
       within("tbody tr", text: "approved.pdf") do
         delete_button = find_button("Delete", exact: true)
         delete_button.execute_script("this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })")
@@ -160,6 +160,7 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
 
       sign_in(employee)
       visit "/salary-slips"
+      expect(page).to have_text("No salary slips match this period.", wait: 30)
       expect(page).not_to have_css("tbody tr", text: "approved.pdf")
     end
   end

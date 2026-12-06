@@ -8,6 +8,7 @@ RSpec.describe "Employee records", type: :request do
   let(:employee) { create(:user, current_workspace: company) }
   let!(:admin_employment) { create(:employment, company:, user: admin, resigned_at: nil) }
   let!(:employment) { create(:employment, company:, user: employee, resigned_at: nil) }
+  let(:workspace_today) { company.resolved_time_zone.today }
 
   before do
     allow(ENV).to receive(:[]).and_call_original
@@ -36,6 +37,28 @@ RSpec.describe "Employee records", type: :request do
       employee_payment: { company_id: company.id, user_id: employee.id, paid_on: "2026-10-01",
         amount: "123.45", currency: "INR", reference: "synthetic-ref", note: "Synthetic payment" }.merge(attributes)
     }, as: :json
+  end
+
+  [
+    ["Asia/Kolkata", Time.utc(2026, 11, 15, 20), :resigned_at, Date.new(2026, 11, 15)],
+    ["America/Los_Angeles", Time.utc(2026, 11, 16, 2), :joined_at, Date.new(2026, 11, 16)]
+  ].each do |zone, now, field, date|
+    it "denies private profile access at the #{zone} workspace-local #{field} boundary" do
+      Time.use_zone("UTC") do
+        travel_to(now) do
+          company.update!(timezone: zone)
+          employment.update_columns(joined_at: Date.new(2020, 1, 1), resigned_at: nil)
+          employment.update_column(field, date)
+          EmployeeRecord.create!(employment:, private_details: { "family_members" => [] })
+          sign_in employee
+
+          get "/api/v1/employee_records"
+
+          expect(response).to have_http_status(:forbidden)
+          expect(response.parsed_body).not_to have_key("employee_record")
+        end
+      end
+    end
   end
 
   it "returns existing profile and employment with empty private defaults without writing a record" do
@@ -426,10 +449,10 @@ RSpec.describe "Employee records", type: :request do
   end
 
   it "allows active Admin prehire preparation without allowing a future employee to access records early" do
-    employment.update_columns(joined_at: Date.tomorrow)
+    employment.update_columns(joined_at: workspace_today.next_day)
     get "/api/v1/employee_records", params: { user_id: employee.id }
     expect(response).to have_http_status(:ok)
-    expect(response.parsed_body.dig("employee_record", "employment", "joined_at")).to eq(Date.tomorrow.iso8601)
+    expect(response.parsed_body.dig("employee_record", "employment", "joined_at")).to eq(workspace_today.next_day.iso8601)
     update_record({ emergency_contact_name: "Future staff contact" })
     expect(response).to have_http_status(:ok)
     sign_in employee
@@ -480,9 +503,9 @@ RSpec.describe "Employee records", type: :request do
     get "/api/v1/employee_records"
     expect(response).to have_http_status(:forbidden)
     sign_in admin
-    [:discarded_at, :resigned_at, :joined_at].each do |attribute|
+    { discarded_at: Date.yesterday, resigned_at: workspace_today.prev_day, joined_at: workspace_today.next_day }.each do |attribute, date|
       old = admin_employment.public_send(attribute)
-      admin_employment.update_column(attribute, attribute == :joined_at ? Date.tomorrow : Date.yesterday)
+      admin_employment.update_column(attribute, date)
       get "/api/v1/employee_records", params: { user_id: employee.id }
       expect(response.status).to be_in([302, 403])
       admin_employment.update_column(attribute, old)
@@ -513,7 +536,7 @@ RSpec.describe "Employee records", type: :request do
   end
 
   it "hides former employees even when roles remain" do
-    employment.update_column(:resigned_at, Date.yesterday)
+    employment.update_column(:resigned_at, workspace_today.prev_day)
     get "/api/v1/employee_records", params: { user_id: employee.id }
     expect(response).to have_http_status(:not_found)
     update_record({ bank_name: "test" })
@@ -627,8 +650,8 @@ RSpec.describe "Employee records", type: :request do
         case change
         when "workspace" then admin.update!(current_workspace: other_company)
         when "role" then admin.remove_role(:admin, company)
-        when "actor_employment" then admin_employment.update_column(:resigned_at, Date.yesterday)
-        when "target_employment" then employment.update_column(:resigned_at, Date.yesterday)
+        when "actor_employment" then admin_employment.update_column(:resigned_at, workspace_today.prev_day)
+        when "target_employment" then employment.update_column(:resigned_at, workspace_today.prev_day)
         end
         bytes
       end

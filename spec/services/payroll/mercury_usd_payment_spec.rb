@@ -330,6 +330,55 @@ RSpec.describe Payroll::MercuryUsdPayment do
     expect(payout.reload).to have_attributes(payout_status: "sent", transaction_status: "sent", settled_at: be_present)
   end
 
+  it "settles the same transaction after a blocked refresh commits during its sent lookup", :committed_ach_profile, :usd_ach_pto do
+    record_synthetic_pto_treatment(unpaid_hours: "1")
+    revision = approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    request = mercury_request("paymentMethod" => "ach", "status" => "approved", "amount" => 4_970.24)
+    write = stub_mercury_write(mercury_json(request))
+    service.submit!(actor: owner, payout_id: payout.id)
+    stub_request(:get, "#{mercury_base}/request-send-money/#{request_id}").to_return(mercury_json(request))
+    transaction = mercury_transaction("amount" => -4_970.24)
+    reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+    transaction_url = %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions}
+    sent_read = true
+    stub_request(:get, transaction_url).to_return do
+      status = "blocked"
+      if sent_read
+        sent_read = false
+        expect(ApplicationRecord.connection.transaction_open?).to be(false)
+        refresh = Thread.new do
+          ApplicationRecord.connection_pool.with_connection do
+            described_class.new(PayrollRun.find(run.id)).refresh!(actor: User.find(owner.id), payout_id: payout.id)
+          end
+        end
+        blocked = Timeout.timeout(30) { refresh.value }
+        expect(blocked).to have_attributes(transaction_status: "blocked", provider_transaction_id: transaction.fetch("id"), settled_at: nil)
+        expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(reservation)
+        status = "sent"
+      end
+      mercury_json({ "total" => 1, "transactions" => [transaction.merge("status" => status)] })
+    ensure
+      refresh&.join(5)
+    end
+
+    expect do
+      result = service.refresh!(actor: owner, payout_id: payout.id)
+      expect(result).to have_attributes(payout_status: "sent", transaction_status: "sent",
+        provider_transaction_id: transaction.fetch("id"), settled_at: be_present)
+      expect(result).to be_settled
+    end.to have_enqueued_job(PayrollConsultantInvoiceIssueJob).once
+    expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to have_attributes(
+      kind: "settled", payroll_revision_id: revision.id, previous_recovery_id: reservation.id)
+
+    conflicting = transaction.merge("id" => SecureRandom.uuid, "status" => "sent")
+    stub_request(:get, transaction_url).to_return(mercury_json({ "total" => 1, "transactions" => [conflicting] }))
+    expect { service.refresh!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::Workflow::Conflict, /Refresh again/)
+    expect(payout.reload.provider_transaction_id).to eq(transaction.fetch("id"))
+    expect(write).to have_been_requested.once
+  end
+
   it "keeps a verified reversal when older pending and sent observations overlap it" do
     approve_usd_revision
     stub_ach_recipient

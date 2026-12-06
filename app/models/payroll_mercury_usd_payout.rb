@@ -2,6 +2,7 @@
 
 class PayrollMercuryUsdPayout < ApplicationRecord
   STATUSES = %w[unsent pending_approval approved rejected cancelled sent failed reversed].freeze
+  RECOVERY_KEY_PATTERN = "ach-[a-f0-9]{32}"
 
   self.filter_attributes += [:idempotency_key, :bank_details_digest, :recipient_digest]
   belongs_to :company

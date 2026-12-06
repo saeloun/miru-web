@@ -77,8 +77,9 @@ RSpec.describe "Private uploaded signature requests", type: :request do
     expect(original.update(title: "Rewrite history")).to be(false)
   end
 
-  it "clears fields and approvals on source replacement and retains the reviewed version" do
+  it "replaces a manual upload with a legacy agreement-like key and retains the reviewed version" do
     record = package
+    record.update_column(:creation_key, "agreement-source-#{"f" * 40}")
     original = record.current_revision
     recipient = { id: "signer", name: "Synthetic Signer", email: "signer@example.test", role: "signer" }
     field = { id: "signature", document_id: original.documents.first.fetch("key"), recipient_id: "signer", page: 2,
@@ -92,6 +93,7 @@ RSpec.describe "Private uploaded signature requests", type: :request do
       files: [upload(Rails.root.join("docs/qa/generic-document-signing-2462/qa-addendum.pdf"))]
     }
     expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.dig("signature_request", "agreement_backed")).to be(false)
     fresh = record.reload.current_revision
     expect(fresh).to have_attributes(status: "draft", fields: [], approved_by_id: nil, approved_at: nil)
     expect(fresh.recipients).to eq([recipient.stringify_keys])
@@ -197,6 +199,76 @@ RSpec.describe "Private uploaded signature requests", type: :request do
     admin.add_role(:owner, other)
     get path
     expect(response).to have_http_status(:not_found)
+  end
+
+  it "suggests the linked consultant's registered account only for an editable current draft" do
+    user = create(:user, first_name: "Synthetic", last_name: "Consultant", email: "registered@example.test",
+      personal_email_id: "personal@example.test", current_workspace: company)
+    employment = create(:employment, company:, user:, employment_type: "contractor",
+      joined_at: company.resolved_time_zone.today + 14, resigned_at: nil)
+    create_package(employment_id: employment.id)
+    expect(response).to have_http_status(:created)
+    details = response.parsed_body.fetch("signature_request")
+    expect(details.fetch("consultant_signatory")).to eq("name" => "Synthetic Consultant", "email" => user.email)
+    expect(details).not_to have_key("client_signatory")
+    expect(details.dig("revision", "recipients")).to be_empty
+    expect(response.body).not_to include(user.personal_email_id)
+    record = SignatureRequest.find(details.fetch("id"))
+    original = record.current_revision
+    path = "/api/v1/signature_requests/#{record.id}"
+
+    user.update_columns(email: "updated-registered@example.test")
+    edit(record, title: "Latest private consultant agreement")
+    expect(response.parsed_body.dig("signature_request", "consultant_signatory", "email")).to eq(user.email)
+    get "#{path}/revisions/#{original.id}"
+    expect(response.parsed_body.fetch("signature_request")).not_to have_key("consultant_signatory")
+    get "/api/v1/signature_requests"
+    expect(response.parsed_body.fetch("signature_requests").sole).not_to have_key("consultant_signatory")
+
+    record.reload.current_revision.update_columns(status: "awaiting_signatures")
+    get path
+    expect(response.parsed_body.fetch("signature_request")).not_to have_key("consultant_signatory")
+    sign_in user
+    get path
+    expect(response).to have_http_status(:forbidden)
+    expect(response.body).not_to include(user.email)
+  end
+
+  it "suggests future consultant starts and omits incomplete, departed or discarded profiles" do
+    user = create(:user)
+    employment = create(:employment, company:, user:, employment_type: "Consultant", resigned_at: nil)
+    create_package(employment_id: employment.id)
+    expect(response).to have_http_status(:created)
+    id = response.parsed_body.dig("signature_request", "id")
+    path = "/api/v1/signature_requests/#{id}"
+
+    travel_to(Time.utc(2026, 12, 7, 0, 15)) do
+      today = company.resolved_time_zone.today
+      expect(today).to eq(Date.new(2026, 12, 6))
+      employment.update_columns(joined_at: today + 1)
+      get path
+      expect(response.parsed_body.dig("signature_request", "consultant_signatory", "email")).to eq(user.email)
+      employment.update_columns(joined_at: today - 1, resigned_at: today)
+      get path
+      expect(response.parsed_body.dig("signature_request", "consultant_signatory", "email")).to eq(user.email)
+      employment.update_columns(joined_at: today - 2, resigned_at: today - 1)
+      get path
+      expect(response.parsed_body.fetch("signature_request")).not_to have_key("consultant_signatory")
+      employment.update_columns(joined_at: nil, resigned_at: nil)
+      get path
+      expect(response.parsed_body.fetch("signature_request")).not_to have_key("consultant_signatory")
+    end
+
+    employment.update_columns(joined_at: company.resolved_time_zone.today - 1, employment_type: "Salaried")
+    get path
+    expect(response.parsed_body.fetch("signature_request")).not_to have_key("consultant_signatory")
+    employment.update_columns(employment_type: "Consultant", discarded_at: Time.current)
+    get path
+    expect(response.parsed_body.fetch("signature_request")).not_to have_key("consultant_signatory")
+    employment.update_columns(discarded_at: nil)
+    user.update_columns(discarded_at: Time.current)
+    get path
+    expect(response.parsed_body.fetch("signature_request")).not_to have_key("consultant_signatory")
   end
 
   it "returns metadata-only lists and audits without loading encrypted content" do

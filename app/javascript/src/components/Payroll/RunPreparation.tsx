@@ -326,6 +326,8 @@ const ConsultantRow = ({
   const update = (patch: Partial<Selection>) =>
     onChange({ ...selection, ...patch });
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const canSelectReimbursements = currency !== "USD";
+  const ReimbursementRow = canSelectReimbursements ? "label" : "div";
 
   return (
     <div
@@ -521,28 +523,38 @@ const ConsultantRow = ({
                       <legend className="text-sm font-medium">
                         Reimbursements (never prorated)
                       </legend>
+                      {!canSelectReimbursements && (
+                        <p className="text-sm text-muted-foreground">
+                          INR reimbursements are paid separately from this USD
+                          payroll run.
+                        </p>
+                      )}
                       {consultant.eligible_expenses.map(claim => (
-                        <label
+                        <ReimbursementRow
                           className="flex min-h-10 items-center gap-2 text-sm"
                           key={claim.id}
                         >
-                          <input
-                            checked={selection.expenseIds.includes(claim.id)}
-                            type="checkbox"
-                            onChange={event =>
-                              update({
-                                expenseIds: event.target.checked
-                                  ? [...selection.expenseIds, claim.id]
-                                  : selection.expenseIds.filter(
-                                      value => value !== claim.id
-                                    ),
-                              })
-                            }
-                          />
-                          {claim.date} · {claim.description || "Claim"} ·{" "}
-                          {exactAmount(claim.amount, claim.currency, false)} ·{" "}
-                          {claim.receipt_count} receipt(s)
-                        </label>
+                          {canSelectReimbursements && (
+                            <input
+                              checked={selection.expenseIds.includes(claim.id)}
+                              type="checkbox"
+                              onChange={event =>
+                                update({
+                                  expenseIds: event.target.checked
+                                    ? [...selection.expenseIds, claim.id]
+                                    : selection.expenseIds.filter(
+                                        value => value !== claim.id
+                                      ),
+                                })
+                              }
+                            />
+                          )}
+                          <span>
+                            {claim.date} · {claim.description || "Claim"} ·{" "}
+                            {exactAmount(claim.amount, claim.currency, false)} ·{" "}
+                            {claim.receipt_count} receipt(s)
+                          </span>
+                        </ReimbursementRow>
                       ))}
                     </fieldset>
                   )}

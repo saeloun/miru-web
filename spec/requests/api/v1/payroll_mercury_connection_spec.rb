@@ -70,6 +70,20 @@ RSpec.describe "Mercury ACH funding settings", type: :request do
     expect(connection.reload.source_account_id).to eq(replacement_account_id)
   end
 
+  it "preserves the source for a legacy unmarked payout with an unknown submission outcome" do
+    payout.update!(idempotency_key: "legacy-ach-claim")
+    expect(payment.review.fetch(:lines).sole.dig("payout", "payout_status")).to eq("submission_uncertain")
+
+    [{ source_account_id: replacement_account_id }, { environment: "live" }].each do |attributes|
+      save_connection(**attributes)
+
+      expect(response).to have_http_status(:conflict)
+      expect(connection.reload).to have_attributes(environment: "sandbox", source_account_id: account_id, read_verified?: true)
+    end
+    expect(payout.reload).to have_attributes(payout_status: "unsent", released_at: nil, provider_request_id: nil)
+    expect(a_request(:post, /request-send-money/)).not_to have_been_made
+  end
+
   it "allows changing sources after credit and PTO have settled" do
     payout.update!(submitted_by: owner, submitted_at: Time.current, provider_request_id: request_id, request_status: "approved",
       payout_status: "sent", transaction_status: "sent", provider_transaction_id: mercury_transaction.fetch("id"), settled_at: Time.current)

@@ -378,6 +378,7 @@ export default function Editor({
               fields={draft.fields}
               editable={editable}
               clientSignatory={record.client_signatory}
+              consultantSignatory={record.consultant_signatory}
               change={recipients =>
                 setDraft(value => ({ ...value, recipients }))
               }
@@ -480,7 +481,7 @@ export default function Editor({
           </Button>
         ))}
       </section>
-      {editable && (
+      {editable && !record.agreement_backed && (
         <section
           aria-label="Replace sources"
           className="space-y-2 rounded-lg border border-border p-4"

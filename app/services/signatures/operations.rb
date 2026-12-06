@@ -7,6 +7,7 @@ class Signatures::Operations
 
   def send_request
     change do |revision|
+      @record.verify_agreement_source!
       unless revision.status == "approved" && revision.approved_by_id && revision.approved_at &&
           revision.approval_digest == revision.content_digest && revision.ready_errors.empty?
         raise SignatureRequest::Conflict, "Record approval for this complete version before sending."

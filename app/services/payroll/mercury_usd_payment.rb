@@ -10,7 +10,7 @@ module Payroll
     Contract = PayrollProviders::MercuryContract
     LIVE_WRITES_SWITCH = "MIRU_PAYROLL_MERCURY_USD_LIVE_WRITES"
     RECONCILABLE_REQUEST_STATUSES = %w[pendingApproval approved].freeze
-    RECOVERY_MARKER = /\Aach-[a-f0-9]{32}\z/
+    RECOVERY_MARKER = /\A#{PayrollMercuryUsdPayout::RECOVERY_KEY_PATTERN}\z/
     REFRESH_STATUS_ATTRIBUTES = %w[request_status payout_status transaction_status provider_transaction_id failure_reason settled_at
       pto_reconciliation_required updated_at].freeze
 
@@ -98,6 +98,8 @@ module Payroll
       payout = find_payout(payout_id)
       blocked!("submission_uncertain") if payout.request_conflicted?
       blocked!("request_missing") if payout.provider_request_id.blank?
+      return refresh_historical!(payout, actor:) if historical_source_changed?(payout)
+
       client = verified_connection!(payout).client
       request = Contract.send_money_request(client.send_money_request(payout.provider_request_id))
       apply_request!(payout, request)
@@ -112,6 +114,71 @@ module Payroll
     end
 
     private
+
+      def historical_source_changed?(payout)
+        historical_payout?(payout) && PayrollMercuryConnection.where(company_id: @company_id, environment: payout.environment)
+          .where.not(source_account_id: payout.source_account_id).exists?
+      end
+
+      def historical_payout?(payout)
+        payout.released_at.nil? && !payout.request_conflicted? && payout.settled_at.present? &&
+          payout.provider_request_id.present? && payout.provider_transaction_id.present? &&
+          payout.payout_status == payout.transaction_status && payout.transaction_status.in?(%w[sent reversed])
+      end
+
+      def refresh_historical!(payout, actor:)
+        PayrollMercuryConnection.with_settings_lock(@company_id) do
+          source = PayrollMercuryConnection.find_by(company_id: @company_id)
+          blocked!("connection_missing") unless source&.read_verified?
+          blocked!("connection_changed") unless source.environment == payout.reload.environment
+          historical_read_failed! unless historical_payout?(payout)
+
+          observed = payout.attributes
+          transaction = historical_transaction!(payout, source.client)
+          authorize_show!(actor)
+          apply_matching_transaction!(payout, transaction, observed) if transaction.status == "reversed"
+          verify_historical_result!(payout.reload, transaction, observed)
+          payout
+        end
+      rescue PayrollProviders::Error
+        historical_read_failed!
+      end
+
+      def historical_transaction!(payout, client)
+        request = Contract.send_money_request(client.send_money_request(payout.provider_request_id))
+        unless request.request_id == payout.provider_request_id && request.status == "approved" && request_matches?(request, payout)
+          historical_read_failed!
+        end
+
+        entries, total = Contract.transactions(client.request_transactions(account_id: payout.source_account_id,
+          request_id: payout.provider_request_id, start: payout.created_at - 1.day))
+        historical_read_failed! unless total == entries.size
+
+        matching = entries.select { |entry| original_request_debit?(entry, payout) || entry.id == payout.provider_transaction_id }
+        transaction = matching.first
+        unless matching.one? && original_request_debit?(transaction, payout) && transaction.id == payout.provider_transaction_id &&
+            transaction.amount_minor == -payout.amount_minor && transaction.status.in?(%w[sent reversed])
+          historical_read_failed!
+        end
+        transaction
+      end
+
+      def original_request_debit?(transaction, payout)
+        transaction.request_id == payout.provider_request_id && transaction.account_id == payout.source_account_id &&
+          transaction.kind == Contract::OUTGOING_KIND
+      end
+
+      def verify_historical_result!(payout, transaction, observed)
+        unless historical_payout?(payout) && payout.transaction_status == transaction.status &&
+            payout.settled_at == observed.fetch("settled_at") && payout.provider_transaction_id == transaction.id &&
+            payout.attributes.except(*REFRESH_STATUS_ATTRIBUTES) == observed.except(*REFRESH_STATUS_ATTRIBUTES)
+          historical_read_failed!
+        end
+      end
+
+      def historical_read_failed!
+        raise Workflow::Conflict, "Mercury could not verify the original ACH payout. Check access to its original funding account and refresh."
+      end
 
       def lines
         @run.current_revision&.payroll_payload&.fetch("lines", []) || []
@@ -333,9 +400,12 @@ module Payroll
         status = transaction.status
         @run.with_lock do
           payout.lock!
-          next if payout.released_at.present? || payout.request_conflicted?
-          next unless applicable_transaction_observation?(payout, transaction, observed)
-          next if payout.provider_transaction_id.present? && payout.provider_transaction_id != transaction.id
+          unless applicable_transaction_observation?(payout, transaction, observed)
+            if status.in?(%w[sent reversed])
+              raise Workflow::Conflict, "Mercury's transaction could not be matched to the current payout. Refresh again before treating this payout as settled."
+            end
+            next
+          end
           next if payout.transaction_status == "reversed" && status != "reversed"
           next if payout.transaction_status == "sent" && !status.in?(%w[sent reversed])
 
@@ -349,13 +419,17 @@ module Payroll
       end
 
       def applicable_transaction_observation?(payout, transaction, observed)
+        return false if payout.released_at.present? || payout.request_conflicted?
+        return false if payout.provider_transaction_id.present? && payout.provider_transaction_id != transaction.id
+
         current = payout.attributes
         return true if current == observed
         return false unless payout.provider_transaction_id == transaction.id
         return false if observed["provider_transaction_id"].present? && observed["provider_transaction_id"] != transaction.id
-        return false unless [payout.transaction_status, transaction.status].in?([%w[pending sent], %w[pending reversed], %w[sent reversed]])
+        return false unless current.except(*REFRESH_STATUS_ATTRIBUTES) == observed.except(*REFRESH_STATUS_ATTRIBUTES)
+        return true if payout.transaction_status == "reversed"
 
-        current.except(*REFRESH_STATUS_ATTRIBUTES) == observed.except(*REFRESH_STATUS_ATTRIBUTES)
+        payout.transaction_status.in?(%w[pending blocked sent]) && transaction.status.in?(%w[sent reversed])
       end
 
       def reconcile_pto!(payout)

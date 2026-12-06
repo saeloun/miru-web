@@ -112,4 +112,30 @@ RSpec.describe "Mercury ACH source changes" do
     submission&.join(5)
     settings&.join(5)
   end
+
+  it "waits for a reversal and keeps the funding source when PTO reconciliation is unresolved" do
+    payout.update!(submitted_by: owner, submitted_at: Time.current, provider_request_id: request_id, request_status: "approved",
+      payout_status: "sent", transaction_status: "sent", provider_transaction_id: mercury_transaction.fetch("id"), settled_at: Time.current)
+    source_id = source.id
+    settings = nil
+    waited_for_reversal = nil
+
+    payout.with_lock do
+      payout.update!(payout_status: "reversed", transaction_status: "reversed", pto_reconciliation_required: true)
+      settings, pid = start_on_another_connection do
+        setup.save!(actor: owner, attributes: { source_account_id: replacement_account_id })
+        :saved
+      rescue Payroll::Workflow::Conflict => error
+        error.message
+      end
+      waited_for_reversal = blocked_on_current_connection?(pid, settings)
+    end
+
+    expect(waited_for_reversal).to be(true)
+    expect(Timeout.timeout(5) { settings.value }).to include("Resolve the ACH payout")
+    expect(PayrollMercuryConnection.find(source_id).source_account_id).to eq(account_id)
+    expect(payout.reload).to have_attributes(transaction_status: "reversed", pto_reconciliation_required: true)
+  ensure
+    settings&.join(5)
+  end
 end

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class HiringPolicy < ApplicationPolicy
-  def index? = EmployeeRecordPolicy.new(user, EmployeeRecord).manage?
+  def index? = EmployeeRecordPolicy.new(user, EmployeeRecord).manage?(today: Date.current)
   alias_method :create?, :index?
 
   def show? = index? && record.company_id == user.current_workspace_id

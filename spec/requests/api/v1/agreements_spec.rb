@@ -53,6 +53,32 @@ RSpec.describe "Private agreement drafts", type: :request do
     expect(master.reload.document).to eq(agreement_document)
   end
 
+  it "copies the selected master version and rejects generation from a stale version" do
+    selected = master.lock_version
+    generate(template_lock_version: selected)
+    expect(response).to have_http_status(:created)
+    original = Agreement.sole
+    expect(original).to have_attributes(source_template_version: selected, document: agreement_document)
+
+    revised_body = agreement_document("The new version of the master")
+    master.update!(document: revised_body)
+    expect { generate(template_lock_version: selected) }.not_to change(Agreement, :count)
+    expect(response).to have_http_status(:conflict)
+    expect(response.parsed_body.fetch("code")).to eq("agreement_template_changed")
+    expect(original.reload).to have_attributes(source_template_version: selected, document: agreement_document)
+
+    generate(template_lock_version: master.lock_version)
+    expect(response).to have_http_status(:created)
+    expect(response.parsed_body.fetch("agreement")).to include("source_template_version" => master.lock_version, "document" => revised_body)
+  end
+
+  it "rejects a supplied template version that is not a nonnegative integer" do
+    [nil, "0", 0.0, -1, []].each do |invalid|
+      expect { generate(template_lock_version: invalid) }.not_to change(Agreement, :count)
+      expect(response).to have_http_status(422)
+    end
+  end
+
   it "allows an incomplete company address to remain a draft rather than crashing generation" do
     company.addresses.destroy_all
     generate
@@ -109,7 +135,7 @@ RSpec.describe "Private agreement drafts", type: :request do
     end
     consultant_master = AgreementTemplate.create!(company:, created_by: admin, kind: "consultant", title: "Consultant master",
       document: agreement_document, fields:)
-    generate(agreement_template_id: consultant_master.id, client_id: nil, employment_id: consultant.id,
+    generate(agreement_template_id: consultant_master.id, template_lock_version: consultant_master.lock_version, client_id: nil, employment_id: consultant.id,
       field_values: { legal_name: "Verified consultant legal name", compensation_amount: "12345.50",
         compensation_currency: "INR", compensation_frequency: "monthly" })
     expect(response).to have_http_status(:created)

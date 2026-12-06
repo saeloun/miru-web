@@ -108,7 +108,9 @@ export type Revision = {
   };
 };
 export type SigningRequest = Summary & {
+  agreement_backed: boolean;
   client_signatory?: Pick<Recipient, "name" | "email">;
+  consultant_signatory?: Pick<Recipient, "name" | "email">;
   revision: Revision;
   revisions: { id: number; number: number; status: string }[];
 };

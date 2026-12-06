@@ -78,9 +78,12 @@ module Payroll
 
         payouts = PayrollMercuryUsdPayout.open.where(company_id: @company.id, environment: connection.environment_in_database,
           source_account_id: connection.source_account_id_in_database)
-        source_required = payouts.where(<<~SQL).exists?
+        payouts.order(:id).lock.pluck(:id)
+
+        recovery_key = "^#{PayrollMercuryUsdPayout::RECOVERY_KEY_PATTERN}$"
+        source_required = payouts.where(<<~SQL, recovery_key).exists?
           (submitted_at IS NOT NULL OR submitted_by_id IS NOT NULL OR provider_request_id IS NOT NULL
-            OR provider_transaction_id IS NOT NULL OR payout_status <> 'unsent'
+            OR provider_transaction_id IS NOT NULL OR payout_status <> 'unsent' OR idempotency_key !~ ?
             OR failure_reason = 'provider_request_conflict' OR pto_reconciliation_required)
           AND (
             failure_reason IS DISTINCT FROM 'provider_request_conflict' AND NOT pto_reconciliation_required

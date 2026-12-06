@@ -5,16 +5,22 @@ module Agreements
     TAGS = { "paragraph" => "p", "bulletList" => "ul", "orderedList" => "ol", "listItem" => "li",
       "table" => "table", "tableRow" => "tr", "tableCell" => "td", "tableHeader" => "th" }.freeze
     MARK_TAGS = { "bold" => "strong", "italic" => "em", "underline" => "u", "strike" => "s" }.freeze
+    SIGNING_TYPES = %w[signature initials].freeze
 
-    def initialize(document, fields:, values:)
-      @document, @fields, @values = document, fields, values
+    def initialize(document, fields:, values:, signable: false)
+      @document, @fields, @values, @signable = document, fields, values, signable
     end
 
     def process
-      errors = Document.new(@document, fields: @fields, values: @values).errors
+      source = Document.new(@document, fields: @fields, values: @values)
+      errors = source.errors
       raise ArgumentError, errors.join(". ") if errors.any?
 
       @fields_by_key = @fields.index_by { |field| field["key"] }
+      if @signable
+        missing = source.missing_required_keys.reject { |key| SIGNING_TYPES.include?(@fields_by_key.fetch(key)["type"]) }
+        raise ArgumentError, "Required agreement content is incomplete: #{missing.join(', ')}" if missing.any?
+      end
       render_node(@document)
     end
 
@@ -49,7 +55,12 @@ module Agreements
       def render_field(key)
         field = @fields_by_key.fetch(key)
         value = @values[key]
-        return escape("[#{field['label']} — incomplete]") if value.nil? || (value.is_a?(String) && value.blank?)
+        return '<span class="signing-slot">&nbsp;</span>' if @signable && SIGNING_TYPES.include?(field["type"])
+        if value.nil? || (value.is_a?(String) && value.blank?)
+          return "" if @signable
+
+          return escape("[#{field['label']} — incomplete]")
+        end
         return value ? "☑" : "☐" if field["type"] == "checkbox"
 
         escape(value)

@@ -105,6 +105,7 @@ namespace :api, defaults: { format: "json" } do
       get "files/:key", on: :member, action: :download
     end
     resources :signature_requests, only: [:index, :show, :create, :update] do
+      post :from_agreement, on: :collection
       resources :operations, only: :create, controller: :signature_operations
       resource :review, only: :show, controller: :signature_request_reviews do
         post :invitations, action: :invite

@@ -50,6 +50,11 @@ const providerStatusLabel = (status: string) =>
     ? "Pending approval"
     : status.charAt(0).toUpperCase() + status.slice(1);
 
+const achLabel = (code: string) =>
+  code === "bank_profile_incomplete"
+    ? "In Employee records, enter the account holder and account number, a 9-digit routing number, and checking or savings. Set the bank country to US and the account currency to USD."
+    : label(code);
+
 const MercuryUsdPaymentsReview = ({
   companyId,
   runId,
@@ -103,7 +108,9 @@ const MercuryUsdPaymentsReview = ({
     try {
       await action();
     } catch (failure) {
-      if (!controller.signal.aborted) setActionError(errorMessage(failure));
+      if (!controller.signal.aborted) {
+        setActionError(errorMessage(failure, achLabel));
+      }
     }
 
     if (controller.signal.aborted) return;
@@ -191,7 +198,7 @@ const MercuryUsdPaymentsReview = ({
               {blocked && (
                 <ul className="list-disc pl-5 text-sm text-destructive">
                   {line.blockers.map(code => (
-                    <li key={code}>{label(code)}</li>
+                    <li key={code}>{achLabel(code)}</li>
                   ))}
                 </ul>
               )}

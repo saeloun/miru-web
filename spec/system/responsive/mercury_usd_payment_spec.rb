@@ -5,8 +5,36 @@ require "rails_helper"
 RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
   include_context "approved mercury USD consultant payroll"
 
+  it "shows the approved USD entitlement in the consultant invoice preview" do
+    line = approve_usd_revision.payroll_payload.fetch("lines").sole
+    expect(line.fetch("currency")).to eq("USD")
+    expect(line.dig("amounts", "net_minor")).to eq(500_000)
+
+    sign_in(accounts)
+    path = "/payroll/#{run.id}/consultant-invoices"
+    row = "section[aria-label='Consultant invoices'] article"
+    visit path
+    within find(row, text: worker.full_name, wait: 45) do
+      net = find("dt", text: /Net .*entitlement/).find(:xpath, "..")
+      expect(net).to have_text("Net USD entitlement USD 5,000.00", normalize_ws: true)
+      expect(page).to have_text("Consultancy fee USD 5,000.00", normalize_ws: true)
+    end
+
+    allow_any_instance_of(Api::V1::PayrollConsultantInvoicesController).to receive(:approved_rows).and_wrap_original do |query, revision|
+      query.call(revision).map { |row| row.except(:currency) }
+    end
+    visit path
+    within find(row, text: worker.full_name, wait: 45) do
+      net = find("dt", text: "Net entitlement", exact_text: true).find(:xpath, "..")
+      expect(net).to have_text("Unavailable")
+      expect(page).to have_no_text(/(?:USD|INR) 5,000\.00/)
+    end
+  end
+
   it "labels USD preparation correctly and saves the entered adjustments without conversion" do
     approve_usd_revision
+    create(:expense, company:, user: worker, description: "Synthetic INR reimbursement", amount: "123.45", currency: "INR",
+      date: Date.new(2026, 11, 10), status: :approved, approved_at: Time.utc(2026, 11, 12, 12))
     sign_in(accounts)
     visit "/payroll/#{run.id}"
     expect(page).to have_text("account ending 7890", wait: 45)
@@ -23,6 +51,12 @@ RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
       fill_in "Other earning (USD)", with: "100.25"
       fill_in "Other deduction (USD)", with: "25.75"
       fill_in "Withholding (USD)", with: "50.10"
+      within(find("fieldset", text: "Reimbursements (never prorated)")) do
+        expect(page).to have_text("Synthetic INR reimbursement")
+        expect(page).to have_text("INR 123.45")
+        expect(page).to have_text("INR reimbursements are paid separately from this USD payroll run.")
+        expect(page).to have_no_css("input[type='checkbox']", visible: :all)
+      end
     end
 
     button = find_button("Save revision for approval", disabled: false)
@@ -36,6 +70,20 @@ RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
     expect(line.fetch("deductions").index_by { |entry| entry.fetch("code") }.transform_values { |entry| entry.fetch("amount_minor") })
       .to eq("other_deduction" => 2_575, "withholding" => 5_010)
     expect(line.fetch("amounts")).to include("net_minor" => 502_440)
+    expect(line.fetch("reimbursements")).to be_empty
+  end
+
+  it "explains the required US bank details when an ACH recipient cannot be matched" do
+    approve_usd_revision
+    employment.employee_record.update!(private_details: us_bank.except("bank_routing_number", "bank_account_type"))
+
+    sign_in(owner)
+    visit "/payroll/#{run.id}"
+    expect(page).to have_button("Match recipient", disabled: true, wait: 45)
+    expect(page).to have_text(/9-digit routing number.*checking or savings/)
+    expect(page).to have_no_text("IFSC and SWIFT")
+    expect(a_request(:post, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+    expect(a_request(:get, %r{#{Regexp.escape(mercury_base)}/recipient/})).not_to have_been_made
   end
 
   it "shows the reconciliation hold and lets the owner refresh the original ACH receipt" do

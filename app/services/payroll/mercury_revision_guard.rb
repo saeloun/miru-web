@@ -49,7 +49,10 @@ module Payroll
 
     def retained_lines
       reports = protected_india_handoffs.to_a
-      Array(@run.current_revision&.payroll_payload&.fetch("lines", [])).select { |line| protected_line_with_reports?(line, reports) }
+      lines = Array(@run.current_revision&.payroll_payload&.fetch("lines", []))
+      usd_employment_ids = lines.filter_map { |line| line["employment_id"] if line.is_a?(Hash) && line["currency"] == "USD" }
+      payout_digests = open_usd_payouts.where(employment_id: usd_employment_ids).pluck(:employment_id, :line_digest).to_h
+      lines.select { |line| protected_line_with_reports?(line, reports, payout_digests:) }
     end
 
     private
@@ -70,7 +73,7 @@ module Payroll
         PayrollMercuryUsdPayout.open.where(company_id: @run.company_id, payroll_run_id: @run.id)
       end
 
-      def protected_line_with_reports?(line, reports)
+      def protected_line_with_reports?(line, reports, payout_digests: nil)
         employment_id = line["employment_id"]
         current = @run.current_revision&.payroll_payload&.fetch("lines", [])&.find { |entry| entry["employment_id"] == employment_id }
         return false unless current && self.class.same_line?(current, line)
@@ -80,7 +83,7 @@ module Payroll
         end
 
         return true if reports.any? { |report| report.employment_id == employment_id && protected_india_report?(report, line) }
-        return true if line["currency"] == "USD" && protected_usd_payout?(line)
+        return true if line["currency"] == "USD" && protected_usd_payout?(line, payout_digests)
 
         groups.where(employment_id:).any? do |group|
           group.in_flight_legs.any? do |leg|
@@ -94,10 +97,14 @@ module Payroll
         false
       end
 
-      def protected_usd_payout?(line)
-        open_usd_payouts.any? do |payout|
-          payout.employment_id == line["employment_id"] && IndiaHandoff.line_digest(line) == payout.line_digest
-        end
+      def protected_usd_payout?(line, payout_digests)
+        employment_id = line["employment_id"]
+        return false unless employment_id.is_a?(Integer)
+
+        digest = IndiaHandoff.line_digest(line)
+        return payout_digests[employment_id] == digest if payout_digests
+
+        open_usd_payouts.exists?(employment_id:, line_digest: digest)
       end
 
       def protected_india_report?(handoff, line)

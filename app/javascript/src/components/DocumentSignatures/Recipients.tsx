@@ -10,12 +10,14 @@ export default function Recipients({
   change,
   editable,
   clientSignatory,
+  consultantSignatory,
 }: {
   recipients: Recipient[];
   fields: Field[];
   change: (value: Recipient[]) => void;
   editable: boolean;
   clientSignatory?: Pick<Recipient, "name" | "email">;
+  consultantSignatory?: Pick<Recipient, "name" | "email">;
 }) {
   const update = (id: string, patch: Partial<Recipient>) =>
     change(
@@ -35,12 +37,13 @@ export default function Recipients({
       },
     ]);
 
+  const linkedSignatory = consultantSignatory ?? clientSignatory;
   const signatoryAlreadyAdded =
-    clientSignatory &&
+    linkedSignatory &&
     recipients.some(
       person =>
         person.email.trim().toLowerCase() ===
-        clientSignatory.email.toLowerCase()
+        linkedSignatory.email.toLowerCase()
     );
 
   return (
@@ -57,14 +60,16 @@ export default function Recipients({
             >
               Add recipient
             </Button>
-            {clientSignatory && (
+            {linkedSignatory && (
               <Button
                 type="button"
                 variant="outline"
                 disabled={full || signatoryAlreadyAdded}
-                onClick={() => add(clientSignatory)}
+                onClick={() => add(linkedSignatory)}
               >
-                Use linked client signatory
+                {consultantSignatory
+                  ? "Use linked consultant"
+                  : "Use linked client signatory"}
               </Button>
             )}
           </div>
