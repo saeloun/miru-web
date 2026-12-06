@@ -158,6 +158,8 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
       if include_signatory && SignatureRequest::EDITABLE_REVISION_STATUSES.include?(revision.status)
         signatory = client_signatory(record)
         result[:client_signatory] = signatory if signatory
+        consultant = consultant_signatory(record)
+        result[:consultant_signatory] = consultant if consultant
       end
       result
     end
@@ -166,8 +168,23 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
       return unless record.client_id
 
       client = current_company.clients.kept.find_by(id: record.client_id)
-      name = client&.signatory_name.to_s.strip
-      email = client&.signatory_email.to_s.strip
+      signer_details(client&.signatory_name, client&.signatory_email)
+    end
+
+    def consultant_signatory(record)
+      return unless record.employment_id
+
+      today = current_company.resolved_time_zone.today
+      employment = current_company.employments.kept.where(id: record.employment_id).where.not(joined_at: nil)
+        .where("LOWER(employments.employment_type) IN (?)", %w[consultant contractor])
+        .where("employments.resigned_at IS NULL OR employments.resigned_at >= ?", today)
+      user = User.kept.joins(:employments).merge(employment).first
+      signer_details(user&.full_name, user&.email)
+    end
+
+    def signer_details(name, email)
+      name = name.to_s.strip
+      email = email.to_s.strip
       return if name.blank? || name.length > 200 || name.match?(/[\x00-\x1F\x7F]/)
       return unless email.length <= 254 && email.match?(URI::MailTo::EMAIL_REGEXP) && !email.match?(/[\x00-\x20\x7F]/)
 
