@@ -188,7 +188,7 @@ group :development, :test, :ci do
 
   # Simple one-liner tests for common Rails functionality
   gem "shoulda-callback-matchers", "~> 1.1.1"
-  gem "shoulda-matchers", "~> 5.1"
+  gem "shoulda-matchers", "~> 8.0"
 
   # Use factory-bot to replace fixtures
   gem "factory_bot_rails"
