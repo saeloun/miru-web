@@ -72,6 +72,7 @@ const LoadedEditor = ({
   );
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const dirty = status !== "All changes saved";
+  const signingBlocked = dirty || busy || conflict || preparing;
   const blocker = useBlocker(dirty || busy);
 
   useEffect(() => {
@@ -441,17 +442,14 @@ const LoadedEditor = ({
           )}
           {isDraft &&
             record.agreement_template_id &&
-            (signingDraft?.version === version.current ? (
+            (!signingBlocked && signingDraft?.version === version.current ? (
               <Button asChild>
                 <Link to={`/agreements/documents/${signingDraft.id}`}>
                   Open signing draft
                 </Link>
               </Button>
             ) : (
-              <Button
-                disabled={dirty || busy || conflict || preparing}
-                onClick={prepareSigning}
-              >
+              <Button disabled={signingBlocked} onClick={prepareSigning}>
                 {preparing ? "Preparing signing draft…" : "Prepare for signing"}
               </Button>
             ))}

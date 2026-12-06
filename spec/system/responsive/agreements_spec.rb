@@ -288,9 +288,51 @@ RSpec.describe "Agreement authoring", type: :system, js: true do
     expect(page).to have_current_path("/agreements/documents/#{request.id}")
     expect(page).to have_field("Document title", with: "Synthetic saved signing copy")
     expect(page).to have_select("Preview document", selected: "agreement-#{draft.id}.pdf")
+    expect(page).to have_no_button("Replace sources", wait: 0)
+    expect(page).to have_no_field("Replacement PDFs", wait: 0)
     find("summary", exact_text: "Read page text").click
     expect(page).to have_text("Original clause")
     expect(@console_errors).to be_empty
+  end
+
+  it "keeps a prepared signing draft out of reach during an in-flight agreement save" do
+    consultant = create(:employment, company:, resigned_at: nil, employment_type: "Consultant")
+    draft = master.build_agreement(created_by: admin, employment: consultant, title: "Synthetic authoring copy",
+      field_values: {}).tap(&:save!)
+    path = "/agreements/drafts/#{draft.id}"
+    open_agreements(path)
+    click_button "Prepare for signing"
+    expect(page).to have_link("Open signing draft", wait: 30)
+    prepared = SignatureRequest.sole
+    prepared_version = draft.lock_version
+    started = Queue.new
+    release = Queue.new
+    allow_any_instance_of(Agreement).to receive(:update!).and_wrap_original do |method, *arguments|
+      started << true
+      release.pop
+      method.call(*arguments)
+    end
+
+    fill_in "Document title", with: "Newer agreement draft"
+    Timeout.timeout(10) { started.pop }
+    expect(page).to have_css('[role="status"]', text: "Saving…")
+    expect(page).to have_no_link("Open signing draft", wait: 0)
+    expect(page).to have_button("Prepare for signing", disabled: true)
+    release << true
+
+    expect_saved
+    expect(page).to have_current_path(path)
+    expect(draft.reload.lock_version).to eq(prepared_version + 1)
+    expect(SignatureRequest.sole).to eq(prepared)
+    click_button "Prepare for signing"
+    expect(page).to have_link("Open signing draft", wait: 30)
+    replacement = SignatureRequest.where.not(id: prepared.id).sole
+    expect(replacement.current_revision.documents.first.fetch("agreement_source")).to include("lock_version" => draft.lock_version)
+    expect(page).to have_link("Open signing draft", href: "/agreements/documents/#{replacement.id}")
+    expect(SignatureOperation.count).to be_zero
+    expect(@console_errors).to be_empty
+  ensure
+    release << true if release
   end
 
   it "protects populated values when changing field types or dropdown options" do

@@ -5,6 +5,7 @@ require "digest"
 module Agreements
   class SignablePdf
     class Unavailable < StandardError; end
+    class UnsupportedSource < ArgumentError; end
 
     Result = Data.define(:company_id, :agreement_id, :lock_version, :bytes, :sha256)
 
@@ -41,7 +42,7 @@ module Agreements
         raise ActiveRecord::StaleObjectError.new(@agreement, "prepare") unless source
 
         unless source.agreement_template_id && source.source_template_version
-          raise ArgumentError, "Use the saved and reviewed template-derived agreement version"
+          raise UnsupportedSource, "Use the saved and reviewed template-derived agreement version"
         end
 
         source

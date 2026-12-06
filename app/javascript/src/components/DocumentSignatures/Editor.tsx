@@ -481,7 +481,7 @@ export default function Editor({
           </Button>
         ))}
       </section>
-      {editable && (
+      {editable && !record.agreement_backed && (
         <section
           aria-label="Replace sources"
           className="space-y-2 rounded-lg border border-border p-4"

@@ -77,7 +77,7 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
     attributes[:creation_key] = "#{AGREEMENT_SOURCE_KEY_PREFIX}#{fingerprint.first(40)}"
     existing = current_user.with_lock do
       authorize_current_workspace!
-      existing_creation(attributes, fingerprint)
+      existing_agreement_creation(attributes, fingerprint)
     end
     return render json: { signature_request: details(existing, existing.current_revision) }, status: 200 if existing
 
@@ -140,6 +140,8 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
       Agreements::SignablePdf.new(agreement:, expected_lock_version: version).process
     rescue Agreements::SignablePdf::Unavailable
       raise Signatures::Upload::Unavailable, "The agreement PDF could not be prepared. Retry from the saved agreement."
+    rescue Agreements::SignablePdf::UnsupportedSource
+      raise Signatures::PdfInfo::InvalidDocument, "Only agreements created from a template can be prepared for signing here."
     rescue ArgumentError
       raise Signatures::PdfInfo::InvalidDocument, "Complete the required agreement fields and save the reviewed version before preparing it for signing."
     end
@@ -162,7 +164,7 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
             authorize_current_workspace!
             agreement.with_lock do
               authorize agreement, :show?
-              if (existing = existing_creation(attributes, fingerprint))
+              if (existing = existing_agreement_creation(attributes, fingerprint))
                 [existing, false]
               else
                 expected = [current_company.id, agreement.id, attributes[:lock_version]]
@@ -187,6 +189,12 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
         raise SignatureRequest::Conflict, "This upload reference belongs to different content. Start a new upload."
       end
       record
+    end
+
+    def existing_agreement_creation(attributes, fingerprint)
+      existing_creation(attributes, fingerprint).tap do |record|
+        record&.with_lock { record.verify_agreement_source! }
+      end
     end
 
     def create_or_recover(attributes, client:, employment:, upload:, fingerprint:)
@@ -241,7 +249,8 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
     end
 
     def details(record, revision, include_signatory: true)
-      result = metadata(record).merge(revision: revision.slice(:id, :number, :title, :status, :content_digest, :signing_options, :created_at, :approved_at).merge(
+      result = metadata(record).merge(agreement_backed: record.agreement_backed?,
+        revision: revision.slice(:id, :number, :title, :status, :content_digest, :signing_options, :created_at, :approved_at).merge(
         documents: revision.documents.map { |document| document.except("blob_id") }, recipients: revision.recipients, fields: revision.fields,
         delivery: revision.delivery_summary),
         revisions: record.signature_revisions.order(number: :desc).pluck(:id, :number, :status, :created_at).map do |id, number, status, created_at|

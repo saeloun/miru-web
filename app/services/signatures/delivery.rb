@@ -50,8 +50,21 @@ class Signatures::Delivery
           @revision.update!(next_reminder_at: nil) if @operation.kind == "remind"
           next false
         end
+        next false if stop_for_agreement_source_mismatch?
+
         true
       end
+    end
+
+    def stop_for_agreement_source_mismatch?
+      return false if @operation.kind != "send" || @record.agreement_source_matches?(@revision)
+
+      if @operation.phase == "preparing" && @revision.provider_envelope_id.nil?
+        stop_undistributed("approval_changed")
+      else
+        finish_locked("failed", "approval_changed")
+      end
+      true
     end
 
     def locked

@@ -3,6 +3,8 @@
 require "rails_helper"
 
 RSpec.describe "Prepare a saved agreement for signing", type: :request do
+  include SignatureRequestFixtures
+
   let(:company) { create(:company) }
   let(:admin) { create(:user, current_workspace: company) }
   let(:client) { create(:client, company:) }
@@ -30,6 +32,13 @@ RSpec.describe "Prepare a saved agreement for signing", type: :request do
     post "/api/v1/signature_requests/from_agreement", params: {
       signature_request: { company_id: company.id, agreement_id: agreement.id, lock_version: version }.merge(attributes)
     }, as: :json
+  end
+
+  def replace_sources(record)
+    post "/api/v1/signature_requests/#{record.id}/sources", params: {
+      signature_request: { company_id: company.id, lock_version: record.lock_version }.to_json,
+      files: [Rack::Test::UploadedFile.new(Rails.root.join("docs/qa/generic-document-signing-2462/qa-addendum.pdf"), "application/pdf")]
+    }
   end
 
   it "pins exact private PDF bytes to the saved version and replays without rendering again" do
@@ -72,6 +81,110 @@ RSpec.describe "Prepare a saved agreement for signing", type: :request do
     expect { prepare(lock_version: version + 1) }.not_to change(SignatureRequest, :count)
     expect(response).to have_http_status(:conflict)
     expect(Agreements::SignablePdf).not_to have_received(:new)
+  end
+
+  it "keeps the saved source fixed through signing edits and agreement replay" do
+    prepare
+    record = SignatureRequest.sole
+    recipient = { id: "signer", name: "Synthetic Signer", email: "signer@example.test", role: "signer" }
+    field = { id: "signature", document_id: record.current_revision.documents.sole.fetch("key"), recipient_id: "signer",
+      page: 1, type: "signature", label: "Signature", required: true, read_only: false, x: 10, y: 70, width: 30, height: 10 }
+    patch "/api/v1/signature_requests/#{record.id}", params: { signature_request: {
+      company_id: company.id, lock_version: record.lock_version, recipients: [recipient], fields: [field]
+    } }, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.dig("signature_request", "agreement_backed")).to be(true)
+    current = record.reload.current_revision
+    expect(current).to have_attributes(recipients: [recipient.stringify_keys], fields: [field.stringify_keys])
+
+    expect { replace_sources(record) }.not_to change { [SignatureRequestRevision.count, ActiveStorage::Blob.count] }
+    expect(response).to have_http_status(:conflict)
+    expect(record.reload.current_revision.content_digest).to eq(current.content_digest)
+    expect(current.originals.sole.download).to eq(pdf_bytes)
+    prepare
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body.dig("signature_request", "agreement_backed")).to be(true)
+    expect(response.parsed_body.dig("signature_request", "revision", "documents").sole)
+      .to include("sha256" => snapshot.sha256, "agreement_source" => { "id" => agreement.id, "lock_version" => version })
+    post "/api/v1/signature_requests/#{record.id}/review/approval", params: {
+      signature_request: signature_context(record).merge(approval_source: "manual", approval_note: "Reviewed the original PDF.")
+    }, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(record.reload.current_revision.status).to eq("approved")
+  end
+
+  it "uses the original provenance when an older replacement already removed the current source binding" do
+    prepare
+    record = SignatureRequest.sole
+    original = record.current_revision
+    addendum = Rails.root.join("docs/qa/generic-document-signing-2462/qa-addendum.pdf")
+    file = Rack::Test::UploadedFile.new(addendum, "application/pdf")
+    upload = Signatures::Upload.new([
+      ActionDispatch::Http::UploadedFile.new(tempfile: file.tempfile, filename: "legacy-replacement.pdf", type: "application/pdf")
+    ])
+    documents, blobs = upload.persist!
+    recipients = [{ id: "signer", name: "Synthetic Signer", email: "signer@example.test", role: "signer" }]
+    fields = [{ id: "signature", document_id: documents.sole.fetch("key"), recipient_id: "signer", page: 1,
+      type: "signature", label: "Signature", required: true, read_only: false, x: 10, y: 70, width: 30, height: 10 }]
+    legacy = record.signature_revisions.new(number: 2, created_by: admin, title: record.title, recipients:, fields:, documents:)
+    legacy.originals = blobs
+    legacy.save!
+    record.update!(current_revision: legacy)
+    expect(legacy.documents.sole.fetch("sha256")).not_to eq(original.documents.sole.fetch("sha256"))
+
+    expect { replace_sources(record) }.not_to change { [SignatureRequestRevision.count, ActiveStorage::Blob.count] }
+    expect(response).to have_http_status(:conflict)
+    expect { prepare }.not_to change { [SignatureRequest.count, SignatureRequestRevision.count, ActiveStorage::Blob.count] }
+    expect(response).to have_http_status(:conflict)
+    expect(response.parsed_body).to eq("errors" => "This signing draft no longer matches the saved agreement source.")
+    expect(record.reload.current_revision_id).to eq(legacy.id)
+    expect(original.originals.sole.download).to eq(pdf_bytes)
+    expect(legacy.originals.sole.download).to eq(addendum.binread)
+
+    expect(legacy.ready_errors).to be_empty
+    post "/api/v1/signature_requests/#{record.id}/review/approval", params: {
+      signature_request: signature_context(record).merge(approval_source: "manual", approval_note: "Previously accepted substitute.")
+    }, as: :json
+    expect(response).to have_http_status(:conflict)
+    expect(legacy.reload.status).to eq("draft")
+
+    legacy.update!(status: "approved", approved_by: admin, approved_at: Time.current, approval_source: "manual",
+      approval_digest: legacy.content_digest, approval_note: "Approval persisted by the earlier workflow.")
+    operations_path = "/api/v1/signature_requests/#{record.id}/operations"
+    post operations_path, params: { signature_request: signature_context(record).merge(kind: "send") }, as: :json
+    expect(response).to have_http_status(:conflict)
+    expect(SignatureOperation.count).to be_zero
+
+    operation = legacy.signature_operations.create!(requested_by: admin, kind: "send")
+    legacy.update!(status: "sending", operation_id: operation.key, send_started_at: Time.current)
+    post operations_path, params: { signature_request: signature_context(record).merge(kind: "cancel") }, as: :json
+    expect(response).to have_http_status(:accepted)
+    expect_any_instance_of(SignatureRequestRevision).not_to receive(:original_bytes)
+    expect(Signatures::DocumensoClient).not_to receive(:new)
+    SignatureDeliveryJob.perform_now(operation.id)
+    expect(operation.reload).to have_attributes(state: "failed", phase: "preparing", error_code: "approval_changed")
+    expect(legacy.reload).to have_attributes(status: "cancelled", provider_envelope_id: nil)
+  end
+
+  it "explains why a complete standalone agreement cannot be prepared for signing" do
+    standalone = Agreement.create!(company:, created_by: admin, client:, kind: "client", title: "Synthetic standalone agreement",
+      document: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Complete agreement clause." }] }] })
+    allow(Agreements::SignablePdf).to receive(:new).and_call_original
+
+    expect { prepare(agreement_id: standalone.id, lock_version: standalone.lock_version) }
+      .not_to change { [SignatureRequest.count, ActiveStorage::Blob.count] }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body.fetch("errors")).to eq("Only agreements created from a template can be prepared for signing here.")
+  end
+
+  it "keeps the required-fields guidance for incomplete template-derived content" do
+    agreement.update!(fields: [{ "key" => "legal_name", "label" => "Legal name", "type" => "text",
+                                "role" => "admin", "required" => true, "read_only" => false, "options" => [] }])
+    allow(Agreements::SignablePdf).to receive(:new).and_call_original
+
+    expect { prepare(lock_version: agreement.lock_version) }.not_to change { [SignatureRequest.count, ActiveStorage::Blob.count] }
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body.fetch("errors")).to include("Complete the required agreement fields and save")
   end
 
   it "creates no draft or blob if the agreement changes during rendering" do

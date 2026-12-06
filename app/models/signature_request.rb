@@ -20,10 +20,28 @@ class SignatureRequest < ApplicationRecord
   validate :valid_links
   validate :fixed_identity, on: :update
 
+  def agreement_backed?
+    original_agreement_documents.present?
+  end
+
+  def verify_agreement_source!
+    return if agreement_source_matches?(current_revision)
+
+    raise Conflict, "This signing draft no longer matches the saved agreement source."
+  end
+
+  def agreement_source_matches?(revision)
+    original = original_agreement_documents
+    original.nil? || revision.documents == original
+  end
+
   def revise!(actor:, attributes:, upload: nil)
     previous = current_revision
     if previous && !EDITABLE_REVISION_STATUSES.include?(previous.status)
       raise Conflict, "This version is locked. Cancel the pending signature request before changing it."
+    end
+    if previous && upload && agreement_backed?
+      raise Conflict, "Prepare a new signing draft from the saved agreement to change its source."
     end
     documents, blobs = upload ? upload.persist! : [previous.documents, previous.originals.blobs.to_a]
     revision = signature_revisions.new(created_by: actor, number: (previous&.number || 0) + 1,
@@ -37,6 +55,13 @@ class SignatureRequest < ApplicationRecord
   end
 
   private
+
+    def original_agreement_documents
+      original = current_revision
+      original = signature_revisions.find_by(number: 1) unless original&.number == 1
+      documents = original&.documents
+      documents if documents&.any? { |document| document.key?("agreement_source") }
+    end
 
     def valid_links
       if (client && client.company_id != company_id) || (employment && employment.company_id != company_id) || (client && employment)
