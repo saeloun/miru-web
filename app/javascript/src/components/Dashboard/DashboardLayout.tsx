@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useMemo, useState, useEffect, useRef } from "react";
 import { cn } from "../../lib/utils";
 import Sidebar from "./Sidebar";
 import MiruLogoSVG from "../../../images/miru-logo.svg";
@@ -23,7 +23,7 @@ import {
 } from "phosphor-react";
 import { useLocation } from "react-router-dom";
 import { useUserContext } from "context/UserContext";
-import { logoutApi } from "apis/api";
+import { logoutApi, WorkspaceApi } from "apis/api";
 import { Toastr } from "StyledComponents";
 import ThemeToggle from "../../common/ThemeToggle";
 import useThemeMode from "../../common/useThemeMode";
@@ -47,8 +47,36 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({
 }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [workspaces, setWorkspaces] = useState<any[]>([]);
   const location = useLocation();
   const { companyRole, user, company, avatarUrl, locale } = useUserContext();
+
+  useEffect(() => {
+    if (!user?.id) {
+      setWorkspaces([]);
+
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchWorkspaces = async () => {
+      try {
+        const response = await WorkspaceApi.get();
+        if (!cancelled) {
+          setWorkspaces(response.data.workspaces || []);
+        }
+      } catch {
+        // Keep existing workspaces on transient failure
+      }
+    };
+
+    fetchWorkspaces();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.current_workspace_id]);
 
   const employeeRecordsEnabled = hasEmployeeRecordsAccess(
     company,
@@ -302,12 +330,53 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({
       return t("employeeRecords.title");
     }
 
-    const item = filteredNavigation
-      .flatMap(group => group.items)
-      .find(navItem => location.pathname.startsWith(navItem.href));
+    const navItems = filteredNavigation.flatMap(group => group.items);
+    const currentParams = new URLSearchParams(location.search);
+    const exactQueryMatch = navItems.find(navItem => {
+      if (!navItem.href.includes("?")) {
+        return false;
+      }
+
+      const [hrefPath, hrefQuery = ""] = navItem.href.split("?");
+      if (location.pathname !== hrefPath) {
+        return false;
+      }
+
+      const hrefParams = new URLSearchParams(hrefQuery);
+
+      return Array.from(hrefParams.entries()).every(
+        ([key, value]) => currentParams.get(key) === value
+      );
+    });
+
+    if (exactQueryMatch) {
+      return exactQueryMatch.label;
+    }
+
+    const item = navItems.find(
+      navItem =>
+        !navItem.href.includes("?") &&
+        location.pathname.startsWith(navItem.href)
+    );
 
     return item?.label || t("nav.dashboard");
-  }, [location.pathname, filteredNavigation]);
+  }, [location.pathname, location.search, filteredNavigation]);
+
+  const initialTitleRef = useRef(document.title);
+
+  useEffect(() => {
+    const originalTitle = initialTitleRef.current;
+
+    return () => {
+      document.title = originalTitle;
+    };
+  }, []);
+
+  useEffect(() => {
+    document.title = pageTitle
+      ? `${pageTitle} | Miru`
+      : initialTitleRef.current;
+  }, [pageTitle]);
 
   const handleLogout = async () => {
     try {
@@ -375,6 +444,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({
             <Sidebar
               navigationGroups={filteredNavigation}
               isCollapsed={false}
+              workspaces={workspaces}
               user={{
                 id: user?.id,
                 name:
@@ -394,6 +464,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({
         <Sidebar
           navigationGroups={filteredNavigation}
           isCollapsed={sidebarCollapsed}
+          workspaces={workspaces}
           logo={
             <button
               onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
