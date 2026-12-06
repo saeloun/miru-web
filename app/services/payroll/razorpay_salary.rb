@@ -231,13 +231,41 @@ module Payroll
         payout, payload, source = claim_dispatch!(payout_id, actor:, expected_digest:)
         return payout unless payload
 
-        body = client(source).create_bank_payout(payload, idempotency_key: payout.idempotency_key)
+        body, blocker = dispatch_with_current_provider(payout, payload, source)
+        if blocker
+          clear_undispatched_claim!(payout)
+          blocked!(blocker)
+        end
+
         payout.with_lock do
           apply_payout!(payout, body) if payout.submission_unknown? && payout.razorpay_payout_id.blank?
         end
         payout
       rescue PaymentProviders::RazorpayClient::Error
         payout
+      end
+
+      def dispatch_with_current_provider(payout, payload, source)
+        PaymentsProvider.transaction do
+          current = PaymentsProvider.lock.find_by(id: source.id, company_id: @run.company_id, name: source.name, enabled: true)
+          next [nil, "razorpayx_not_configured"] unless current&.razorpay_configured?
+          unless payout.source_matches?(current) && source.key_id == current.key_id && source.key_secret == current.key_secret
+            next [nil, "razorpay_payout_source_changed"]
+          end
+          next [nil, "razorpay_writes_disabled"] unless writes_enabled?(current)
+
+          [client(current).create_bank_payout(payload, idempotency_key: payout.idempotency_key), nil]
+        end
+      end
+
+      def clear_undispatched_claim!(payout)
+        claim = payout.slice("submitted_at", "submitted_by_id")
+        @run.with_lock do
+          payout.lock!
+          if payout.submission_unknown? && payout.razorpay_payout_id.blank? && payout.slice(*claim.keys) == claim
+            payout.update!(submitted_at: nil, submitted_by: nil, failure_code: nil)
+          end
+        end
       end
 
       def claim_dispatch!(payout_id, actor:, expected_digest:)

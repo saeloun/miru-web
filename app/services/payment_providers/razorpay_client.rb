@@ -2,6 +2,7 @@
 
 require "razorpay"
 require "razorpay/request"
+require "timeout"
 
 module PaymentProviders
   class RazorpayClient
@@ -10,11 +11,14 @@ module PaymentProviders
     class CreationRejected < Error; end
 
     class BankingRequest < Razorpay::Request
+      base_uri Razorpay::BASE_URI
       follow_redirects false
     end
     private_constant :BankingRequest
 
     SDK_MUTEX = Mutex.new
+    TRANSPORT_ERRORS = [IOError, SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError, Net::ProtocolError, HTTParty::Error].freeze
+    private_constant :TRANSPORT_ERRORS
     # Exact documented create errors, excluding the duplicate-reference error, prove input was rejected.
     CREATION_REJECTIONS = [
       "wrong input fields sent.", "extra fields sent.", "amount: cannot be blank.",
@@ -153,7 +157,7 @@ module PaymentProviders
         end
       rescue Razorpay::Error => error
         raise Error, error.message.presence || "Razorpay request failed"
-      rescue IOError, SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError, Net::ProtocolError, HTTParty::Error
+      rescue *TRANSPORT_ERRORS
         raise Error, "Razorpay request could not be confirmed", cause: nil
       end
 
@@ -180,17 +184,22 @@ module PaymentProviders
       end
 
       def banking_request(method, path, payload = {}, headers: {})
-        with_sdk(headers: headers.merge("Content-Type" => "application/json")) do
-          response = BankingRequest.new("payouts").raw_request(method, path, payload)
-          body = response.parsed_response
-          unless response.code.between?(200, 299) && body.is_a?(Hash) && !body.key?("error")
-            description = body.dig("error", "description") if body.is_a?(Hash) && body["error"].is_a?(Hash)
-            raise Error, description.is_a?(String) && description.present? ? description : "Razorpay request could not be confirmed"
-          end
+        raise Error, "Razorpay key id and key secret are required" unless provider.razorpay_configured?
 
-          body
+        options = {
+          basic_auth: { username: provider.key_id, password: provider.key_secret }, timeout: 30,
+          headers: headers.merge("Content-Type" => "application/json", "User-Agent" => "Razorpay-Ruby/#{Razorpay::VERSION}; Ruby/#{RUBY_VERSION}")
+        }
+        options[method == :get ? :query : :body] = payload
+        response = Timeout.timeout(35) { BankingRequest.public_send(method, path, options) }
+        body = response.parsed_response
+        unless response.code.between?(200, 299) && body.is_a?(Hash) && !body.key?("error")
+          description = body.dig("error", "description") if body.is_a?(Hash) && body["error"].is_a?(Hash)
+          raise Error, description.is_a?(String) && description.present? ? description : "Razorpay request could not be confirmed"
         end
-      rescue JSON::ParserError
+
+        body
+      rescue JSON::ParserError, *TRANSPORT_ERRORS
         raise Error, "Razorpay request could not be confirmed", cause: nil
       end
 

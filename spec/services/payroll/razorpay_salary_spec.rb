@@ -242,6 +242,38 @@ RSpec.describe Payroll::RazorpaySalary do
     expect(payout.reload).to have_attributes(released_at: be_present, submitted_at: nil)
   end
 
+  it "does not send and clears only the unsent claim when the provider is disabled after claiming dispatch" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    allow(service).to receive(:claim_dispatch!).and_wrap_original do |claim, *args, **kwargs|
+      claim.call(*args, **kwargs).tap { provider.update!(enabled: false) }
+    end
+    expect(client).not_to receive(:create_bank_payout)
+
+    expect do
+      service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpayx_not_configured") }
+    expect(payout.reload).to have_attributes(submitted_at: nil, submitted_by_id: nil, razorpay_payout_id: nil,
+      released_at: nil, payout_status: "unsent", dispatch_payload_digest: be_present)
+  end
+
+  it "does not send with outdated credentials when the same test key ID is rotated after claiming dispatch" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    allow(service).to receive(:claim_dispatch!).and_wrap_original do |claim, *args, **kwargs|
+      claim.call(*args, **kwargs).tap { provider.update!(key_secret: "rotated-synthetic-secret") }
+    end
+    expect(client).not_to receive(:create_bank_payout)
+
+    expect do
+      service.submit!(actor: owner, payout_id: payout.id, expected_digest: revision.digest)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_payout_source_changed") }
+    expect(payout.reload).to have_attributes(submitted_at: nil, submitted_by_id: nil, razorpay_payout_id: nil,
+      released_at: nil, dispatch_payload_digest: be_present)
+  end
+
   it "keeps a timed-out salary submission reserved across retries, revisions and manual handoffs" do
     revision = approve_revision
     allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))

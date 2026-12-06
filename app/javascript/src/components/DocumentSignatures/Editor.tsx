@@ -129,10 +129,11 @@ export default function Editor({
   const load = async (revision?: string) => {
     setBusy(true);
     try {
-      const { data } = await Api.get(
-        endpoint(id) + (revision ? `/revisions/${revision}` : ""),
-        quiet
-      );
+      const path =
+        revision && revision !== String(record?.current_revision_id)
+          ? `${endpoint(id)}/revisions/${revision}`
+          : endpoint(id);
+      const { data } = await Api.get(path, quiet);
       if (mounted.current) {
         reset(data.signature_request);
         setReviewKey(value => value + 1);
@@ -376,6 +377,7 @@ export default function Editor({
               recipients={draft.recipients}
               fields={draft.fields}
               editable={editable}
+              clientSignatory={record.client_signatory}
               change={recipients =>
                 setDraft(value => ({ ...value, recipients }))
               }

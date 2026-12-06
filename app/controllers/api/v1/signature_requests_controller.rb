@@ -67,7 +67,7 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
 
   def revision
     record = find_request
-    render json: { signature_request: details(record, record.signature_revisions.find(params[:revision_id])) }
+    render json: { signature_request: details(record, record.signature_revisions.find(params[:revision_id]), include_signatory: false) }
   end
 
   def original
@@ -148,12 +148,29 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
         revision_number: record.has_attribute?(:revision_number) ? record[:revision_number] : record.current_revision.number)
     end
 
-    def details(record, revision)
-      metadata(record).merge(revision: revision.slice(:id, :number, :title, :status, :content_digest, :signing_options, :created_at, :approved_at).merge(
+    def details(record, revision, include_signatory: true)
+      result = metadata(record).merge(revision: revision.slice(:id, :number, :title, :status, :content_digest, :signing_options, :created_at, :approved_at).merge(
         documents: revision.documents.map { |document| document.except("blob_id") }, recipients: revision.recipients, fields: revision.fields,
         delivery: revision.delivery_summary),
         revisions: record.signature_revisions.order(number: :desc).pluck(:id, :number, :status, :created_at).map do |id, number, status, created_at|
           { id:, number:, status:, created_at: }
         end)
+      if include_signatory && SignatureRequest::EDITABLE_REVISION_STATUSES.include?(revision.status)
+        signatory = client_signatory(record)
+        result[:client_signatory] = signatory if signatory
+      end
+      result
+    end
+
+    def client_signatory(record)
+      return unless record.client_id
+
+      client = current_company.clients.kept.find_by(id: record.client_id)
+      name = client&.signatory_name.to_s.strip
+      email = client&.signatory_email.to_s.strip
+      return if name.blank? || name.length > 200 || name.match?(/[\x00-\x1F\x7F]/)
+      return unless email.length <= 254 && email.match?(URI::MailTo::EMAIL_REGEXP) && !email.match?(/[\x00-\x20\x7F]/)
+
+      { name:, email: }
     end
 end

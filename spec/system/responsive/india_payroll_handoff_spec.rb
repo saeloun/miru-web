@@ -193,11 +193,14 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     allow(PaymentProviders::RazorpayClient).to receive(:new).and_return(client)
     allow(client).to receive(:create_bank_payout).with(
       hash_including(reference_id: payout.idempotency_key, amount: payout.amount_minor), idempotency_key: payout.idempotency_key
-    ).and_return({
-      "id" => "pout_synthetic", "entity" => "payout", "status" => "processing", "currency" => "INR",
-      "amount" => payout.amount_minor, "reference_id" => payout.idempotency_key, "fund_account_id" => "fa_synthetic",
-      "mode" => "NEFT", "purpose" => "salary"
-    })
+    ) do
+      expect_provider_change_to_be_blocked(provider, payout)
+      {
+        "id" => "pout_synthetic", "entity" => "payout", "status" => "processing", "currency" => "INR",
+        "amount" => payout.amount_minor, "reference_id" => payout.idempotency_key, "fund_account_id" => "fa_synthetic",
+        "mode" => "NEFT", "purpose" => "salary"
+      }
+    end
 
     sign_in owner
     with_forgery_protection do
@@ -217,6 +220,22 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
 
     expect(client).to have_received(:create_bank_payout).once
     expect(payout.reload).to have_attributes(razorpay_payout_id: "pout_synthetic", submitted_at: be_present)
+  end
+
+  def expect_provider_change_to_be_blocked(provider, payout)
+    claim, lock_held = Thread.new do
+      PaymentsProvider.connection_pool.with_connection do
+        claimed = PayrollRazorpayPayout.find(payout.id).submission_unknown?
+        PaymentsProvider.transaction do
+          PaymentsProvider.lock("FOR UPDATE NOWAIT").find(provider.id).update!(enabled: false)
+        end
+        [claimed, false]
+      rescue ActiveRecord::LockWaitTimeout
+        [claimed, true]
+      end
+    end.value
+    expect(claim).to be(true)
+    expect(lock_held).to be(true)
   end
 
   it "lets assigned Accounts confirm a processed Razorpay payout from actual bank credit" do

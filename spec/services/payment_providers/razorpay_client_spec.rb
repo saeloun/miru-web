@@ -52,6 +52,19 @@ RSpec.describe PaymentProviders::RazorpayClient do
       expect(request).to have_been_requested.once
     end
 
+    it "uses the bank provider credentials without entering or changing the shared SDK configuration" do
+      request = create_request.to_return(status: 201, body: result.to_json, headers: { "Content-Type" => "application/json" })
+
+      described_class::SDK_MUTEX.synchronize do
+        previous_auth = Razorpay.auth
+        previous_headers = Razorpay.custom_headers
+        expect(client.create_bank_payout(payload, idempotency_key: "idem-fixture")).to eq(result)
+        expect(Razorpay.auth).to equal(previous_auth)
+        expect(Razorpay.custom_headers).to equal(previous_headers)
+      end
+      expect(request).to have_been_requested.once
+    end
+
     it "never follows a 307 or resends banking credentials to another Razorpay path" do
       destination = "https://api.razorpay.com/v1/payouts/redirected"
       request = create_request.to_return(status: 307, headers: { "Location" => destination })
