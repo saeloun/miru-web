@@ -162,35 +162,24 @@ test("rejects altered glob entry metadata and transitive helpers on a clean repo
   const clean = report();
   clean.advisories = {};
   clean.metadata.vulnerabilities.low = 0;
-  for (const [version, files] of [
-    [
-      "14.0.6",
-      [
-        "package.json",
-        "dist/commonjs/walker.js",
-        "dist/esm/processor.js",
-        "dist/esm/package.json",
-      ],
-    ],
-    ["7.2.3", ["common.js"]],
+  const glob = installed.filter(pkg => pkg.name === "glob");
+  assert.deepEqual([...new Set(glob.map(pkg => pkg.version))], ["14.0.6"]);
+  for (const file of [
+    "package.json",
+    "dist/commonjs/walker.js",
+    "dist/esm/processor.js",
+    "dist/esm/package.json",
   ]) {
-    const original = installed.find(
-      p => p.name === "glob" && p.version === version
-    );
-    assert.ok(original, `glob ${version} must be installed`);
-    for (const file of files) {
-      const scratch = mkdtempSync(join(tmpdir(), "miru-glob-audit-"));
-      try {
-        cpSync(original.path, scratch, { recursive: true });
-        writeFileSync(join(scratch, file), "synthetic altered runtime file");
-        assert.throws(
-          () =>
-            verifyAudit(clean, [...installed, { ...original, path: scratch }]),
-          /unverified installed file:/
-        );
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
+    const scratch = mkdtempSync(join(tmpdir(), "miru-glob-audit-"));
+    try {
+      cpSync(glob[0].path, scratch, { recursive: true });
+      writeFileSync(join(scratch, file), "synthetic altered runtime file");
+      assert.throws(
+        () => verifyAudit(clean, [...installed, { ...glob[0], path: scratch }]),
+        /unverified installed file:/
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
     }
   }
 });

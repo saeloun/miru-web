@@ -23,8 +23,9 @@ fix releases or a claim of zero audit findings.
   The unused bundled files remain present; the patch does not rewrite them.
   The complete active glob CJS/ESM source closure and entry metadata are attested.
   Actual default exports are tested for bounded compilation and sync, async and
-  stream walks with brace, hidden-file and ignore behavior. Legacy glob 7.2.3
-  source is also attested; it delegates to the compatible minimatch 3.1.5 API.
+  stream walks with brace, hidden-file and ignore behavior. The verifier retains
+  the legacy glob 7.2.3 fingerprint for historical evidence. No current workspace
+  installs that version, and CI rejects its advisory.
 - [minimatch GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249):
   minimatch 11.0.10 also carries the expansion and large-set deduplication bounds.
   Version 3.1.5 is included
