@@ -163,6 +163,43 @@ RSpec.describe "Agreement authoring", type: :system, js: true do
     expect(@console_errors).to be_empty
   end
 
+  it "returns administrators to the revised master before generating a draft" do
+    template = master
+    consultant = create(:employment, company:, resigned_at: nil, employment_type: "contractor")
+    consultant.user.update!(first_name: "Synthetic", last_name: "Contractor")
+    open_agreements
+    original_title = template.title
+    within("article", text: original_title) { click_button "Generate draft" }
+    within("[role='dialog']") do
+      fill_in "Find counterparty", with: "Synthetic Contractor"
+      choose "Synthetic Contractor"
+    end
+
+    revised_body = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Revised master clause" }] }] }
+    template.update!(title: "Revised synthetic master", document: revised_body)
+    within("[role='dialog']") do
+      click_button "Generate draft"
+      expect(page).to have_css("[role='alert']", text: "This master changed.")
+      expect(page).to have_button("Generate draft", disabled: true)
+      expect(Agreement.where(agreement_template: template)).to be_empty
+      click_link "Review current master"
+    end
+    expect(page).to have_current_path("/agreements/templates/#{template.id}")
+    expect(body_editor).to have_text("Revised master clause")
+    click_link "All agreements"
+
+    within("article", text: template.title) { click_button "Generate draft" }
+    within("[role='dialog']") do
+      fill_in "Find counterparty", with: "Synthetic Contractor"
+      choose "Synthetic Contractor"
+      click_button "Generate draft"
+    end
+    expect(body_editor).to have_text("Revised master clause")
+    expect(Agreement.where(agreement_template: template).sole).to have_attributes(
+      employment: consultant, source_template_version: template.lock_version, document: revised_body.deep_stringify_keys)
+    expect(@console_errors).to be_empty
+  end
+
   it "previews Word import before replacement and keeps existing content after an unsupported upload" do
     open_agreements("/agreements/templates/#{master.id}")
     expect(page).to have_content("Original clause नमस्कार")
