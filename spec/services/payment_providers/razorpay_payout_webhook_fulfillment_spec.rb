@@ -291,6 +291,20 @@ RSpec.describe PaymentProviders::RazorpayPayoutWebhookFulfillment do
       expect(unresolved).to be_submission_unknown
     end
 
+    %w[rejected cancelled].product(["processing", "processed", nil]).each do |event_status, entity_status|
+      it "keeps a pending payout held for a #{event_status} event with entity status #{entity_status.inspect}" do
+        unresolved.update!(razorpay_payout_id: "pout_recovered", payout_status: "pending")
+        held_payload["event"] = "payout.#{event_status}"
+        held_payload.dig("payload", "payout", "entity")["status"] = entity_status
+        body = held_payload.to_json
+
+        expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+        expect(unresolved.reload.payout_status).to eq("pending")
+        expect(unresolved).not_to be_retryable
+        expect(unresolved.released_at).to be_nil
+      end
+    end
+
     it "records a reversal for a known processing payout after the funding account changes" do
       unresolved.update!(razorpay_payout_id: "pout_recovered", payout_status: "processing")
       provider.update!(settings: provider.settings.merge("payout_account_number" => "00000009876"))

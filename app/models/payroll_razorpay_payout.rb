@@ -39,12 +39,11 @@ class PayrollRazorpayPayout < ApplicationRecord
   after_update_commit :enqueue_consultant_invoice,
     if: -> { saved_change_to_credit_settled_at? && credit_settled_at_before_last_save.nil? && credit_settled_at.present? }
 
-  def self.source_digest(provider)
+  def self.source_digest(provider, account_number: provider&.payout_account_number.to_s)
     return unless provider&.id && provider.name == PaymentsProvider::RAZORPAY_PROVIDER
 
     mode = Payroll::RazorpayWrites.environment_for(provider.key_id)
-    account_number = provider.payout_account_number.to_s
-    return unless mode && account_number.match?(/\A\d{5,30}\z/)
+    return unless mode && account_number.is_a?(String) && account_number.match?(/\A\d{5,30}\z/)
 
     key = ActiveRecord::Encryption.config.deterministic_key
     return unless key.is_a?(String) && key.present?
@@ -53,8 +52,9 @@ class PayrollRazorpayPayout < ApplicationRecord
     OpenSSL::HMAC.hexdigest("SHA256", key, payload)
   end
 
-  def source_matches?(provider)
-    source_context_digest.present? && provider&.company_id == company_id && source_context_digest == self.class.source_digest(provider)
+  def source_matches?(provider, account_number: provider&.payout_account_number.to_s)
+    source_context_digest.present? && provider&.company_id == company_id &&
+      source_context_digest == self.class.source_digest(provider, account_number:)
   end
 
   def provider_reference
