@@ -1,61 +1,44 @@
 # Security Policy
 
+## Threat Model
+
+Miru is a multi-tenant time tracking, invoicing, expenses, and payroll web application. This section defines what we defend, what we trust, and what is out of scope so security researchers and automated audits focus on real impact.
+
+### High-Value Assets We Protect
+1. **Tenant isolation & customer data:** Financial records, invoices, payroll/bank details, employee PII, and uploaded attachments must never cross workspace boundaries or leak to unauthorized roles.
+2. **Payment & infrastructure secrets:** Stripe, Razorpay, Postmark, Cloudflare R2, database credentials, `SECRET_KEY_BASE`, and Active Record encryption keys.
+3. **Authentication & session integrity:** Devise sessions, 2FA/TOTP/passkeys, OAuth callbacks, API tokens, and MCP endpoints.
+4. **File upload & document processing:** User-uploaded images, receipts, and PDF generation (`libvips`, `imagemagick`, `chromium`/`ferrum`, `poppler`, `qpdf`).
+
+### Trusted Boundaries
+- Cloudflare edge/WAF/Tunnel and Hetzner host OS, systemd units, and firewall rules.
+- Authenticated super-admin operators managing host infrastructure and environment secrets.
+- Ruby runtime, OS packages, and database engine once patched to supported releases.
+
+### Out of Scope
+We do not treat the following as application security vulnerabilities:
+- Attacks requiring an attacker who already controls environment variables, `Gemfile`, container filesystem, host root, or `SECRET_KEY_BASE`.
+- Vulnerabilities in development-only or test-only tooling not shipped in production images.
+- Missing rate limits or theoretical DoS without a reproducible impact beyond existing `Rack::Attack` and Cloudflare WAF protections.
+- Claims without a concrete reproduction or realistic attack path against a supported version.
+
 ## Reporting a Security Vulnerability
 
-If you discover a security vulnerability in the Miru Web project, please follow
-these guidelines to report it responsibly:
+If you discover a security vulnerability in Miru Web, please report it privately:
 
-1. **Privately Notify the Maintainers:** To report a security issue, please
-   contact the project maintainers privately by emailing
-   [hello@saeloun.com](mailto:hello@saeloun.com). Do not disclose the issue
-   publicly until it has been resolved.
-
-2. **Provide Details:** When reporting the issue, please provide detailed
-   information about the vulnerability, including:
-
-   - A clear description of the vulnerability.
-   - Steps to reproduce the vulnerability.
-   - Information about the affected versions of the project.
-   - Any additional context or details that might be helpful.
-
-3. **Do Not Share Exploits:** Do not publicly share any details of the
-   vulnerability, including proof-of-concept exploits or other code that
-   demonstrates the issue.
-
-4. **Keep Communication Confidential:** Please keep all communication regarding
-   the security issue confidential until the maintainers confirm that the issue
-   has been resolved.
+1. **Privately Notify the Maintainers:** Email [security@saeloun.com](mailto:security@saeloun.com) (or [hello@saeloun.com](mailto:hello@saeloun.com)). Do not disclose the issue publicly until it has been resolved.
+2. **Provide Details:**
+   - Clear description of the vulnerability and affected component/route.
+   - Step-by-step reproduction or minimal proof of concept.
+   - Affected commit/release version and impact assessment.
+3. **Keep Communication Confidential:** Do not publish exploit details until maintainers confirm a fix is deployed.
 
 ## Vulnerability Handling Process
 
-Once a security vulnerability is reported, the project maintainers will follow
-these steps:
-
-1. **Initial Review:** The maintainers will review the report to confirm the
-   vulnerability's validity and severity.
-
-2. **Patch Development:** If the vulnerability is confirmed, the maintainers
-   will work on developing a patch to address it.
-
-3. **Testing and Validation:** The patch will be thoroughly tested to ensure
-   that it resolves the vulnerability without introducing new issues.
-
-4. **Release:** A new version of the project containing the security fix will be
-   released. The maintainers will notify the reporter when the fix is ready.
-
-5. **Public Disclosure:** After a fixed version is released, the security issue
-   will be publicly disclosed, along with the details of the fix.
+1. **Triage:** Acknowledge within 24 hours and verify reproducibility against our threat model.
+2. **Patch & Verification:** Develop a fix with regression tests and verify via CI security checks (`bundle-audit`, `pnpm audit`, Brakeman).
+3. **Release & Disclosure:** Deploy to production, publish the fix, and coordinate responsible disclosure.
 
 ## Supported Versions
 
-The project currently supports the following versions:
-
-- Version 0.20.0
-
-Security issues will be addressed in the latest supported version. If you are
-using an older version, it is recommended to upgrade to the latest release.
-
-## Contact
-
-If you have any questions or need further clarification on this security policy,
-please contact us at [hello@saeloun.com](mailto:hello@saeloun.com).
+Security fixes are applied to the active `develop` and `production` branches. Older releases are not backported; self-hosted deployments should track the published `production` container image tag (built from the `production` branch) or `latest` (built from `develop`).
