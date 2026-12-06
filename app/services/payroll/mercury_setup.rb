@@ -32,23 +32,20 @@ module Payroll
     end
 
     def save!(actor:, attributes:)
-      authorize!(actor)
-      connection = PayrollMercuryConnection.find_or_initialize_by(company_id: @company.id)
-      connection.assign_attributes(attributes.compact_blank.merge(configured_by: actor))
-      connection.save!
-      connection
+      PayrollMercuryConnection.with_settings_lock(@company.id) do
+        authorize!(actor)
+        connection = PayrollMercuryConnection.find_or_initialize_by(company_id: @company.id)
+        connection.update!(attributes.compact_blank.merge(configured_by: actor))
+        connection
+      end
     end
 
     def verify!(actor:)
-      authorize!(actor)
-      connection = PayrollMercuryConnection.find_by!(company_id: @company.id)
-      account = read_account!(connection)
-      connection.update!(verified_at: Time.current, verified_version: connection.credential_version, verified_by: actor,
-        verified_account_name: account.name, verified_account_mask: account.account_mask)
-      connection
-    rescue MercuryPayment::Blocked
-      connection&.update!(verified_at: nil, verified_version: nil, verified_by: nil, verified_account_name: nil, verified_account_mask: nil)
-      raise
+      PayrollMercuryConnection.with_settings_lock(@company.id) do
+        authorize!(actor)
+        connection = PayrollMercuryConnection.find_by!(company_id: @company.id)
+        verify_connection!(connection, actor)
+      end
     end
 
     def link_recipient!(actor:, employment_id:, recipient_id:, beneficiary: "consultant")
@@ -70,6 +67,16 @@ module Payroll
     end
 
     private
+
+      def verify_connection!(connection, actor)
+        account = read_account!(connection)
+        connection.update!(verified_at: Time.current, verified_version: connection.credential_version, verified_by: actor,
+          verified_account_name: account.name, verified_account_mask: account.account_mask)
+        connection
+      rescue MercuryPayment::Blocked
+        connection.update!(verified_at: nil, verified_version: nil, verified_by: nil, verified_account_name: nil, verified_account_mask: nil)
+        raise
+      end
 
       def authorize!(actor)
         Entitlement.require!(@company.id)

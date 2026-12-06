@@ -32,15 +32,18 @@ module Payroll
     def link!(actor:, employment_id:, recipient_id:)
       authorize_owner!(actor)
       prepared_line!(find_employment(employment_id))
-      recipient = read_recipient!(recipient_id)
+      source = connection
+      recipient = read_recipient!(recipient_id, client: source.client)
       @run.with_lock do
         authorize_owner!(actor)
         employment = find_employment(employment_id)
         prepared = prepared_line!(employment)
+        current = PayrollMercuryConnection.lock.find_by(company_id: @company_id)
+        blocked!("connection_changed") unless same_verified_connection?(source, current)
         blocked!("recipient_mismatch") unless recipient_matches?(recipient, prepared.fetch(:details))
         previous_revision = release_replaceable!(employment.id, prepared)
         blocked!("payout_in_progress") if open_payout(employment.id)
-        create_payout!(actor, employment, prepared, recipient, revision: previous_revision || @run.current_revision)
+        create_payout!(actor, employment, prepared, recipient, source: current, revision: previous_revision || @run.current_revision)
       end
     rescue ActiveRecord::RecordNotUnique
       raise Workflow::Conflict, "An ACH payout is already open for this consultant"
@@ -52,18 +55,11 @@ module Payroll
       ensure_unsubmitted!(payout)
       source = verified_connection!(payout)
       blocked!("mercury_writes_disabled") unless writes_enabled?(source)
-      client = source.client
-      recipient = read_recipient!(payout.mercury_recipient_id, client:)
-      @run.with_lock do
-        payout.lock!
-        authorize_owner!(actor)
-        employment = payout.employment
-        employment.with_lock do
-          ensure_submittable!(payout, source, recipient, employment:)
-          payout.update!(submitted_by: actor, submitted_at: Time.current)
-        end
+      recipient = read_recipient!(payout.mercury_recipient_id, client: source.client)
+      with_dispatch_lock(payout) do
+        current = claim_dispatch!(actor, payout, source, recipient)
+        dispatch!(current.client, payout)
       end
-      dispatch!(client, payout)
     end
 
     def release!(actor:, payout_id:)
@@ -83,10 +79,12 @@ module Payroll
       authorize_owner!(actor)
       payout = find_payout(payout_id)
       blocked!("request_id_invalid") unless request_id.is_a?(String) && request_id.match?(PayrollMercuryConnection::UUID)
-      blocked!("mercury_recovery_unavailable") unless reconcilable?(payout)
-      request = Contract.send_money_request(verified_connection!(payout).client.send_money_request(request_id))
-      blocked!("request_mismatch") unless request.request_id == request_id
-      bind_recovered_request!(payout, request, actor)
+      with_dispatch_lock(payout) do
+        blocked!("mercury_recovery_unavailable") unless reconcilable?(payout.reload)
+        request = Contract.send_money_request(verified_connection!(payout).client.send_money_request(request_id))
+        blocked!("request_mismatch") unless request.request_id == request_id
+        bind_recovered_request!(payout, request, actor)
+      end
       payout
     rescue PayrollProviders::Error
       blocked!("provider_status_unavailable")
@@ -136,7 +134,7 @@ module Payroll
       end
 
       def payout_json(payout, can_manage:, details:)
-        status = payout.submission_unconfirmed? ? "submission_uncertain" : payout.payout_status
+        status = submission_uncertain?(payout) ? "submission_uncertain" : payout.payout_status
         status = "reconciliation_required" if payout.request_conflicted?
         payout.slice("id", "request_status", "transaction_status", "amount_minor", "account_mask",
           "provider_request_id", "failure_reason", "pto_reconciliation_required").merge("payout_status" => status, "settled" => payout.settled?,
@@ -167,26 +165,65 @@ module Payroll
       end
 
       def ensure_unsubmitted!(payout)
-        blocked!("submission_uncertain") if payout.submission_unconfirmed?
+        blocked!("submission_uncertain") if submission_uncertain?(payout)
         blocked!("payout_not_unsent") unless payout.payout_status == "unsent" && payout.provider_request_id.blank? && payout.released_at.nil?
+      end
+
+      def submission_uncertain?(payout)
+        payout.submission_unconfirmed? || (
+          payout.payout_status == "unsent" && payout.released_at.nil? && payout.provider_request_id.blank? &&
+            !payout.idempotency_key.match?(RECOVERY_MARKER)
+        )
       end
 
       def ensure_submittable!(payout, source, recipient, employment:)
         ensure_unsubmitted!(payout)
         current = verified_connection!(payout)
-        blocked!("connection_changed") unless source.id == current.id && source.credential_version == current.credential_version
+        blocked!("connection_changed") unless same_verified_connection?(source, current)
         blocked!("mercury_writes_disabled") unless writes_enabled?(current)
         prepared = prepared_line!(employment)
         blocked!("bank_details_changed") unless payout.bank_details_digest == MercuryUsd.bank_digest(prepared.fetch(:details))
         blocked!("recipient_mismatch") unless payout.recipient_digest == recipient_digest(recipient) && recipient_matches?(recipient, prepared.fetch(:details))
         blocked!("amount_changed") unless payout.amount_minor == prepared.fetch(:net)
+        current
       end
 
-      def create_payout!(actor, employment, prepared, recipient, revision:)
+      def claim_dispatch!(actor, payout, source, recipient)
+        @run.with_lock do
+          payout.lock!
+          authorize_owner!(actor)
+          employment = payout.employment
+          employment.with_lock do
+            current = ensure_submittable!(payout, source, recipient, employment:)
+            payout.update!(submitted_by: actor, submitted_at: Time.current)
+            current
+          end
+        end
+      end
+
+      def with_dispatch_lock(payout, &block)
+        lock_id = Digest::SHA256.digest("payroll:mercury-ach-dispatch:#{payout.id}").unpack1("q>")
+        PayrollMercuryUsdPayout.connection_pool.with_connection do |connection|
+          blocked!("submission_uncertain") unless connection.select_value("SELECT pg_try_advisory_lock(#{lock_id})")
+
+          begin
+            PayrollMercuryConnection.with_settings_lock(@company_id, &block)
+          ensure
+            connection.execute("SELECT pg_advisory_unlock(#{lock_id})")
+          end
+        end
+      end
+
+      def same_verified_connection?(source, current)
+        current&.read_verified? && source.id == current.id && source.credential_version == current.credential_version &&
+          PayrollMercuryConnection::VERSIONED_FIELDS.all? { |field| source.public_send(field) == current.public_send(field) }
+      end
+
+      def create_payout!(actor, employment, prepared, recipient, source:, revision:)
         PayrollMercuryUsdPayout.create!(
           company_id: @company_id, payroll_run: @run, payroll_revision: revision, employment:,
           consultant_compensation: prepared.fetch(:terms), prepared_by: actor, amount_minor: prepared.fetch(:net),
-          environment: connection.environment, source_account_id: connection.source_account_id,
+          environment: source.environment, source_account_id: source.source_account_id,
           mercury_recipient_id: recipient.id, idempotency_key: "ach-#{SecureRandom.hex(16)}",
           account_mask: prepared.dig(:details, "bank_account_number").last(4),
           bank_details_digest: MercuryUsd.bank_digest(prepared.fetch(:details)),
@@ -266,6 +303,9 @@ module Payroll
         payout.with_lock do
           blocked!("submission_uncertain") if payout.request_conflicted?
           blocked!("request_mismatch") unless payout.released_at.nil? && request.request_id == payout.provider_request_id && request_matches?(request, payout)
+          next if payout.request_status.in?(%w[rejected cancelled])
+          next if payout.request_status == "approved" && status == "pendingApproval"
+
           if payout.transaction_status.present? || payout.payout_status == "approved"
             payout.update!(request_status: status)
           else
@@ -296,7 +336,7 @@ module Payroll
           next if payout.released_at.present? || payout.request_conflicted?
           next unless applicable_transaction_observation?(payout, transaction, observed)
           next if payout.provider_transaction_id.present? && payout.provider_transaction_id != transaction.id
-          next if payout.transaction_status == "reversed" && (status != "reversed" || !payout.pto_reconciliation_required?)
+          next if payout.transaction_status == "reversed" && status != "reversed"
           next if payout.transaction_status == "sent" && !status.in?(%w[sent reversed])
 
           unless (payout.credit_confirmed? && status == "sent") || payout.transaction_status == "reversed"
@@ -311,8 +351,9 @@ module Payroll
       def applicable_transaction_observation?(payout, transaction, observed)
         current = payout.attributes
         return true if current == observed
-        return false unless transaction.status == "reversed" && payout.transaction_status == "sent" && payout.provider_transaction_id == transaction.id
+        return false unless payout.provider_transaction_id == transaction.id
         return false if observed["provider_transaction_id"].present? && observed["provider_transaction_id"] != transaction.id
+        return false unless [payout.transaction_status, transaction.status].in?([%w[pending sent], %w[pending reversed], %w[sent reversed]])
 
         current.except(*REFRESH_STATUS_ATTRIBUTES) == observed.except(*REFRESH_STATUS_ATTRIBUTES)
       end
@@ -328,13 +369,14 @@ module Payroll
         PayrollPtoRecovery.transaction(requires_new: true) do
           if payout.credit_confirmed?
             PtoRecovery.settle!(@run, payout.employment_id)
+            true
           else
             payout.employment.with_lock do
               PtoRecovery.returned!(@run, payout.employment_id, ach_payout: payout)
+              !PtoRecovery.reservations(@run).exists?(employment_id: payout.employment_id)
             end
           end
         end
-        true
       rescue Workflow::Conflict, ActiveRecord::RecordNotFound, ActiveRecord::RecordInvalid, ActiveRecord::StatementInvalid
         false
       end
@@ -348,7 +390,7 @@ module Payroll
         { "pendingApproval" => "pending_approval", "approved" => "approved", "rejected" => "rejected", "cancelled" => "cancelled" }.fetch(request_status)
       end
 
-      def read_recipient!(recipient_id, client: connection.client)
+      def read_recipient!(recipient_id, client:)
         blocked!("recipient_id_invalid") unless recipient_id.is_a?(String) && recipient_id.match?(PayrollMercuryConnection::UUID)
 
         recipient = Contract.ach_recipient(client.recipient(recipient_id))
@@ -406,12 +448,12 @@ module Payroll
       end
 
       def replaceable?(payout, details)
-        releasable?(payout) && payout.idempotency_key.match?(RECOVERY_MARKER) &&
-          payout.bank_details_digest != MercuryUsd.bank_digest(details)
+        releasable?(payout) && payout.bank_details_digest != MercuryUsd.bank_digest(details)
       end
 
       def releasable?(payout)
-        payout.payout_status == "unsent" && payout.released_at.nil? && !payout.pto_reconciliation_required? &&
+        payout.idempotency_key.match?(RECOVERY_MARKER) &&
+          payout.payout_status == "unsent" && payout.released_at.nil? && !payout.pto_reconciliation_required? &&
           payout.submitted_at.nil? && payout.submitted_by_id.nil? &&
           payout.provider_request_id.nil? && payout.provider_transaction_id.nil? &&
           payout.request_status.nil? && payout.transaction_status.nil? && payout.settled_at.nil? && payout.failure_reason.nil?

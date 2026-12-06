@@ -47,16 +47,35 @@ RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
     request = mercury_request("paymentMethod" => "ach", "amount" => 4_970.24)
     submitted = stub_mercury_write(mercury_json(request))
     service.submit!(actor: owner, payout_id: payout.id)
-    stub_request(:get, "#{mercury_base}/request-send-money/#{request_id}")
-      .to_return(mercury_json(request.merge("status" => "approved")))
-    stub_request(:get, %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions})
-      .to_return(mercury_json({ "total" => 1, "transactions" => [mercury_transaction("status" => "sent", "amount" => -4_970.24)] }))
+    request_url = "#{mercury_base}/request-send-money/#{request_id}"
+    transaction_url = %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions}
+    stub_request(:get, request_url).to_return(mercury_json(request.merge("status" => "approved")))
+    stub_request(:get, transaction_url).to_return(mercury_json(
+      { "total" => 1, "transactions" => [mercury_transaction("status" => "blocked", "amount" => -4_970.24)] }))
     allow(Payroll::PtoRecovery).to receive(:settle!).and_raise(Payroll::Workflow::Conflict, "Synthetic PTO failure")
 
     sign_in(owner)
     visit "/payroll/#{run.id}"
-    find_button("Refresh Mercury status", wait: 45).click
+    expect(page).to have_css("[role='status']", text: "Mercury request: Pending approval", wait: 45)
+    expect(page).to have_no_text("Bank transaction:")
+    click_button "Refresh Mercury status"
+    expect(page).to have_css("[role='status']", text: "Bank transaction: Blocked", wait: 45)
+    expect(page).to have_text("Payout: Approved")
+    expect(page).to have_text("Mercury request: Approved")
+
+    stub_request(:get, request_url).to_return(mercury_json(request.merge("status" => "cancelled")))
+    click_button "Refresh Mercury status"
+    expect(page).to have_css("[role='status']", text: "Mercury request: Cancelled", wait: 45)
+    expect(page).to have_text("Payout: Approved")
+    expect(page).to have_text("Bank transaction: Blocked")
+    expect(page).to have_no_button("Release unsent payout")
+    expect(page).to have_no_button("Match recipient")
+
+    stub_request(:get, transaction_url).to_return(mercury_json(
+      { "total" => 1, "transactions" => [mercury_transaction("status" => "sent", "amount" => -4_970.24)] }))
+    click_button "Refresh Mercury status"
     expect(page).to have_text("PTO reconciliation is pending.", wait: 45)
+    expect(page).to have_text("Bank transaction: Sent")
     expect(page).to have_no_button("Send ACH for approval")
     expect(payout.reload.transaction_status).to eq("sent")
     expect(payout).not_to be_settled

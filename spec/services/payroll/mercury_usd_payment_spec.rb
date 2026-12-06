@@ -85,7 +85,7 @@ RSpec.describe Payroll::MercuryUsdPayment do
     stub_request(:get, transaction_url).to_return(mercury_json(
       { "total" => 1, "transactions" => [mercury_transaction("status" => "reversed", "amount" => -4_970.24)] }))
     expect { service.refresh!(actor: owner, payout_id: payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
-    expect(payout.reload).to have_attributes(payout_status: "reversed", request_status: "pendingApproval",
+    expect(payout.reload).to have_attributes(payout_status: "reversed", request_status: "approved",
       transaction_status: "reversed", settled_at:)
     expect(payout).not_to be_settled
     expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to have_attributes(
@@ -148,6 +148,26 @@ RSpec.describe Payroll::MercuryUsdPayment do
       expect(@linked_payout.reload.transaction_status).to eq("sent")
       expect(@linked_payout.provider_transaction_id).to eq(mercury_transaction.fetch("id"))
       expect(@linked_payout).to be_settled
+    end
+
+    it "keeps PTO reconciliation open when a matching ACH reverses before PTO settles" do
+      reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+      report_transaction("sent")
+      allow(Payroll::PtoRecovery).to receive(:settle!).and_raise(Payroll::Workflow::Conflict, "Synthetic PTO settlement failed")
+
+      sent = service.refresh!(actor: owner, payout_id: @linked_payout.id)
+      expect(sent).to be_pto_reconciliation_required
+      expect(sent.settled_at).to be_present
+
+      report_transaction("reversed")
+      2.times do |attempt|
+        @linked_payout.update!(pto_reconciliation_required: false) if attempt.positive?
+        expect { service.refresh!(actor: owner, payout_id: @linked_payout.id) }
+          .not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+        expect(@linked_payout.reload).to have_attributes(payout_status: "reversed", transaction_status: "reversed",
+          provider_transaction_id: sent.provider_transaction_id, settled_at: sent.settled_at, pto_reconciliation_required: true)
+        expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(reservation)
+      end
     end
 
     it "keeps reversal evidence and retries the local return without undoing the bank status" do
@@ -240,6 +260,84 @@ RSpec.describe Payroll::MercuryUsdPayment do
     expect(result.settled_at).to be_present
     expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to have_attributes(
       kind: "returned_review", payroll_revision_id: revision.id, amount_minor: 2_976)
+  end
+
+  it "keeps a rejected approval when an older pending read finishes last" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000)
+    stub_mercury_write(mercury_json(request))
+    service.submit!(actor: owner, payout_id: payout.id)
+    stub_request(:get, %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions})
+      .to_return(mercury_json({ "total" => 0, "transactions" => [] }))
+
+    pending_read = true
+    stub_request(:get, "#{mercury_base}/request-send-money/#{request_id}").to_return(lambda do |_lookup|
+      if pending_read
+        pending_read = false
+        overlap = described_class.new(PayrollRun.find(run.id)).refresh!(actor: owner, payout_id: payout.id)
+        expect(overlap).to have_attributes(payout_status: "rejected", request_status: "rejected")
+        mercury_json(request.merge("status" => "pendingApproval"))
+      else
+        mercury_json(request.merge("status" => "rejected"))
+      end
+    end)
+
+    expect(service.refresh!(actor: owner, payout_id: payout.id)).to have_attributes(
+      payout_status: "rejected", request_status: "rejected", failure_reason: "rejected")
+  end
+
+  it "settles the same ACH transaction when sent overlaps its first pending refresh" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000)
+    stub_mercury_write(mercury_json(request))
+    service.submit!(actor: owner, payout_id: payout.id)
+    stub_request(:get, "#{mercury_base}/request-send-money/#{request_id}")
+      .to_return(mercury_json(request.merge("status" => "approved")))
+
+    sent_read = true
+    stub_request(:get, %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions}).to_return(lambda do |_lookup|
+      status = "pending"
+      if sent_read
+        sent_read = false
+        overlap = described_class.new(PayrollRun.find(run.id)).refresh!(actor: owner, payout_id: payout.id)
+        expect(overlap).to have_attributes(transaction_status: "pending", provider_transaction_id: mercury_transaction.fetch("id"))
+        status = "sent"
+      end
+      mercury_json({ "total" => 1, "transactions" => [mercury_transaction("status" => status, "amount" => -5_000)] })
+    end)
+
+    expect { service.refresh!(actor: owner, payout_id: payout.id) }.to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+    expect(payout.reload).to have_attributes(payout_status: "sent", transaction_status: "sent", settled_at: be_present)
+  end
+
+  it "keeps a verified reversal when older pending and sent observations overlap it" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000, "status" => "approved")
+    stub_mercury_write(mercury_json(request))
+    service.submit!(actor: owner, payout_id: payout.id)
+    stub_request(:get, "#{mercury_base}/request-send-money/#{request_id}").to_return(mercury_json(request))
+
+    observations = %w[sent reversed pending]
+    stub_request(:get, %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions}).to_return(lambda do |_lookup|
+      status = observations.shift
+      if status == "sent"
+        overlap = described_class.new(PayrollRun.find(run.id)).refresh!(actor: owner, payout_id: payout.id)
+        expect(overlap).to have_attributes(transaction_status: "reversed", settled_at: nil)
+      elsif status == "reversed"
+        overlap = described_class.new(PayrollRun.find(run.id)).refresh!(actor: owner, payout_id: payout.id)
+        expect(overlap).to have_attributes(transaction_status: "pending", settled_at: nil)
+      end
+      mercury_json({ "total" => 1, "transactions" => [mercury_transaction("status" => status, "amount" => -5_000)] })
+    end)
+
+    expect { service.refresh!(actor: owner, payout_id: payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+    expect(payout.reload).to have_attributes(payout_status: "reversed", transaction_status: "reversed", settled_at: nil)
   end
 
   it "keeps the original USD PTO reservation through an unchanged revision and a safe ACH relink", :usd_ach_pto do
@@ -340,6 +438,45 @@ RSpec.describe Payroll::MercuryUsdPayment do
     expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
   end
 
+  it "keeps a pre-marker ACH payout open when the old dispatch outcome is unknown", :ach_release do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    payout.update!(idempotency_key: SecureRandom.uuid)
+
+    WebMock.reset_executed_requests!
+    expect { service.release!(actor: owner, payout_id: payout.id) }
+      .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["payout_not_releasable"]) }
+    expect(service.review(actor: owner).fetch(:lines).first.dig("payout", "can_release")).to be(false)
+    expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+
+    employment.employee_record.update!(private_details: us_bank.merge("bank_routing_number" => "011000015"))
+    stub_ach_recipient("011000015")
+    expect { service.link!(actor: owner, employment_id: employment.id, recipient_id:) }
+      .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["payout_in_progress"]) }
+    expect(PayrollMercuryUsdPayout.where(payroll_run: run)).to contain_exactly(payout)
+    expect(payout.reload.released_at).to be_nil
+    expect(a_request(:post, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+  end
+
+  it "holds a pre-marker ACH payout before another submit can reach Mercury", :ach_release do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    legacy_key = SecureRandom.uuid
+    payout.update!(idempotency_key: legacy_key)
+
+    stub_mercury_write(mercury_json(mercury_request("paymentMethod" => "ach", "amount" => 5_000)))
+    WebMock.reset_executed_requests!
+    expect { service.submit!(actor: owner, payout_id: payout.id) }
+      .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["submission_uncertain"]) }
+    expect(service.review(actor: owner).fetch(:lines).first.fetch("payout")).to include(
+      "payout_status" => "submission_uncertain", "can_release" => false, "can_relink" => false, "can_reconcile" => false)
+    expect(payout.reload).to have_attributes(idempotency_key: legacy_key, payout_status: "unsent",
+      released_at: nil, submitted_at: nil, submitted_by_id: nil, provider_request_id: nil)
+    expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+  end
+
   it "refuses to submit an ACH payout released during the recipient lookup", :ach_release do
     approve_usd_revision
     stub_ach_recipient
@@ -412,6 +549,32 @@ RSpec.describe Payroll::MercuryUsdPayment do
     submission&.join(5)
   end
 
+  it "prevents a settings edit while an admitted ACH dispatch can still send", :committed_ach_profile do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    setup = Payroll::MercurySetup.new(company)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000)
+    stub_request(:post, "#{mercury_base}/account/#{account_id}/request-send-money").to_return do
+      edit = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          setup.save!(actor: owner, attributes: { api_token: "synthetic-rotated-token" })
+          :saved
+        rescue Payroll::Workflow::Conflict
+          :settings_busy
+        end
+      end
+      expect(Timeout.timeout(5) { edit.value }).to eq(:settings_busy)
+      expect(ApplicationRecord.connection.transaction_open?).to be(false)
+      mercury_json(request)
+    ensure
+      edit&.join(5)
+    end
+
+    expect(service.submit!(actor: owner, payout_id: payout.id)).to have_attributes(provider_request_id: request_id)
+    expect(setup.save!(actor: owner, attributes: { api_token: "synthetic-rotated-token" })).not_to be_read_verified
+  end
+
   it "keeps the original approved payout on hold after a transport timeout" do
     approve_usd_revision
     stub_ach_recipient
@@ -482,6 +645,36 @@ RSpec.describe Payroll::MercuryUsdPayment do
 
     expect(service.submit!(actor: owner, payout_id: payout.id)).to have_attributes(
       provider_request_id: request_id, payout_status: "approved", request_status: "approved")
+    expect(post).to have_been_requested.once
+  end
+
+  it "keeps a recovery from binding another request while the original POST is open", :committed_ach_profile do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    original_request_id = SecureRandom.uuid
+    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000, "memo" => payout.idempotency_key, "status" => "approved")
+    lookup = stub_request(:get, "#{mercury_base}/request-send-money/#{request_id}").to_return(mercury_json(request))
+    post = stub_request(:post, "#{mercury_base}/account/#{account_id}/request-send-money").to_return do
+      expect(ApplicationRecord.connection.transaction_open?).to be(false)
+      recovery = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do
+          described_class.new(PayrollRun.find(run.id)).reconcile!(actor: owner, payout_id: payout.id, request_id:)
+          :reconciled
+        rescue Payroll::MercuryPayment::Blocked => error
+          error.codes
+        end
+      end
+      expect(Timeout.timeout(5) { recovery.value }).to eq(["submission_uncertain"])
+      expect(payout.reload.provider_request_id).to be_nil
+      mercury_json(request.merge("requestId" => original_request_id))
+    ensure
+      recovery&.join(5)
+    end
+
+    expect(service.submit!(actor: owner, payout_id: payout.id)).to have_attributes(provider_request_id: original_request_id,
+      request_status: "approved", settled_at: nil)
+    expect(lookup).not_to have_been_requested
     expect(post).to have_been_requested.once
   end
 
@@ -564,6 +757,20 @@ RSpec.describe Payroll::MercuryUsdPayment do
       .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["recipient_mismatch"]) }
     expect(lookup).to have_been_requested.once
     expect(PayrollMercuryUsdPayout.where(payroll_run: run, employment:)).to be_empty
+  end
+
+  it "does not link a recipient when Mercury credentials rotate during lookup" do
+    approve_usd_revision
+    source = PayrollMercuryConnection.find_by!(company:)
+    stub_request(:get, "#{mercury_base}/recipient/#{recipient_id}").to_return do
+      source.update!(api_token: "synthetic-rotated-token")
+      mercury_json(ach_recipient)
+    end
+
+    expect do
+      service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("connection_changed") }
+    expect(PayrollMercuryUsdPayout.where(payroll_run: run)).to be_empty
   end
 
   it "lets the owner replace a newly linked payout that was never submitted after the bank profile changes" do

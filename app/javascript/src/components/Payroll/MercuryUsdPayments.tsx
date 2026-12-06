@@ -45,6 +45,11 @@ type MercuryUsdPaymentsProps = {
   runId: string;
 };
 
+const providerStatusLabel = (status: string) =>
+  status === "pendingApproval"
+    ? "Pending approval"
+    : status.charAt(0).toUpperCase() + status.slice(1);
+
 const MercuryUsdPaymentsReview = ({
   companyId,
   runId,
@@ -161,8 +166,27 @@ const MercuryUsdPaymentsReview = ({
                 <p className="text-sm text-muted-foreground">
                   {exactAmount(String(line.amount_minor), "USD")} · account
                   ending {payout?.account_mask ?? line.account_mask}
-                  {payout ? ` · ${label(payout.payout_status)}` : ""}
+                  {payout ? ` · Payout: ${label(payout.payout_status)}` : ""}
                 </p>
+                {(payout?.request_status || payout?.transaction_status) && (
+                  <p
+                    className="flex flex-wrap gap-x-3 text-sm text-muted-foreground"
+                    role="status"
+                  >
+                    {payout.request_status && (
+                      <span>
+                        Mercury request:{" "}
+                        {providerStatusLabel(payout.request_status)}
+                      </span>
+                    )}
+                    {payout.transaction_status && (
+                      <span>
+                        Bank transaction:{" "}
+                        {providerStatusLabel(payout.transaction_status)}
+                      </span>
+                    )}
+                  </p>
+                )}
               </div>
               {blocked && (
                 <ul className="list-disc pl-5 text-sm text-destructive">
