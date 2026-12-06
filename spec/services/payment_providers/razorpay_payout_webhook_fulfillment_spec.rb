@@ -238,7 +238,7 @@ RSpec.describe PaymentProviders::RazorpayPayoutWebhookFulfillment do
     end
   end
 
-  context "when a salary payout was submitted without a confirmed provider ID" do
+  context "when a salary payout was submitted" do
     include_context "approved mercury consultant payroll"
 
     around { |example| travel_to(Time.utc(2026, 12, 5, 12)) { example.run } }
@@ -289,6 +289,18 @@ RSpec.describe PaymentProviders::RazorpayPayoutWebhookFulfillment do
       expect(described_class.new(payload: body, signature: sign(body)).process).to be(false)
       expect(unresolved.reload.razorpay_payout_id).to be_nil
       expect(unresolved).to be_submission_unknown
+    end
+
+    it "records a reversal for a known processing payout after the funding account changes" do
+      unresolved.update!(razorpay_payout_id: "pout_recovered", payout_status: "processing")
+      provider.update!(settings: provider.settings.merge("payout_account_number" => "00000009876"))
+      expect(unresolved.source_matches?(provider)).to be(false)
+      held_payload["event"] = "payout.reversed"
+      held_payload.dig("payload", "payout", "entity")["status"] = "reversed"
+      body = held_payload.to_json
+
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+      expect(unresolved.reload).to have_attributes(razorpay_payout_id: "pout_recovered", payout_status: "reversed", released_at: nil)
     end
   end
 

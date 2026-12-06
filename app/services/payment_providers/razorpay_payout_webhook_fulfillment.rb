@@ -113,8 +113,8 @@ module PaymentProviders
 
       def salary_source_matches?(status)
         salary_payout.source_matches?(salary_provider) ||
-          (status == "reversed" && salary_payout.payout_status.in?(%w[processed reversed]) &&
-            salary_payout.razorpay_payout_id.present? && salary_payout.razorpay_payout_id == payout_entity["id"])
+          (status == "reversed" && salary_payout.razorpay_payout_id.present? &&
+            salary_payout.razorpay_payout_id == payout_entity["id"])
       end
 
       def salary_provider
