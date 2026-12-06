@@ -57,6 +57,8 @@ class Api::V1::AgreementsController < Api::V1::ApplicationController
     return unless current_agreement_workspace?(attributes)
 
     template = AgreementTemplate.where(company: current_company).find(attributes[:agreement_template_id])
+    return unless current_template_version?(template, attributes)
+
     client = current_company.clients.kept.find(attributes[:client_id]) if attributes[:client_id].present?
     employment = current_company.employments.kept.find(attributes[:employment_id]) if attributes[:employment_id].present?
     party = client || employment&.user
@@ -110,11 +112,26 @@ class Api::V1::AgreementsController < Api::V1::ApplicationController
       Agreement.where(company: current_company)
     end
 
+    def current_template_version?(template, attributes)
+      return true unless attributes.key?(:template_lock_version)
+
+      version = attributes[:template_lock_version]
+      if !version.is_a?(Integer) || version.negative?
+        render json: { errors: "Template version must be a nonnegative integer" }, status: 422
+      elsif version != template.lock_version
+        render json: { code: "agreement_template_changed",
+                       errors: "This master changed. Review the current master before generating a draft." }, status: 409
+      else
+        return true
+      end
+      false
+    end
+
     def agreement_params
       attributes = params.expect(agreement: {})
       attributes.permit(:company_id, :title, :agreement_template_id, :client_id, :employment_id, :lock_version)
         .to_h.symbolize_keys.tap do |permitted|
-        %i[document fields field_values].each do |key|
+        %i[document fields field_values template_lock_version].each do |key|
           permitted[key] = attributes[key].is_a?(ActionController::Parameters) ? attributes[key].to_unsafe_h : attributes[key] if attributes.key?(key)
         end
       end
