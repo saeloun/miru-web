@@ -157,10 +157,28 @@ RSpec.describe "Private uploaded signature requests", type: :request do
   end
 
   it "allows optional current-company associations without requiring a template" do
-    client = create(:client, company:)
+    client = create(:client, company:, email: "general@example.test", finance_email: "billing@example.test",
+      signatory_name: "Synthetic Client Signatory", signatory_email: "signing@example.test")
     create_package(client_id: client.id)
     expect(response).to have_http_status(:created)
-    expect(SignatureRequest.last.client_id).to eq(client.id)
+    record = SignatureRequest.last
+    expect(record.client_id).to eq(client.id)
+    expect(response.parsed_body.dig("signature_request", "client_signatory")).to eq(
+      "name" => "Synthetic Client Signatory", "email" => "signing@example.test")
+    expect(record.current_revision.recipients).to be_empty
+
+    original = record.current_revision
+    client.update!(signatory_email: "updated-signing@example.test")
+    edit(record, title: "Latest private agreement")
+    expect(response.parsed_body.dig("signature_request", "client_signatory", "email")).to eq("updated-signing@example.test")
+    get "/api/v1/signature_requests/#{record.id}/revisions/#{original.id}"
+    expect(response.parsed_body.fetch("signature_request")).not_to have_key("client_signatory")
+    get "/api/v1/signature_requests"
+    expect(response.parsed_body.fetch("signature_requests").sole).not_to have_key("client_signatory")
+
+    client.discard!
+    get "/api/v1/signature_requests/#{record.id}"
+    expect(response.parsed_body.fetch("signature_request")).not_to have_key("client_signatory")
   end
 
   it "serves exact historical files only through the company-scoped revision route" do

@@ -108,6 +108,7 @@ export type Revision = {
   };
 };
 export type SigningRequest = Summary & {
+  client_signatory?: Pick<Recipient, "name" | "email">;
   revision: Revision;
   revisions: { id: number; number: number; status: string }[];
 };
