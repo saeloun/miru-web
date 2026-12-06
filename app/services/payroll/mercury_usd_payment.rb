@@ -55,8 +55,11 @@ module Payroll
       @run.with_lock do
         payout.lock!
         authorize_owner!(actor)
-        ensure_submittable!(payout, source, recipient)
-        payout.update!(submitted_by: actor, submitted_at: Time.current)
+        employment = payout.employment
+        employment.with_lock do
+          ensure_submittable!(payout, source, recipient, employment:)
+          payout.update!(submitted_by: actor, submitted_at: Time.current)
+        end
       end
       dispatch!(client, payout)
     end
@@ -152,12 +155,12 @@ module Payroll
         blocked!("payout_not_unsent") unless payout.payout_status == "unsent" && payout.provider_request_id.blank? && payout.released_at.nil?
       end
 
-      def ensure_submittable!(payout, source, recipient)
+      def ensure_submittable!(payout, source, recipient, employment:)
         ensure_unsubmitted!(payout)
         current = verified_connection!(payout)
         blocked!("connection_changed") unless source.id == current.id && source.credential_version == current.credential_version
         blocked!("mercury_writes_disabled") unless writes_enabled?(current)
-        prepared = prepared_line!(payout.employment)
+        prepared = prepared_line!(employment)
         blocked!("bank_details_changed") unless payout.bank_details_digest == MercuryUsd.bank_digest(prepared.fetch(:details))
         blocked!("recipient_mismatch") unless payout.recipient_digest == recipient_digest(recipient) && recipient_matches?(recipient, prepared.fetch(:details))
         blocked!("amount_changed") unless payout.amount_minor == prepared.fetch(:net)

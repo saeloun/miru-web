@@ -3,6 +3,12 @@
 require "rails_helper"
 
 RSpec.describe Payroll::MercuryUsdPayment do
+  before(:example, :committed_ach_profile) do
+    DatabaseCleaner.clean
+    DatabaseCleaner.strategy = :truncation
+    DatabaseCleaner.start
+  end
+
   include_context "approved mercury USD consultant payroll"
   let(:service) { described_class.new(run) }
 
@@ -75,12 +81,33 @@ RSpec.describe Payroll::MercuryUsdPayment do
       .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("payout_in_progress") }
   end
 
-  it "claims the ACH request before submitting so an overlapping call cannot send again" do
+  it "blocks new compensation terms until an open USD payout is explicitly released" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    terms = payout.consultant_compensation.dup
+    terms.change_reason = "Revised synthetic fee"
+
+    expect(terms.save).to be(false)
+    expect(terms.errors[:effective_on]).to include("falls in a month with bank activity or an India handoff; start the new terms in a later month")
+
+    payout.update!(submitted_by: owner, submitted_at: Time.current)
+    expect(terms.save).to be(false)
+
+    payout.update!(payout_status: "rejected", provider_request_id: request_id)
+    expect(terms.save).to be(false)
+
+    payout.update!(released_at: Time.current)
+    expect(terms.save).to be(true)
+  end
+
+  it "commits the ACH claim before submitting so an overlapping call cannot send again", :committed_ach_profile do
     approve_usd_revision
     stub_ach_recipient
     payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
     endpoint = "#{mercury_base}/account/#{account_id}/request-send-money"
     request = stub_request(:post, endpoint).to_return do
+      expect(ApplicationRecord.connection.transaction_open?).to be(false)
       expect(payout.reload).to have_attributes(submitted_by: owner, submitted_at: Time.current, provider_request_id: nil)
       expect { described_class.new(PayrollRun.find(run.id)).submit!(actor: owner, payout_id: payout.id) }
         .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["submission_uncertain"]) }
@@ -90,6 +117,43 @@ RSpec.describe Payroll::MercuryUsdPayment do
     expect(service.submit!(actor: owner, payout_id: payout.id)).to have_attributes(
       submitted_by: owner, submitted_at: Time.current, provider_request_id: request_id, payout_status: "pending_approval")
     expect(request).to have_been_requested.once
+  end
+
+  it "refuses to claim an ACH payout when a concurrent bank profile edit commits first", :committed_ach_profile do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    request = stub_mercury_write(mercury_json(mercury_request("paymentMethod" => "ach", "amount" => 5_000)))
+    backend = Queue.new
+    submission = nil
+    blocked_by_edit = false
+
+    employment.with_lock do
+      employment.employee_record.update!(private_details: us_bank.merge("bank_routing_number" => "011000015"))
+      submission = Thread.new do
+        ApplicationRecord.connection_pool.with_connection do |connection|
+          backend << connection.select_value("SELECT pg_backend_pid()")
+          described_class.new(PayrollRun.find(run.id)).submit!(actor: owner, payout_id: payout.id)
+          :submitted
+        rescue Payroll::MercuryPayment::Blocked => error
+          error.codes
+        end
+      end
+      pid = Timeout.timeout(5) { backend.pop }
+      Timeout.timeout(5) do
+        loop do
+          blocked_by_edit = ApplicationRecord.connection.select_value("SELECT pg_backend_pid() = ANY(pg_blocking_pids(#{Integer(pid)}))")
+          break if blocked_by_edit || submission.join(0.01)
+        end
+      end
+    end
+
+    expect(submission.value).to eq(["bank_details_changed"])
+    expect(blocked_by_edit).to be(true)
+    expect(payout.reload).to have_attributes(submitted_at: nil, provider_request_id: nil)
+    expect(request).not_to have_been_requested
+  ensure
+    submission&.join(5)
   end
 
   it "keeps the original approved payout on hold after a transport timeout" do

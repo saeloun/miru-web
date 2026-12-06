@@ -198,7 +198,7 @@ class Payroll::ConsultantInvoiceIssue
     end
 
     def settlement_facts!(employment, group, open_legs, handoff, line, payout: nil)
-      ach_open = payout.present? && payout.released_at.nil? && !payout.retryable?
+      ach_open = payout.present? && payout.released_at.nil?
       raise Blocked, "ambiguous_settlement" if [handoff.present?, open_legs.any?, ach_open].count(true) > 1
       raise Blocked, "waiting_credit" if PayrollPtoRecovery.heads.exists?(payroll_run: @run, employment:, kind: "returned_review")
       if handoff
