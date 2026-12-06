@@ -63,6 +63,7 @@ RSpec.describe "Form required field indicators and CTA consistency", type: :syst
     page.current_window.resize_to(375, 900)
 
     visit "/time-tracking"
+    expect(page).to have_css("label", exact_text: admin.full_name)
     expect(page).to have_text("No time entries yet", wait: 10)
     click_button "Add Entry"
     expect(page).to have_css("input[id='Client']")
