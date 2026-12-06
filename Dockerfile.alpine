@@ -2,7 +2,7 @@
 # check=error=true
 
 # Isolated AMD64 production candidate; no development/deployment selection changes.
-FROM node:24.22.1-alpine3.24@sha256:1200d815de24f8dcca745fbf7651d166034a35adbcad8860a8538ffff44f1420 AS node-build
+FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS node-build
 FROM ruby:4.0.10-alpine3.24@sha256:cd71a87f6e76a9e2570b33a0928ee0843a20adb6d0326ccca083e325b785e4e7 AS base
 
 ENV LANG=C.UTF-8 \
