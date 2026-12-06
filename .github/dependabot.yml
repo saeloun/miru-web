@@ -2,40 +2,35 @@ version: 2
 updates:
   - package-ecosystem: "bundler"
     directory: "/"
-    target-branch: "develop"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
-      - "security"
 
   - package-ecosystem: "npm"
-    directory: "/"
-    target-branch: "develop"
+    directories:
+      - "/"
+      - "/docs"
+      - "/apps/mobile"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
     labels:
       - "dependencies"
-      - "security"
 
   - package-ecosystem: "docker"
     directory: "/"
-    target-branch: "develop"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
-      - "security"
 
   - package-ecosystem: "github-actions"
     directory: "/"
-    target-branch: "develop"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
-      - "security"

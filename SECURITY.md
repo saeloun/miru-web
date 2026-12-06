@@ -41,4 +41,4 @@ If you discover a security vulnerability in Miru Web, please report it privately
 
 ## Supported Versions
 
-Security fixes are applied to the active `develop` and `production` branches. Older releases are not backported; self-hosted deployments should track the latest supported release.
+Security fixes are applied to the active `develop` and `production` branches. Older releases are not backported; self-hosted deployments should track the published `production` container image tag (built from the `production` branch) or `latest` (built from `develop`).
