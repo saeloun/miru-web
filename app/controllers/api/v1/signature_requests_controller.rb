@@ -1,9 +1,13 @@
 # frozen_string_literal: true
 
+require "tempfile"
+
 class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
   include AgreementAuthoring
   SUMMARY = %i[id company_id created_by_id client_id employment_id title current_revision_id lock_version created_at updated_at].freeze
   CREATE_KEYS = %w[company_id title creation_key client_id employment_id].freeze
+  AGREEMENT_SOURCE_KEYS = %w[company_id agreement_id lock_version].freeze
+  AGREEMENT_SOURCE_KEY_PREFIX = "agreement-source-"
   UPDATE_KEYS = %w[company_id lock_version title recipients fields].freeze
 
   before_action do
@@ -41,6 +45,9 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
     authorize SignatureRequest
     attributes = payload(CREATE_KEYS)
     return unless current_agreement_workspace?(attributes)
+    if attributes[:creation_key].to_s.start_with?(AGREEMENT_SOURCE_KEY_PREFIX)
+      raise ActionController::BadRequest
+    end
 
     client = current_company.clients.kept.find(attributes[:client_id]) if attributes[:client_id].present?
     employment = current_company.employments.kept.find(attributes[:employment_id]) if attributes[:employment_id].present?
@@ -54,6 +61,30 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
         record, created = create_or_recover(attributes, client:, employment:, upload:, fingerprint:)
       end
     end
+    render json: { signature_request: details(record, record.current_revision) }, status: created ? 201 : 200
+  end
+
+  def from_agreement
+    authorize SignatureRequest, :create?
+    attributes = payload(AGREEMENT_SOURCE_KEYS)
+    return unless current_agreement_workspace?(attributes)
+
+    validate_agreement_source!(attributes)
+    agreement = Agreement.where(company: current_company).find(attributes[:agreement_id])
+    authorize agreement, :show?
+    version = attributes[:lock_version]
+    fingerprint = Digest::SHA256.hexdigest(JSON.generate([current_company.id, current_user.id, agreement.id, version]))
+    attributes[:creation_key] = "#{AGREEMENT_SOURCE_KEY_PREFIX}#{fingerprint.first(40)}"
+    existing = current_user.with_lock do
+      authorize_current_workspace!
+      existing_creation(attributes, fingerprint)
+    end
+    return render json: { signature_request: details(existing, existing.current_revision) }, status: 200 if existing
+
+    raise ActiveRecord::StaleObjectError.new(agreement, "prepare") unless agreement.lock_version == version
+
+    source = render_agreement_source(agreement, version)
+    record, created = persist_agreement_source(agreement, attributes, fingerprint, source)
     render json: { signature_request: details(record, record.current_revision) }, status: created ? 201 : 200
   end
 
@@ -97,19 +128,80 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
       raise Pundit::NotAuthorizedError unless current_user.current_workspace_id == current_company.id
     end
 
-    def create_or_recover(attributes, client:, employment:, upload:, fingerprint:)
-      record = company_requests.find_by(creation_key: attributes[:creation_key])
-      if record
-        unless record.created_by_id == current_user.id && record.creation_digest == fingerprint
-          raise SignatureRequest::Conflict, "This upload reference belongs to different content. Start a new upload."
-        end
-        return [record, false]
+    def validate_agreement_source!(attributes)
+      id = attributes[:agreement_id]
+      version = attributes[:lock_version]
+      unless id.is_a?(Integer) && id.positive? && version.is_a?(Integer) && version >= 0
+        raise ActionController::BadRequest
       end
+    end
 
+    def render_agreement_source(agreement, version)
+      Agreements::SignablePdf.new(agreement:, expected_lock_version: version).process
+    rescue Agreements::SignablePdf::Unavailable
+      raise Signatures::Upload::Unavailable, "The agreement PDF could not be prepared. Retry from the saved agreement."
+    rescue ArgumentError
+      raise Signatures::PdfInfo::InvalidDocument, "Complete the required agreement fields and save the reviewed version before preparing it for signing."
+    end
+
+    def persist_agreement_source(agreement, attributes, fingerprint, source)
+      Tempfile.create(["miru-agreement-", ".pdf"], binmode: true) do |file|
+        file.write(source.bytes)
+        file.flush
+        attachment = ActionDispatch::Http::UploadedFile.new(tempfile: file,
+          filename: "agreement-#{agreement.id}.pdf", type: "application/pdf")
+        upload = Signatures::Upload.new([attachment])
+        document = upload.documents.first
+        unless document.fetch("sha256") == source.sha256
+          raise Signatures::Upload::Unavailable, "The generated agreement could not be verified."
+        end
+        document["agreement_source"] = { "id" => source.agreement_id, "lock_version" => source.lock_version }
+
+        upload.with_cleanup do
+          current_user.with_lock do
+            authorize_current_workspace!
+            agreement.with_lock do
+              authorize agreement, :show?
+              if (existing = existing_creation(attributes, fingerprint))
+                [existing, false]
+              else
+                expected = [current_company.id, agreement.id, attributes[:lock_version]]
+                unless [source.company_id, source.agreement_id, source.lock_version] == expected &&
+                    agreement.lock_version == source.lock_version
+                  raise ActiveRecord::StaleObjectError.new(agreement, "prepare")
+                end
+
+                record = create_draft(attributes.merge(title: agreement.title), client: agreement.client,
+                  employment: agreement.employment, upload:, fingerprint:)
+                [record, true]
+              end
+            end
+          end
+        end
+      end
+    end
+
+    def existing_creation(attributes, fingerprint)
+      record = company_requests.find_by(creation_key: attributes[:creation_key])
+      if record && (record.created_by_id != current_user.id || record.creation_digest != fingerprint)
+        raise SignatureRequest::Conflict, "This upload reference belongs to different content. Start a new upload."
+      end
+      record
+    end
+
+    def create_or_recover(attributes, client:, employment:, upload:, fingerprint:)
+      if (record = existing_creation(attributes, fingerprint))
+        [record, false]
+      else
+        [create_draft(attributes, client:, employment:, upload:, fingerprint:), true]
+      end
+    end
+
+    def create_draft(attributes, client:, employment:, upload:, fingerprint:)
       record = SignatureRequest.create!(company: current_company, created_by: current_user, client:, employment:,
         title: attributes[:title], creation_key: attributes[:creation_key], creation_digest: fingerprint)
       record.revise!(actor: current_user, attributes:, upload:)
-      [record, true]
+      record
     end
 
     def mutate(replace: false)

@@ -44,6 +44,11 @@ const LoadedEditor = ({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [signingDraft, setSigningDraft] = useState<{
+    id: number;
+    version: number;
+  }>();
   const [confirmReload, setConfirmReload] = useState(false);
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [workspaceWarning, setWorkspaceWarning] = useState(false);
@@ -338,6 +343,48 @@ const LoadedEditor = ({
           !String(values[field.key]).trim()))
   ).length;
 
+  const prepareSigning = async () => {
+    if (
+      saving.current ||
+      preparing ||
+      conflicting.current ||
+      revision.current !== savedRevision.current
+    ) {
+      return;
+    }
+
+    const reviewed = version.current;
+    setError("");
+    setPreparing(true);
+    try {
+      const { data } = await Api.post(
+        "/signature_requests/from_agreement",
+        {
+          signature_request: {
+            company_id: record.company_id,
+            agreement_id: record.id,
+            lock_version: reviewed,
+          },
+        },
+        quiet
+      );
+      if (active.current) {
+        setSigningDraft({ id: data.signature_request.id, version: reviewed });
+      }
+    } catch (failure) {
+      if (active.current) {
+        setError(
+          failureMessage(
+            failure,
+            "Could not confirm the signing draft. Retry to recover it."
+          )
+        );
+      }
+    } finally {
+      if (active.current) setPreparing(false);
+    }
+  };
+
   return (
     <div className="agreement-controls mx-auto max-w-7xl space-y-5 p-4 md:p-6">
       <Link
@@ -375,6 +422,7 @@ const LoadedEditor = ({
           </Button>
           {isDraft && (
             <Button
+              variant="outline"
               disabled={dirty || busy || exporting}
               onClick={async () => {
                 setError("");
@@ -391,13 +439,28 @@ const LoadedEditor = ({
               {exporting ? "Preparing PDF…" : "Download draft PDF"}
             </Button>
           )}
+          {isDraft &&
+            record.agreement_template_id &&
+            (signingDraft?.version === version.current ? (
+              <Button asChild>
+                <Link to={`/agreements/documents/${signingDraft.id}`}>
+                  Open signing draft
+                </Link>
+              </Button>
+            ) : (
+              <Button
+                disabled={dirty || busy || conflict || preparing}
+                onClick={prepareSigning}
+              >
+                {preparing ? "Preparing signing draft…" : "Prepare for signing"}
+              </Button>
+            ))}
         </div>
       </div>
       <p className="text-sm text-muted-foreground">
         {isDraft
           ? "This copy has its own clauses, fields and values. Master or profile changes do not alter it."
-          : "Reusable master. Generated drafts keep their own editable copies."}{" "}
-        Review, approval and signing are not available in this draft editor.
+          : "Reusable master. Generated drafts keep their own editable copies."}
       </p>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p

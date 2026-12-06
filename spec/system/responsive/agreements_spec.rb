@@ -15,7 +15,7 @@ RSpec.describe "Agreement authoring", type: :system, js: true do
   before { admin.add_role(:admin, company) }
 
   around do |example|
-    controllers = [Api::V1::AgreementTemplatesController, Api::V1::AgreementsController]
+    controllers = [Api::V1::AgreementTemplatesController, Api::V1::AgreementsController, Api::V1::SignatureRequestsController]
     original = controllers.map(&:allow_forgery_protection)
     controllers.each { |controller| controller.allow_forgery_protection = true }
     with_forgery_protection { example.run }
@@ -258,6 +258,38 @@ RSpec.describe "Agreement authoring", type: :system, js: true do
     expect_saved
     expect(master.reload.fields).to eq(original_fields)
     expect(master.document.to_json).to include("Unchanged fields")
+    expect(@console_errors).to be_empty
+  end
+
+  it "prepares the current saved draft for signing and opens the private original" do
+    consultant = create(:employment, company:, resigned_at: nil, employment_type: "Consultant")
+    draft = master.build_agreement(created_by: admin, employment: consultant, title: "Synthetic authoring copy",
+      field_values: {}).tap(&:save!)
+    open_agreements("/agreements/drafts/#{draft.id}")
+    fill_in "Document title", with: "Synthetic saved signing copy"
+    expect_saved
+    expect(draft.reload.title).to eq("Synthetic saved signing copy")
+
+    click_button "Prepare for signing"
+    expect(page).to have_link("Open signing draft", wait: 30)
+    request = SignatureRequest.sole
+    revision = request.current_revision
+    expect(request).to have_attributes(employment: consultant, title: draft.title)
+    expect(revision).to have_attributes(status: "draft", approved_at: nil, recipients: [], fields: [])
+    expect(revision.documents.first.fetch("agreement_source")).to eq("id" => draft.id, "lock_version" => draft.lock_version)
+    expect(revision.documents.first.fetch("sha256")).to eq(Digest::SHA256.hexdigest(revision.originals.first.download))
+    expect(SignatureOperation.where(revision:)).to be_empty
+
+    refresh
+    click_button "Prepare for signing"
+    expect(page).to have_link("Open signing draft", href: "/agreements/documents/#{request.id}")
+    expect(SignatureRequest.count).to eq(1)
+    click_link "Open signing draft"
+    expect(page).to have_current_path("/agreements/documents/#{request.id}")
+    expect(page).to have_field("Document title", with: "Synthetic saved signing copy")
+    expect(page).to have_select("Preview document", selected: "agreement-#{draft.id}.pdf")
+    find("summary", exact_text: "Read page text").click
+    expect(page).to have_text("Original clause")
     expect(@console_errors).to be_empty
   end
 
