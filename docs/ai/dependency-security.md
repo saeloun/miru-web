@@ -91,15 +91,17 @@ rtk mise exec -- pnpm --dir apps/mobile check:dependencies
 
 ## Audit enforcement
 
-Minimatch 11.0.8 fixes the high severity
-[wildcard compilation advisory](https://github.com/advisories/GHSA-cf2h-pxjq-68xw).
+Minimatch 11.0.10 retains the 11.0.8 fix for the high severity
+[wildcard compilation advisory](https://github.com/advisories/GHSA-cf2h-pxjq-68xw)
+and fixes the [shared matcher cache advisory](https://github.com/advisories/GHSA-3924-r96c-gp9w).
 Web and mobile keep glob 14.0.6, with its default exports routed to the existing
 nonbundled entrypoints so they use fixed external minimatch. Its unused bundled
-files remain present. Docs pins minimatch 11.0.8 directly. The reviewed
-typescript-estree and Expo callers also select 11.0.8. Stale 10.2.6 and earlier
-11.x copies fail even on a clean audit. Legacy minimatch 3.x retains its caller
-API. Default glob consumers and every active glob source file are checked,
-alongside the existing minimatch and deepmerge checks.
+files remain present. Docs pins minimatch 11.0.10 directly. The reviewed
+typescript-estree and Expo callers also select 11.0.10. CI checks its pinned
+`@isaacs/nonrecursive-glob-match` 1.1.0 helper metadata and active CJS and ESM
+files. Stale 10.2.6 and earlier 11.x copies fail even on a clean audit. Legacy
+minimatch 3.x retains its caller API. Default glob consumers and every active
+glob source file are checked alongside minimatch and deepmerge.
 
 CI runs `scripts/ci/dependency_audit.mjs` for web, docs and mobile and retains
 unfiltered registry reports. It accepts only the exact installed-version/source
