@@ -11,7 +11,7 @@ overrides:
   '@types/react': 19.1.9
   '@types/react-dom': 19.1.7
   '@typescript-eslint/typescript-estree@8.72.0>minimatch': 11.0.10
-  'minimatch@11.0.10>@isaacs/nonrecursive-glob-match': 1.1.0
+  minimatch@11.0.10>@isaacs/nonrecursive-glob-match: 1.1.0
   minimatch@^3: 3.1.5
   rollup@^4: '>=4.59.0'
   picomatch@^4: 4.0.4
@@ -55,8 +55,8 @@ importers:
         specifier: ^5.3.0
         version: 5.3.0
       '@fontsource/plus-jakarta-sans':
-        specifier: ^4.5.11
-        version: 4.5.11
+        specifier: ^5.3.0
+        version: 5.3.0
       '@headlessui/react':
         specifier: ^1.7.19
         version: 1.7.19(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
@@ -855,8 +855,8 @@ packages:
   '@fontsource-variable/inter@5.3.0':
     resolution: {integrity: sha512-OupL48va4JNofb97w6NYeF9S7W/kHNKM0Er8Dem5nqi4jeOLrVJDoE8tZEpnMJmtkvNbB1EIPPwHcdkF6b1oUA==}
 
-  '@fontsource/plus-jakarta-sans@4.5.11':
-    resolution: {integrity: sha512-O22Cvv5pusG/I+2+cB+eRRRsv0m8iZoAHQbenTnjhNGXDVjh4OPWPfPNix8pNw1o24LlBYWT7HU7wUtpJ9gikQ==}
+  '@fontsource/plus-jakarta-sans@5.3.0':
+    resolution: {integrity: sha512-9WRw3G74Ve4cyPApAZSXLPY5DiLOZXDn7Q7dIBjFBpA0Pj56ljDItEdy2UUajjJxRuTg2HkMLO5C3K2nAQORWg==}
 
   '@headlessui/react@1.7.19':
     resolution: {integrity: sha512-Ll+8q3OlMJfJbAKM/+/Y2q6PPYbryqNTXDbryx7SXLIDamkF6iQFbriYHga0dY44PvDhvvBWCx1Xj4U5+G4hOw==}
@@ -5609,7 +5609,7 @@ snapshots:
 
   '@fontsource-variable/inter@5.3.0': {}
 
-  '@fontsource/plus-jakarta-sans@4.5.11': {}
+  '@fontsource/plus-jakarta-sans@5.3.0': {}
 
   '@headlessui/react@1.7.19(react-dom@19.1.10(react@19.1.10))(react@19.1.10)':
     dependencies:
