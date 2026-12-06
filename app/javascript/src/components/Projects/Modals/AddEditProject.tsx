@@ -152,12 +152,14 @@ const AddEditProject = ({
         </DialogHeader>
         <div className="flex flex-col space-y-5">
           <div className="space-y-2">
-            <Label htmlFor="client">{i18n.t("client")}</Label>
+            <Label htmlFor="client" required>
+              {i18n.t("client")}
+            </Label>
             <Select
               value={client ? client.toString() : ""}
               onValueChange={value => setClient(Number(value))}
             >
-              <SelectTrigger id="client">
+              <SelectTrigger id="client" aria-required="true">
                 <SelectValue placeholder={i18n.t("projects.selectClient")} />
               </SelectTrigger>
               <SelectContent>
@@ -175,11 +177,12 @@ const AddEditProject = ({
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="project-name">
+            <Label htmlFor="project-name" required>
               {i18n.t("projects.projectName")}
             </Label>
             <Input
               id="project-name"
+              aria-required="true"
               placeholder={i18n.t("projects.enterProjectName")}
               type="text"
               value={projectName}
@@ -188,8 +191,12 @@ const AddEditProject = ({
           </div>
 
           <div className="space-y-3">
-            <Label>{i18n.t("projects.projectType")}</Label>
+            <Label id="project-type-label" required>
+              {i18n.t("projects.projectType")}
+            </Label>
             <RadioGroup
+              aria-labelledby="project-type-label"
+              aria-required="true"
               className="grid gap-3"
               value={projectType}
               onValueChange={setProjectType}

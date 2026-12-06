@@ -472,6 +472,7 @@ const AddEntry: React.FC<Iprops> = ({
               <div className="space-y-2">
                 <Label
                   htmlFor="client"
+                  required
                   className="text-sm font-semibold text-foreground"
                 >
                   {i18n.t("client")}
@@ -493,6 +494,7 @@ const AddEntry: React.FC<Iprops> = ({
                 >
                   <SelectTrigger
                     id="client"
+                    aria-required="true"
                     aria-label={i18n.t("client")}
                     className="h-12 client-select"
                   >
@@ -514,6 +516,7 @@ const AddEntry: React.FC<Iprops> = ({
               <div className="space-y-2">
                 <Label
                   htmlFor="project"
+                  required
                   className="text-sm font-semibold text-foreground"
                 >
                   {i18n.t("project")}
@@ -538,6 +541,7 @@ const AddEntry: React.FC<Iprops> = ({
                 >
                   <SelectTrigger
                     id="project"
+                    aria-required="true"
                     aria-label={i18n.t("project")}
                     className={cn(
                       "h-12 project-select",
@@ -587,6 +591,7 @@ const AddEntry: React.FC<Iprops> = ({
               <div className="space-y-2">
                 <Label
                   htmlFor="duration"
+                  required
                   className="text-sm font-semibold text-foreground"
                 >
                   {i18n.t("timeTracking.timeSpent")}
@@ -594,6 +599,8 @@ const AddEntry: React.FC<Iprops> = ({
                 <TimeInput
                   className="h-12 w-full px-4 text-base font-mono"
                   initTime={duration}
+                  id="duration"
+                  required
                   name="timeInput"
                   onTimeChange={handleDurationChange}
                 />

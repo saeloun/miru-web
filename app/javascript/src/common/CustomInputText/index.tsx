@@ -28,6 +28,7 @@ type customInputTextProps = {
   onFocus?: (_e?: any) => void;
   onBlur?: (_e?: any) => void;
   onClick?: (_e?: any) => void;
+  required?: boolean;
 };
 
 export const CustomInputText = ({
@@ -58,9 +59,11 @@ export const CustomInputText = ({
     /* Default empty handler */
   },
   autoFocus = false,
+  required = false,
 }: customInputTextProps) => (
   <div className={classNames(defaultWrapperClassName, wrapperClassName)}>
     <input
+      aria-required={required || undefined}
       autoFocus={autoFocus}
       className={classNames(defaultInputBoxClassName, inputBoxClassName)}
       disabled={disabled}
@@ -88,6 +91,11 @@ export const CustomInputText = ({
       ])}
     >
       {label}
+      {required && (
+        <span aria-hidden="true" className="ml-0.5 text-destructive">
+          *
+        </span>
+      )}
     </label>
   </div>
 );
