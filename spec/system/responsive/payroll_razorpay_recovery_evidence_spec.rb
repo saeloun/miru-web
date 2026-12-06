@@ -38,6 +38,55 @@ RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
     record_synthetic_pto_treatment(unpaid_hours: "1")
   end
 
+  it "lets an Owner match an existing payout without sending another payment" do
+    debit_account = "123456789012"
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: debit_account })
+    PayrollRazorpayPayout.where(id: payout.id).update_all(payout_status: "unsent", razorpay_payout_id: nil,
+      source_context_digest: PayrollRazorpayPayout.source_digest(provider))
+    provider_payout_id = "pout_known"
+    readback = stub_request(:get, "https://api.razorpay.com/v1/payouts/#{provider_payout_id}").to_return(status: 200,
+      body: { id: provider_payout_id, entity: "payout", status: "processing", amount: payout.amount_minor, currency: "INR",
+              mode: "NEFT", purpose: "salary", reference_id: payout.provider_reference, fund_account_id: payout.validated_fund_account_id,
+              debit_account_number: debit_account, notes: { internal: "Synthetic private provider metadata" } }.to_json,
+      headers: { "Content-Type" => "application/json" })
+    console_errors = []
+    browser = page.driver.browser.page
+    browser.on("Runtime.exceptionThrown") { |event| console_errors << event.dig("exceptionDetails", "text") }
+    browser.on("Runtime.consoleAPICalled") { |event| console_errors << event if event["type"] == "error" }
+
+    with_forgery_protection do
+      sign_in accounts
+      visit "/payroll/#{run.id}"
+      within(find("[aria-label='RazorpayX salary']", wait: 45)) do
+        expect(page).to have_text("Awaiting payout confirmation", wait: 30)
+        expect(page).to have_no_field("Existing RazorpayX payout ID")
+      end
+
+      sign_in owner
+      page.current_window.resize_to(390, 844)
+      visit "/payroll/#{run.id}"
+      expect(page).to have_css("h2", text: "Accounts preparation", exact_text: true, wait: 45)
+      within(find("[aria-label='RazorpayX salary']", wait: 45)) do
+        expect(page).to have_text("Awaiting payout confirmation", wait: 30)
+        expect(page).to have_button("Pay with RazorpayX", disabled: true)
+        expect(page).to have_text("Matching an existing payout sends no payment.")
+        fill_in "Existing RazorpayX payout ID", with: provider_payout_id
+        click_button "Match existing payout"
+        expect(page).to have_text("active · processing", wait: 30)
+        expect(page).to have_no_field("Existing RazorpayX payout ID")
+        expect(page).to have_no_text("Synthetic private provider metadata")
+        expect(page).to have_no_text(debit_account)
+      end
+    end
+
+    expect(readback).to have_been_requested.once
+    expect(a_request(:post, "https://api.razorpay.com/v1/payouts")).not_to have_been_made
+    expect(PayrollRazorpayPayout.where(payroll_run: run).sole).to eq(payout)
+    expect(payout.reload).to have_attributes(payout_status: "processing", razorpay_payout_id: provider_payout_id, released_at: nil)
+    expect(console_errors).to be_empty
+  end
+
   it "lets assigned Accounts keep and retrieve private evidence while preserving the held payout" do
     payout_before = payout.attributes
     pto_before = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:).attributes
@@ -52,8 +101,8 @@ RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
       sign_in owner
       page.current_window.resize_to(1400, 1000)
       visit "/payroll/#{run.id}"
-      within("[aria-label='RazorpayX salary']") do
-        expect(page).to have_text("active · failed")
+      within(find("[aria-label='RazorpayX salary']", wait: 45)) do
+        expect(page).to have_text("active · failed", wait: 45)
         expect(page).not_to have_button("Recovery evidence")
       end
 
@@ -168,14 +217,14 @@ RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
         expect(page).to have_link("Download bank statement ##{statement.id}")
         fill_in "How did you verify the full return?", with: "Checked both entries in the original bank statement"
         click_button "Confirm full return"
-        expect(page).to have_css("[role='status']", text: "Full bank return confirmed. A replacement still requires a new payroll approval.")
+        expect(page).to have_css("[role='status']", text: "Full bank return confirmed. The payout remains on hold.")
         expect(page).to have_no_button("Confirm full return")
         expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth + 1")).to be(true)
       end
       capture("razorpay-bank-return-mobile")
       visit "/payroll/#{run.id}"
       open_recovery_evidence("reversed")
-      expect(page).to have_css("[role='status']", text: "Full bank return confirmed. A replacement still requires a new payroll approval.")
+      expect(page).to have_css("[role='status']", text: "Full bank return confirmed. The payout remains on hold.")
     end
 
     expect(PayrollRazorpayBankReturn.sum(:amount_minor)).to eq(payout.amount_minor)
@@ -187,9 +236,66 @@ RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
     expect(a_request(:any, /razorpay\.com|mercury\.com/)).not_to have_been_made
   end
 
+  it "lets the assigned Owner record a replacement approval without opening the payout hold" do
+    payout.update!(payout_status: "reversed", settled_at: 30.minutes.ago)
+    held = payout.reload.attributes
+    service = Payroll::RazorpayRecoveryEvidence.new(run)
+    upload = Rack::Test::UploadedFile.new(fixture, "application/pdf")
+    statement = service.record!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, kind: "bank_statement",
+      reference:, idempotency_key: "browser-replacement-statement",
+      file: ActionDispatch::Http::UploadedFile.new(tempfile: upload.tempfile, filename: "synthetic.pdf", type: "application/pdf"))
+    service.record_bank_return!(actor: accounts, payout_id: payout.id, document_id: statement.id, expected_digest: revision.digest,
+      amount: format("%.2f", payout.amount_minor.to_d / 100), returned_on: Date.current.iso8601, reference: "Synthetic replacement return")
+    service.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Synthetic return verified")
+    successor = workflow.revise!(actor: accounts, payload: revision.payroll_payload,
+      expected_digest: revision.digest, idempotency_key: "replacement-browser")
+    workflow.approve!(actor: accounts, stage: "accounts", expected_digest: successor.digest)
+
+    with_forgery_protection do
+      sign_in owner
+      page.current_window.resize_to(390, 844)
+      visit "/payroll/#{run.id}"
+      open_recovery_evidence("reversed")
+      within("[aria-label='Payout recovery evidence']") do
+        expect(page).to have_text("A newer payroll revision needs Accounts and Owner approval.")
+        expect(page).to have_no_button("Record replacement approval")
+        expect(page).to have_no_link("Download bank statement ##{statement.id}")
+      end
+
+      workflow.approve!(actor: owner, stage: "final", expected_digest: successor.digest)
+      visit "/payroll/#{run.id}"
+      open_recovery_evidence("reversed")
+      message = "Replacement approval recorded for payroll revision #{successor.number}. The payout remains on hold."
+      within("[aria-label='Payout recovery evidence']") do
+        expect(page).to have_text("This action sends no payment. The payout stays on hold.")
+        click_button "Record replacement approval"
+        expect(page).to have_css("[role='status']", text: message)
+        expect(page).to have_no_button("Record replacement approval")
+        expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth + 1")).to be(true)
+      end
+      capture("razorpay-replacement-approval-mobile")
+      visit "/payroll/#{run.id}"
+      open_recovery_evidence("reversed")
+      expect(page).to have_css("[role='status']", text: message)
+
+      sign_in accounts
+      visit "/payroll/#{run.id}"
+      open_recovery_evidence("reversed")
+      within("[aria-label='Payout recovery evidence']") do
+        expect(page).to have_link("Download bank statement ##{statement.id}")
+        expect(page).to have_no_button("Record replacement approval")
+      end
+    end
+
+    expect(PayrollRazorpayReplacementApproval.sole.payroll_revision).to eq(successor)
+    expect(PayrollRazorpayPayout.where(payroll_run: run).sole.attributes).to eq(held)
+    expect(PayrollIndiaHandoff.where(payroll_run: run)).to be_empty
+    expect(a_request(:any, /razorpay\.com|mercury\.com/)).not_to have_been_made
+  end
+
   def open_recovery_evidence(status = "failed")
-    within("[aria-label='RazorpayX salary']") do
-      expect(page).to have_text("active · #{status}")
+    within(find("[aria-label='RazorpayX salary']", wait: 45)) do
+      expect(page).to have_text("active · #{status}", wait: 45)
       click_button "Recovery evidence"
     end
   end

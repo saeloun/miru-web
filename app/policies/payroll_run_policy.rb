@@ -50,6 +50,10 @@ class PayrollRunPolicy < ApplicationPolicy
     show? && roles.where(name: "owner").exists?
   end
 
+  def authorize_razorpay_replacement?
+    manage_razorpay_payouts? && record.final_reviewer_id == user.id
+  end
+
   def record_india_credit?
     show? && record.accounts_reviewer_id == user.id
   end

@@ -92,7 +92,49 @@ module Payroll
       conflict!(error.message.to_s.truncate(300))
     end
 
+    def match_payout!(actor:, payout_id:, provider_payout_id:, expected_digest:)
+      mutate(payout_id, expected_digest) do |payout|
+        authorize!(actor)
+        unless provider_payout_id.is_a?(String) && provider_payout_id.match?(/\Apout_[A-Za-z0-9]{1,80}\z/)
+          blocked!("payout_readback_invalid_id")
+        end
+        matched = payout.razorpay_payout_id == provider_payout_id
+        claimed = payout.submission_unknown? && payout.razorpay_payout_id.nil? && payout.validated_fund_account_id.present?
+        unless payout.submitted_at && (matched || claimed) && visible_payout_line?(payout)
+          blocked!("payout_readback_unverified")
+        end
+        next if matched
+
+        status = known_payout_status!(payout, provider_payout_id)
+        User.uncached { authorize!(actor) }
+        payout.observe_provider_status!(external_id: provider_payout_id, status:, failure_code: nil)
+      end
+    rescue PaymentProviders::RazorpayClient::Error, ActiveRecord::RecordNotUnique
+      blocked!("payout_readback_unverified")
+    end
+
     private
+
+      def known_payout_status!(payout, provider_payout_id)
+        source = ensure_configured!(provider(include_disabled: true))
+        body = client(source).fetch_bank_payout(provider_payout_id)
+        if matches_recovered_payout?(payout, body) && body["id"] == provider_payout_id &&
+            payout.source_matches?(source, account_number: body["debit_account_number"])
+          status = normalized_payout_status(body.fetch("status"))
+          return status unless PayrollRazorpayPayout::NO_TRANSFER_STATUSES.include?(status)
+        end
+
+        blocked!("payout_readback_unverified")
+      end
+
+      def visible_payout_line?(payout)
+        current = @run.current_revision.payroll_payload.fetch("lines")
+        original = payout.payroll_revision.payroll_payload.fetch("lines")
+        line = current.find { |entry| entry["employment_id"] == payout.employment_id }
+        retained = original.find { |entry| entry["employment_id"] == payout.employment_id }
+        retained && line && line.values_at("pay_type", "currency") == %w[consultant INR] &&
+          line.dig("amounts", "net_minor") == payout.amount_minor && IndiaHandoff.line_digest(line) == IndiaHandoff.line_digest(retained)
+      end
 
       def line_review(line, head)
         return unless line["pay_type"] == "consultant" && line["currency"] == "INR"

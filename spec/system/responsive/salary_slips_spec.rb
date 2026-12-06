@@ -93,17 +93,26 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
               filename: "original.pdf", content_type: "application/pdf" })
     previous.publish!(actor: admin)
     slip.publish!(actor: admin)
+    salary_slip_delete_paths = lambda do
+      page.driver.network_traffic.filter_map do |exchange|
+        request = exchange.request
+        next unless request&.method == "DELETE"
+
+        path = URI.parse(request.url).path
+        path if path.start_with?("/api/v1/salary_slips/")
+      end
+    end
 
     with_forgery_protection do
       sign_in(employee)
       visit "/salary-slips"
-      within("tbody tr", text: "approved.pdf") do
+      within("tbody tr", text: "approved.pdf", wait: 30) do
         expect(page).not_to have_button("Delete")
       end
 
       sign_in(admin)
       visit "/salary-slips"
-      expect(page).to have_css("tbody tr", text: "original.pdf")
+      expect(page).to have_css("tbody tr", text: "original.pdf", wait: 30)
       within("tbody tr", text: "approved.pdf") { click_button "Delete", exact: true }
       within("[role='dialog']", text: "Delete salary slip") do |dialog|
         expect(page).to have_content("approved.pdf")
@@ -120,15 +129,25 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
         expect(page).to have_css("button:focus", text: "Delete", exact_text: true)
       end
       expect(SalarySlip.exists?(slip.id)).to be(true)
+      expect(salary_slip_delete_paths.call).to be_empty
 
       page.current_window.resize_to(390, 844)
+      page.document.synchronize do
+        unless page.evaluate_script("window.innerWidth === 390")
+          raise Capybara::ExpectationNotMet, "The salary slips viewport did not settle at 390px"
+        end
+      end
+      visit "/salary-slips"
+      expect(page).to have_css("tbody tr", text: "original.pdf", wait: 30)
       within("tbody tr", text: "approved.pdf") do
         delete_button = find_button("Delete", exact: true)
         delete_button.execute_script("this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })")
-        delete_button.click
+        find_button("Delete", exact: true, obscured: false).click
       end
-      within("[role='dialog']") do
+      within("[role='dialog']", text: "Delete salary slip") do
         expect(page).to have_content("approved.pdf")
+        expect(page).not_to have_content("original.pdf")
+        expect(salary_slip_delete_paths.call).to be_empty
         page.save_screenshot(Rails.root.join("tmp", "salary-slip-delete-confirmation-mobile.png"))
         click_button "Delete salary slip", exact: true
       end
@@ -137,9 +156,11 @@ RSpec.describe "Salary-slip browser workflows", type: :system, js: true do
       expect(page).to have_css("tbody tr", text: "original.pdf")
       expect(SalarySlip.exists?(slip.id)).to be(false)
       expect(previous.reload.status).to eq("withdrawn")
+      expect(salary_slip_delete_paths.call).to eq(["/api/v1/salary_slips/#{slip.id}"])
 
       sign_in(employee)
       visit "/salary-slips"
+      expect(page).to have_text("No salary slips match this period.", wait: 30)
       expect(page).not_to have_css("tbody tr", text: "approved.pdf")
     end
   end

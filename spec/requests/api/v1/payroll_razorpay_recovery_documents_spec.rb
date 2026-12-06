@@ -31,6 +31,7 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
   let(:fixture) { Rails.root.join("spec/support/fixtures/pdf-file.pdf") }
   let(:reference) { "Synthetic private bank reference" }
   let(:path) { "/api/v1/payroll_runs/#{run.id}/razorpay_payouts/#{payout.id}/recovery_documents" }
+  let(:replacement_path) { "#{path.delete_suffix("/recovery_documents")}/replacement_approval" }
 
   before do
     compensation
@@ -44,6 +45,41 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
       file: Rack::Test::UploadedFile.new(fixture, "application/octet-stream", original_filename: "private-bank-reference.pdf")
     }
     post to, params: { company_id: workspace, review_evidence: input.merge(changes) }
+  end
+
+  def replacement_status(expected_revision, at: replacement_path)
+    get at, params: { company_id: company.id, replacement_approval: { expected_digest: expected_revision.digest } }
+  end
+
+  it "scopes known payout matching to the Owner, workspace and run, and withholds provider errors" do
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    PayrollRazorpayPayout.where(id: payout.id).update_all(payout_status: "unsent", razorpay_payout_id: nil,
+      source_context_digest: PayrollRazorpayPayout.source_digest(provider))
+    match_path = "/api/v1/payroll_runs/#{run.id}/razorpay_payouts/#{payout.id}/match_payout"
+    command = { company_id: company.id, payload: { expected_digest: revision.digest, provider_payout_id: "pout_known" } }
+    readback = stub_request(:get, "https://api.razorpay.com/v1/payouts/pout_known").to_return(status: 404,
+      body: { error: { description: "Synthetic private provider error" } }.to_json, headers: { "Content-Type" => "application/json" })
+
+    sign_in accounts
+    post match_path, params: command
+    expect(response).to have_http_status(:forbidden)
+
+    sign_in owner
+    post match_path, params: command.merge(company_id: create(:company).id)
+    expect(response).to have_http_status(:conflict)
+    post "/api/v1/payroll_runs/#{run.id}/razorpay_payouts/#{payout.id + 1}/match_payout", params: command
+    expect(response).to have_http_status(:not_found)
+    expect(readback).not_to have_been_requested
+
+    post match_path, params: command
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(response.parsed_body).to eq("errors" => "This action is blocked", "codes" => ["payout_readback_unverified"])
+    expect(response.headers["Cache-Control"]).to include("private", "no-store")
+    expect(request.filtered_parameters["payload"]).to eq("[FILTERED]")
+    expect(readback).to have_been_requested.once
+    expect(payout.reload).to have_attributes(razorpay_payout_id: nil, released_at: nil)
+    expect(payout).to be_submission_unknown
   end
 
   it "records only private evidence and serves it as a non-cacheable attachment" do
@@ -248,14 +284,106 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
     expect(PayrollRazorpayRecoveryDocument.count).to eq(1)
   end
 
+  it "records the assigned Owner's approval for the exact newer revision without exposing recovery evidence" do
+    payout.update!(payout_status: "reversed", settled_at: 30.minutes.ago)
+    held = payout.reload.attributes
+    sign_in owner
+    replacement_status(revision)
+    expect(response.parsed_body).to eq("replacement_approval" => { "status" => "awaiting_full_return" })
+
+    sign_in accounts
+    upload_evidence
+    statement = PayrollRazorpayRecoveryDocument.sole
+    service = Payroll::RazorpayRecoveryEvidence.new(run)
+    service.record_bank_return!(actor: accounts, payout_id: payout.id, document_id: statement.id, expected_digest: revision.digest,
+      amount: format("%.2f", payout.amount_minor.to_d / 100), returned_on: Date.current.iso8601, reference: "Synthetic returned principal")
+    service.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Synthetic return verification")
+    successor = workflow.revise!(actor: accounts, payload: revision.payroll_payload,
+      expected_digest: revision.digest, idempotency_key: "replacement-api")
+    payload = { company_id: company.id, replacement_approval: { expected_digest: successor.digest } }
+    replacement_status(successor)
+    expect(response).to have_http_status(:forbidden)
+    post replacement_path, params: payload
+    expect(response).to have_http_status(:forbidden)
+
+    sign_in owner
+    get path
+    expect(response).to have_http_status(:forbidden)
+    workflow.approve!(actor: accounts, stage: "accounts", expected_digest: successor.digest)
+    replacement_status(successor)
+    expect(response.parsed_body).to eq("replacement_approval" => { "status" => "awaiting_payroll_approvals" })
+    post replacement_path, params: payload
+    expect(response).to have_http_status(:conflict)
+    expect(PayrollRazorpayReplacementApproval.count).to eq(0)
+
+    workflow.approve!(actor: owner, stage: "final", expected_digest: successor.digest)
+    replacement_status(revision)
+    expect(response).to have_http_status(:conflict)
+    expect(response.parsed_body).to eq("errors" => "Payroll revision changed before recovery evidence was recorded")
+    replacement_status(successor)
+    expect(response.parsed_body).to eq("replacement_approval" => { "status" => "ready", "revision_number" => successor.number })
+    expect(response.headers["Cache-Control"]).to include("private", "no-store")
+    post replacement_path, params: payload.deep_merge(replacement_approval: { expected_digest: revision.digest })
+    expect(response).to have_http_status(:conflict)
+    expect(PayrollRazorpayReplacementApproval.count).to eq(0)
+
+    post replacement_path, params: payload
+    expect(response).to have_http_status(:ok)
+    recorded = { "replacement_approval" => { "status" => "recorded", "revision_number" => successor.number } }
+    expect(response.parsed_body).to eq(recorded)
+    expect(response.headers["Cache-Control"]).to include("private", "no-store")
+    expect(request.filtered_parameters["replacement_approval"]).to eq("[FILTERED]")
+    expect { post replacement_path, params: payload }.not_to change(PayrollRazorpayReplacementApproval, :count)
+    expect(response.parsed_body).to eq(recorded)
+    replacement_status(successor)
+    expect(response.parsed_body).to eq(recorded)
+    expect(response.body).not_to include(reference, statement.blob.key, payout.razorpay_payout_id)
+    expect(PayrollRazorpayReplacementApproval.sole.payroll_revision).to eq(successor)
+    expect(payout.reload.attributes).to eq(held)
+    expect(a_request(:any, /razorpay\.com|mercury\.com/)).not_to have_been_made
+  end
+
+  it "binds the replacement route to the active assigned Owner, workspace, and payroll run" do
+    other_owner = create(:user, current_workspace: company)
+    create(:employment, company:, user: other_owner, resigned_at: nil)
+    other_owner.add_role(:owner, company)
+    payload = { company_id: company.id, replacement_approval: { expected_digest: revision.digest } }
+    sign_in other_owner
+    replacement_status(revision)
+    expect(response).to have_http_status(:forbidden)
+    post replacement_path, params: payload
+    expect(response).to have_http_status(:forbidden)
+
+    sign_in owner
+    post replacement_path, params: payload.merge(company_id: create(:company).id)
+    expect(response).to have_http_status(:conflict)
+    other_run = PayrollRun.create!(company:, period: run.period.next_month, currency: run.currency,
+      accounts_reviewer: accounts, final_reviewer: owner)
+    other_path = "/api/v1/payroll_runs/#{other_run.id}/razorpay_payouts/#{payout.id}/replacement_approval"
+    replacement_status(revision, at: other_path)
+    expect(response).to have_http_status(:not_found)
+    post other_path, params: payload
+    expect(response).to have_http_status(:not_found)
+    expect(PayrollRazorpayReplacementApproval.count).to eq(0)
+  end
+
   it "rejects a missing upload and filters the private command root from request logs" do
     sign_in accounts
+    post path, params: { company_id: company.id }
+    expect(response).to have_http_status(:bad_request)
+    expect(response.parsed_body).to eq("errors" => "Provide recovery evidence in the review_evidence field")
+
     upload_evidence(file: nil)
     expect(response).to have_http_status(:unprocessable_content)
     expect(response.body).not_to include(reference)
     expect(PayrollRazorpayRecoveryDocument.count).to eq(0)
     filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
     expect(filter.filter("review_evidence" => { "reference" => reference })).to eq("review_evidence" => "[FILTERED]")
+
+    sign_in owner
+    post replacement_path, params: { company_id: company.id }
+    expect(response).to have_http_status(:bad_request)
+    expect(response.parsed_body).to eq("errors" => "Provide the replacement_approval field")
   end
 
   it "withholds attachment bytes when a CLI session is revoked during the read" do

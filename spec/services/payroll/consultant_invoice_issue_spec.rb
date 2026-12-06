@@ -401,6 +401,9 @@ RSpec.describe "Consultant paid invoice issuance" do
       review = recovery.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Verified original settlement return")
 
       expect(review.details.fetch("invoice")).to include("id" => invoice.id, "pdf_blob_id" => invoice.pdf_blob_id, "original_blob_id" => invoice.original_blob_id)
+      successor = approve_revision(payload: revision.payroll_payload, parent: revision.digest)
+      replacement = recovery.bind_replacement_revision!(actor: owner, payout_id: payout.id, expected_digest: successor.digest)
+      expect(replacement).to have_attributes(return_review: review, payroll_revision: successor)
       expect(PayrollConsultantInvoice.sole.attributes).to eq(original)
       expect(invoice.original_blob.download).to eq(File.binread(fixture))
       expect(invoice.pdf_blob.download).to eq(paid_pdf)

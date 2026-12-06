@@ -89,6 +89,40 @@ class Payroll::RazorpayRecoveryEvidence
     end
   end
 
+  def bind_replacement_revision!(actor:, payout_id:, expected_digest:)
+    authorize!(actor, stage: "final")
+    payout = find_payout(payout_id)
+    statements = locked(actor, payout, stage: "final") do
+      _, _, statements = verified_replacement_context!(payout, expected_digest)
+      statements
+    end
+    statements.each { |statement| Payroll::BillingEvidence.read_file!(statement.blob, statement.details.fetch("file")) }
+
+    locked(actor, payout, stage: "final") do
+      review, revision, = verified_replacement_context!(payout, expected_digest)
+      approvals = revision.payroll_approvals.index_by(&:stage)
+      PayrollRazorpayReplacementApproval.find_or_create_by!(company_id: @run.company_id, return_review: review,
+        payroll_revision: revision, accounts_approval: approvals.fetch("accounts"), final_approval: approvals.fetch("final"))
+    end
+  end
+
+  def replacement_approval_status(actor:, payout_id:, expected_digest:)
+    authorize!(actor, stage: "final")
+    payout = find_payout(payout_id)
+    locked(actor, payout, stage: "final") do
+      revision = current_recovery_revision!(expected_digest)
+      review = return_reviews.find_by(payroll_razorpay_payout: payout)
+      unless review && payout.payout_status == "reversed" && recordable?(payout)
+        next { status: "awaiting_full_return" }
+      end
+
+      next { status: "awaiting_payroll_approvals" } unless replacement_revision_approved?(review, revision)
+
+      recorded = PayrollRazorpayReplacementApproval.exists?(company_id: @run.company_id, return_review: review, payroll_revision: revision)
+      { status: recorded ? "recorded" : "ready", revision_number: revision.number }
+    end
+  end
+
   def list(actor:, payout_id:)
     authorize!(actor)
     payout = find_payout(payout_id)
@@ -110,23 +144,25 @@ class Payroll::RazorpayRecoveryEvidence
 
   private
 
-    def authorize!(actor)
+    def authorize!(actor, stage: "accounts")
       Payroll::Entitlement.require!(@run.company_id)
-      return if actor && @run.eligible_actor?(actor, "accounts") &&
+      reviewer_column = stage == "final" ? :final_reviewer_id : :accounts_reviewer_id
+      return if actor && @run.eligible_actor?(actor, stage) &&
         User.kept.exists?(id: actor.id, current_workspace_id: @run.company_id) &&
-        PayrollRun.exists?(id: @run.id, company_id: @run.company_id, accounts_reviewer_id: actor.id)
+        PayrollRun.where(id: @run.id, company_id: @run.company_id).exists?(reviewer_column => actor.id)
 
-      raise Payroll::Workflow::NotAuthorized, "The assigned active accounts reviewer in this workspace is required"
+      reviewer_name = stage == "final" ? "owner" : "accounts reviewer"
+      raise Payroll::Workflow::NotAuthorized, "The assigned active #{reviewer_name} in this workspace is required"
     end
 
     def find_payout(id)
       PayrollRazorpayPayout.where(company_id: @run.company_id, payroll_run_id: @run.id).find(id)
     end
 
-    def locked(actor, payout)
+    def locked(actor, payout, stage: "accounts")
       @run.with_lock do
         payout.lock!
-        authorize!(actor)
+        authorize!(actor, stage:)
         yield
       end
     end
@@ -177,6 +213,30 @@ class Payroll::RazorpayRecoveryEvidence
         "statements" => statements.map { |statement| { "id" => statement.id, "blob_id" => statement.blob_id, "file" => statement.details.fetch("file") } }
       )
       [details, statements]
+    end
+
+    def verified_replacement_context!(payout, expected_digest)
+      identity = capture_identity!(payout, expected_digest)
+      review = return_reviews.find_by(payroll_razorpay_payout: payout)
+      revision = @run.current_revision
+      unless review && replacement_revision_approved?(review, revision)
+        raise Payroll::Workflow::Conflict, "Verify the full bank return and get both approvals on a newer payroll revision"
+      end
+
+      retained = review.details
+      line = revision.payroll_payload.fetch("lines").find { |entry| entry["employment_id"] == payout.employment_id }
+      details, statements = capture_return_review!(payout, identity.merge("capture_revision_digest" => review.review_revision.digest))
+      unless line && Payroll::IndiaHandoff.line_digest(line) == retained.dig("payout", "original_line_digest") &&
+          details.as_json == retained
+        raise Payroll::Workflow::Conflict, "The original payout, reviewed settlement records, or approved terms changed"
+      end
+
+      [review, revision, statements]
+    end
+
+    def replacement_revision_approved?(review, revision)
+      revision && revision.number > review.review_revision.number &&
+        Payroll::ConsultantInvoiceIssue.revision_intact?(@run, revision) && Payroll::Workflow.new(@run).status == "approved"
     end
 
     def validate_review_statements!(payout, identity, entries, statements, credited_on)
@@ -262,9 +322,7 @@ class Payroll::RazorpayRecoveryEvidence
     end
 
     def capture_identity!(payout, expected_digest)
-      unless @run.current_revision&.digest == expected_digest && expected_digest.present?
-        raise Payroll::Workflow::Conflict, "Payroll revision changed before recovery evidence was recorded"
-      end
+      current_recovery_revision!(expected_digest)
       unless recordable?(payout)
         raise Payroll::Workflow::Conflict, "Recovery evidence requires a held payout with its original approved source"
       end
@@ -275,6 +333,15 @@ class Payroll::RazorpayRecoveryEvidence
           "settled_at" => payout.settled_at&.iso8601(6), "credit_settled_at" => payout.credit_settled_at&.iso8601(6), "bank_credit_id" => payout.bank_credit&.id,
           "original_revision_digest" => payout.payroll_revision.digest, "original_line_digest" => approved_line_digest!(payout),
           "capture_revision_digest" => expected_digest)
+    end
+
+    def current_recovery_revision!(expected_digest)
+      revision = @run.current_revision
+      unless revision&.digest == expected_digest && expected_digest.present?
+        raise Payroll::Workflow::Conflict, "Payroll revision changed before recovery evidence was recorded"
+      end
+
+      revision
     end
 
     def recordable?(payout)

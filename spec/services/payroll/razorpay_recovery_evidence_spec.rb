@@ -131,6 +131,19 @@ RSpec.describe Payroll::RazorpayRecoveryEvidence do
         amount: "100.25", returned_on: Date.current.iso8601, reference: "Synthetic Bank Return 1" }.merge(options))
     end
 
+    def confirm_return
+      record_return(amount: format("%.2f", payout.amount_minor.to_d / 100))
+      service.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Verified bank return")
+    end
+
+    def successor_of(previous)
+      approve_revision(payload: previous.payroll_payload, parent: previous.digest)
+    end
+
+    def bind_replacement(expected_revision, actor: owner)
+      service.bind_replacement_revision!(actor:, payout_id: payout.id, expected_digest: expected_revision.digest)
+    end
+
     it "records partial principal once and leaves the original payout, PTO, and replacement hold intact" do
       original = payout.attributes
       reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
@@ -222,6 +235,122 @@ RSpec.describe Payroll::RazorpayRecoveryEvidence do
       end
       expect(&confirm).to raise_error(Payroll::Workflow::Conflict, /Payroll revision changed/)
       expect(PayrollRazorpayReturnReview.count).to be_zero
+      expect(payout.reload.released_at).to be_nil
+    end
+
+    it "requires a confirmed full return, a newer revision, both approvals, and the assigned owner" do
+      record_return
+      expect { bind_replacement(revision) }.to raise_error(Payroll::Workflow::Conflict, /full bank return/)
+      record_return(amount: format("%.2f", (payout.amount_minor - 10_025).to_d / 100), reference: "Remaining principal")
+      service.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Verified bank return")
+      expect { bind_replacement(revision) }.to raise_error(Payroll::Workflow::Conflict, /newer payroll revision/)
+
+      successor = workflow.revise!(actor: accounts, payload: revision.payroll_payload, idempotency_key: "replacement-successor",
+        expected_digest: revision.digest)
+      workflow.approve!(actor: accounts, stage: "accounts", expected_digest: successor.digest)
+      expect { bind_replacement(successor) }.to raise_error(Payroll::Workflow::Conflict, /both approvals/)
+      workflow.approve!(actor: owner, stage: "final", expected_digest: successor.digest)
+      expect { bind_replacement(successor, actor: accounts) }.to raise_error(Payroll::Workflow::NotAuthorized)
+      owner.update!(current_workspace: create(:company))
+      expect { bind_replacement(successor) }.to raise_error(Payroll::Workflow::NotAuthorized)
+      expect(PayrollRazorpayReplacementApproval.count).to eq(0)
+    end
+
+    it "pins both approvals, replays the same binding, and keeps the payout and older audit row intact" do
+      review = confirm_return
+      retained_payout = payout.reload.attributes
+      successor = successor_of(revision)
+      approval = bind_replacement(successor)
+
+      expect(approval).to have_attributes(company:, return_review: review, payroll_revision: successor,
+        accounts_approval: successor.payroll_approvals.find_by!(stage: "accounts"),
+        final_approval: successor.payroll_approvals.find_by!(stage: "final"))
+      expect(bind_replacement(successor)).to eq(approval)
+      newer = successor_of(successor)
+      expect { bind_replacement(successor) }.to raise_error(Payroll::Workflow::Conflict, /revision changed/i)
+      expect(bind_replacement(newer).id).not_to eq(approval.id)
+      expect(approval.reload.payroll_revision).to eq(successor)
+      expect(PayrollRazorpayPayout.where(payroll_run: run).sole.attributes).to eq(retained_payout)
+      expect(PayrollRazorpayPayout.bank_activity).to include(payout)
+      expect(PayrollRazorpayRecoveryDocument.where(payroll_razorpay_payout: payout).sole).to eq(statement)
+    end
+
+    it "requires the retained evidence and rechecks the successor after reading it" do
+      confirm_return
+      successor = successor_of(revision)
+      blob = statement.blob
+      bytes = blob.download
+      blob.service.delete(blob.key)
+      expect { bind_replacement(successor) }.to raise_error(Payroll::Workflow::Conflict, /Private evidence changed or is unavailable/)
+
+      blob.upload_without_unfurling(StringIO.new(bytes))
+      allow(Payroll::BillingEvidence).to receive(:read_file!).and_wrap_original do |read, *arguments|
+        read.call(*arguments).tap { successor_of(successor) }
+      end
+      expect { bind_replacement(successor) }.to raise_error(Payroll::Workflow::Conflict, /revision changed/i)
+      expect(PayrollRazorpayReplacementApproval.count).to eq(0)
+      expect(payout.reload.released_at).to be_nil
+    end
+
+    it "keeps the original payout held if its status changes while rechecking the statement" do
+      confirm_return
+      successor = successor_of(revision)
+      allow(Payroll::BillingEvidence).to receive(:read_file!).and_wrap_original do |read, *arguments|
+        read.call(*arguments).tap { payout.update!(payout_status: "failed") }
+      end
+      expect { bind_replacement(successor) }.to raise_error(Payroll::Workflow::Conflict, /full original payout amount/)
+      expect(PayrollRazorpayReplacementApproval.count).to eq(0)
+      expect(payout.reload).to have_attributes(payout_status: "failed", released_at: nil)
+    end
+
+    it "rejects mismatched foreign keys, stale revisions and mutation at the database boundary" do
+      confirm_return
+      successor = successor_of(revision)
+      approval = bind_replacement(successor)
+      attributes = approval.attributes.except("id")
+      [
+        { "company_id" => create(:company).id },
+        { "accounts_approval_id" => revision.payroll_approvals.find_by!(stage: "accounts").id },
+        { "final_approval_id" => approval.accounts_approval_id }
+      ].each do |changes|
+        expect do
+          PayrollRazorpayReplacementApproval.transaction(requires_new: true) do
+            PayrollRazorpayReplacementApproval.insert_all!([attributes.merge(changes)])
+          end
+        end.to raise_error(ActiveRecord::StatementInvalid, /current successor revision and its assigned approvals/)
+      end
+      successor_of(successor)
+      expect do
+        PayrollRazorpayReplacementApproval.transaction(requires_new: true) do
+          PayrollRazorpayReplacementApproval.insert_all!([attributes])
+        end
+      end.to raise_error(ActiveRecord::StatementInvalid, /current successor revision and its assigned approvals/)
+      expect do
+        PayrollRazorpayReplacementApproval.transaction(requires_new: true) do
+          PayrollRazorpayReplacementApproval.where(id: approval.id).delete_all
+        end
+      end.to raise_error(ActiveRecord::StatementInvalid, /approvals are immutable/)
+      expect(approval.reload).to be_readonly
+    end
+
+    it "rejects a changed payout line even when direct inserts carry both reviewer identities" do
+      review = confirm_return
+      payload = revision.payroll_payload.deep_dup
+      payload.fetch("lines").sole.fetch("amounts")["net_minor"] += 1
+      digest = PayrollRevision.chain_digest(Payroll::Snapshot.new(run, payload).digest, revision.digest, 2)
+      successor = PayrollRevision.insert_all!([{ payroll_run_id: run.id, created_by_id: accounts.id, number: 2,
+        payroll_payload: payload, digest:, parent_digest: revision.digest, idempotency_key: "foreign-payout-line" }]).first.fetch("id")
+      approvals = PayrollApproval.insert_all!([
+        { payroll_revision_id: successor, actor_id: accounts.id, stage: "accounts" },
+        { payroll_revision_id: successor, actor_id: owner.id, stage: "final" }
+      ]).map { |record| record.fetch("id") }
+
+      expect do
+        PayrollRazorpayReplacementApproval.transaction(requires_new: true) do
+          PayrollRazorpayReplacementApproval.insert_all!([{ company_id: company.id, return_review_id: review.id,
+            payroll_revision_id: successor, accounts_approval_id: approvals.first, final_approval_id: approvals.last }])
+        end
+      end.to raise_error(ActiveRecord::StatementInvalid, /current successor revision and its assigned approvals/)
       expect(payout.reload.released_at).to be_nil
     end
   end

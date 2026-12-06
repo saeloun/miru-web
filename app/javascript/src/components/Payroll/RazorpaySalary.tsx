@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
   RazorpayRecoveryEvidence,
+  RazorpayReplacementApproval,
   RazorpaySalary as SalaryReview,
   payrollApi,
 } from "./api";
@@ -61,6 +62,9 @@ const issueLabel = (code: string) =>
       "Reconcile the existing RazorpayX payout before sending another payment.",
     submission_outcome_unknown:
       "RazorpayX has not confirmed the payout. Check its status before taking further action.",
+    payout_readback_invalid_id: "Enter a valid RazorpayX payout ID.",
+    payout_readback_unverified:
+      "RazorpayX could not verify this payout against the saved submission. The payout stays on hold.",
     approved_amount_changed:
       "The approved amount changed. Check the account again on the current revision.",
     bank_validation_not_active:
@@ -97,17 +101,19 @@ const evidenceLabels = {
   provider_receipt: "provider receipt",
 };
 
+type RecoveryEvidenceProps = {
+  companyId: string;
+  runId: string;
+  payoutId: number;
+  revisionDigest: string;
+};
+
 const RecoveryEvidence = ({
   companyId,
   runId,
   payoutId,
   revisionDigest,
-}: {
-  companyId: string;
-  runId: string;
-  payoutId: number;
-  revisionDigest: string;
-}) => {
+}: RecoveryEvidenceProps) => {
   const fieldId = useId();
   const [data, setData] = useState<RazorpayRecoveryEvidence>();
   const [error, setError] = useState("");
@@ -491,11 +497,109 @@ const RecoveryEvidence = ({
           )}
           {data?.return_review && (
             <p role="status" className="text-sm">
-              Full bank return confirmed. A replacement still requires a new
-              payroll approval.
+              Full bank return confirmed. The payout remains on hold.
             </p>
           )}
         </div>
+      )}
+    </section>
+  );
+};
+
+const ReplacementApproval = ({
+  companyId,
+  runId,
+  payoutId,
+  revisionDigest,
+}: RecoveryEvidenceProps) => {
+  const [approval, setApproval] = useState<RazorpayReplacementApproval>();
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const active = useRef<InstanceType<typeof window.AbortController>>();
+
+  useEffect(() => {
+    const request = new window.AbortController();
+    active.current = request;
+    payrollApi
+      .razorpayReplacementApproval(
+        runId,
+        payoutId,
+        companyId,
+        revisionDigest,
+        request.signal
+      )
+      .then(({ data }) => {
+        if (!request.signal.aborted) setApproval(data.replacement_approval);
+      })
+      .catch(reason => {
+        if (!request.signal.aborted) setError(errorMessage(reason, issueLabel));
+      });
+
+    return () => request.abort();
+  }, [companyId, runId, payoutId, revisionDigest]);
+
+  const recordApproval = async () => {
+    const request = active.current;
+    if (!request || request.signal.aborted || saving) return;
+
+    setSaving(true);
+    setError("");
+    try {
+      const { data } = await payrollApi.recordRazorpayReplacementApproval(
+        runId,
+        payoutId,
+        companyId,
+        revisionDigest,
+        request.signal
+      );
+      if (!request.signal.aborted) setApproval(data.replacement_approval);
+    } catch (reason) {
+      if (!request.signal.aborted) setError(errorMessage(reason, issueLabel));
+    } finally {
+      if (!request.signal.aborted) setSaving(false);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Payout recovery evidence"
+      className="space-y-3 border-t pt-3 text-sm"
+    >
+      {!approval && !error && (
+        <p role="status">Loading replacement approval…</p>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+      {approval?.status === "awaiting_full_return" && (
+        <p>Accounts needs to confirm the full bank return.</p>
+      )}
+      {approval?.status === "awaiting_payroll_approvals" && (
+        <p>A newer payroll revision needs Accounts and Owner approval.</p>
+      )}
+      {approval?.status === "ready" && (
+        <>
+          <p>
+            Record replacement approval for payroll revision{" "}
+            {approval.revision_number}. This action sends no payment. The payout
+            stays on hold.
+          </p>
+          <Button
+            type="button"
+            disabled={saving}
+            onClick={() => void recordApproval()}
+          >
+            {saving ? "Recording approval…" : "Record replacement approval"}
+          </Button>
+        </>
+      )}
+      {approval?.status === "recorded" && (
+        <p role="status">
+          Replacement approval recorded for payroll revision{" "}
+          {approval.revision_number}. The payout remains on hold.
+        </p>
       )}
     </section>
   );
@@ -790,6 +894,52 @@ const RazorpaySalaryPanel = ({
                   )}
                 </div>
               )}
+              {data.permissions?.manage &&
+                payout?.payout_status === "submission_unknown" &&
+                data.revision_digest && (
+                  <form
+                    className="space-y-2 border-t pt-3"
+                    onSubmit={event => {
+                      event.preventDefault();
+                      const providerPayoutId = new FormData(
+                        event.currentTarget
+                      ).get("provider_payout_id");
+
+                      void perform(() =>
+                        payrollApi.razorpayPayoutAction(
+                          runId,
+                          payout.id,
+                          "match_payout",
+                          companyId,
+                          {
+                            payload: {
+                              expected_digest: data.revision_digest,
+                              provider_payout_id: providerPayoutId,
+                            },
+                          }
+                        )
+                      );
+                    }}
+                  >
+                    <Label htmlFor={`razorpay-readback-${payout.id}`}>
+                      Existing RazorpayX payout ID
+                    </Label>
+                    <Input
+                      id={`razorpay-readback-${payout.id}`}
+                      name="provider_payout_id"
+                      pattern="pout_[A-Za-z0-9]{1,80}"
+                      maxLength={85}
+                      required
+                    />
+                    <p className="text-sm text-muted-foreground">
+                      Use the ID from your RazorpayX dashboard. Matching an
+                      existing payout sends no payment.
+                    </p>
+                    <Button type="submit" variant="outline" disabled={busy}>
+                      Match existing payout
+                    </Button>
+                  </form>
+                )}
               {payout &&
                 data.permissions?.record_credit &&
                 data.revision_digest &&
@@ -847,11 +997,13 @@ const RazorpaySalaryPanel = ({
                 </>
               )}
               {payout &&
-                data.permissions?.record_credit &&
                 data.revision_digest &&
-                ["submission_unknown", "failed", "reversed"].includes(
-                  payout.payout_status
-                ) && (
+                ((data.permissions?.record_credit &&
+                  ["submission_unknown", "failed", "reversed"].includes(
+                    payout.payout_status
+                  )) ||
+                  (data.permissions?.authorize_replacement &&
+                    payout.payout_status === "reversed")) && (
                   <>
                     <Button
                       type="button"
@@ -865,15 +1017,24 @@ const RazorpaySalaryPanel = ({
                     >
                       Recovery evidence
                     </Button>
-                    {evidencePayoutId === payout.id && (
-                      <RecoveryEvidence
-                        key={data.revision_digest}
-                        companyId={companyId}
-                        runId={runId}
-                        payoutId={payout.id}
-                        revisionDigest={data.revision_digest}
-                      />
-                    )}
+                    {evidencePayoutId === payout.id &&
+                      (data.permissions?.record_credit ? (
+                        <RecoveryEvidence
+                          key={data.revision_digest}
+                          companyId={companyId}
+                          runId={runId}
+                          payoutId={payout.id}
+                          revisionDigest={data.revision_digest}
+                        />
+                      ) : (
+                        <ReplacementApproval
+                          key={data.revision_digest}
+                          companyId={companyId}
+                          runId={runId}
+                          payoutId={payout.id}
+                          revisionDigest={data.revision_digest}
+                        />
+                      ))}
                   </>
                 )}
             </div>

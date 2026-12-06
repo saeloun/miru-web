@@ -36,6 +36,7 @@ module PayrollSchemaDumper
       dump_razorpay_recovery_guard(stream)
       dump_razorpay_bank_return_guard(stream)
       dump_razorpay_return_review_guard(stream)
+      dump_razorpay_replacement_approval_guard(stream)
       if @connection.table_exists?("payroll_remittance_documents")
         sql = @connection.select_value("SELECT pg_get_functiondef('validate_payroll_remittance_document()'::regprocedure)")
         stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
@@ -112,6 +113,19 @@ module PayrollSchemaDumper
         execute <<~SQL
           CREATE TRIGGER razorpay_return_review_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_return_reviews
           FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_return_review();
+        SQL
+      RUBY
+    end
+
+    def dump_razorpay_replacement_approval_guard(stream)
+      return unless @connection.table_exists?("payroll_razorpay_replacement_approvals")
+
+      sql = @connection.select_value("SELECT pg_get_functiondef('public.protect_razorpay_replacement_approval()'::regprocedure)")
+      stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_replacement_approval_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_approvals
+          FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_approval();
         SQL
       RUBY
     end

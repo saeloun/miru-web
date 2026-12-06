@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_201000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_203000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -2129,6 +2129,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_201000) do
     t.check_constraint "(kind::text = ANY (ARRAY['provider_receipt'::character varying, 'bank_statement'::character varying]::text[])) AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 100 AND command_digest::text ~ '^[0-9a-f]{64}$'::text", name: "razorpay_recovery_document_values"
   end
 
+  create_table "payroll_razorpay_replacement_approvals", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "return_review_id", null: false
+    t.bigint "payroll_revision_id", null: false
+    t.bigint "accounts_approval_id", null: false
+    t.bigint "final_approval_id", null: false
+    t.datetime "created_at", null: false
+    t.index ["accounts_approval_id"], name: "idx_on_accounts_approval_id_7c1ff49c64"
+    t.index ["company_id"], name: "index_payroll_razorpay_replacement_approvals_on_company_id"
+    t.index ["final_approval_id"], name: "idx_on_final_approval_id_5e293dde15"
+    t.index ["payroll_revision_id"], name: "idx_on_payroll_revision_id_1f65d2c56f"
+    t.index ["return_review_id", "payroll_revision_id"], name: "one_razorpay_replacement_approval_per_revision", unique: true
+  end
+
   create_table "payroll_razorpay_return_reviews", force: :cascade do |t|
     t.bigint "company_id", null: false
     t.bigint "payroll_razorpay_payout_id", null: false
@@ -3274,6 +3288,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_201000) do
   add_foreign_key "payroll_razorpay_recovery_documents", "payroll_razorpay_payouts"
   add_foreign_key "payroll_razorpay_recovery_documents", "payroll_revisions"
   add_foreign_key "payroll_razorpay_recovery_documents", "users", column: "reviewer_id"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "companies"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_approvals", column: "accounts_approval_id"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_approvals", column: "final_approval_id"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_razorpay_return_reviews", column: "return_review_id"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_revisions"
   add_foreign_key "payroll_razorpay_return_reviews", "companies"
   add_foreign_key "payroll_razorpay_return_reviews", "payroll_razorpay_payouts"
   add_foreign_key "payroll_razorpay_return_reviews", "payroll_revisions", column: "review_revision_id"
@@ -3964,6 +3983,61 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_201000) do
   execute <<~SQL
     CREATE TRIGGER razorpay_return_review_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_return_reviews
     FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_return_review();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_approval()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      target_run_id bigint;
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay replacement approvals are immutable';
+      END IF;
+      SELECT payout.payroll_run_id INTO target_run_id
+      FROM public.payroll_razorpay_return_reviews review
+      JOIN public.payroll_razorpay_payouts payout ON payout.id = review.payroll_razorpay_payout_id
+      WHERE review.id = NEW.return_review_id AND review.company_id = NEW.company_id AND payout.company_id = NEW.company_id;
+      PERFORM id FROM public.payroll_runs WHERE id = target_run_id AND company_id = NEW.company_id FOR UPDATE;
+      PERFORM payout.id
+      FROM public.payroll_razorpay_return_reviews review
+      JOIN public.payroll_razorpay_payouts payout ON payout.id = review.payroll_razorpay_payout_id
+      JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+      JOIN public.payroll_revisions reviewed ON reviewed.id = review.review_revision_id AND reviewed.payroll_run_id = run.id
+      JOIN public.payroll_revisions original ON original.id = payout.payroll_revision_id AND original.payroll_run_id = run.id
+      JOIN public.payroll_revisions revision ON revision.id = NEW.payroll_revision_id AND revision.payroll_run_id = run.id
+      JOIN public.payroll_approvals accounts ON accounts.id = NEW.accounts_approval_id AND accounts.payroll_revision_id = revision.id
+      JOIN public.payroll_approvals final ON final.id = NEW.final_approval_id AND final.payroll_revision_id = revision.id
+      CROSS JOIN LATERAL jsonb_array_elements(original.payroll_payload->'lines') AS retained(line)
+      CROSS JOIN LATERAL jsonb_array_elements(revision.payroll_payload->'lines') AS replacement(line)
+      WHERE review.id = NEW.return_review_id AND review.company_id = NEW.company_id AND run.id = target_run_id
+        AND run.currency = 'INR' AND payout.released_at IS NULL AND payout.payout_status = 'reversed'
+        AND payout.amount_minor = review.amount_minor AND payout.submitted_at IS NOT NULL
+        AND payout.razorpay_payout_id IS NOT NULL AND payout.source_context_digest IS NOT NULL
+        AND revision.number > reviewed.number AND reviewed.number >= original.number
+        AND revision.id = (SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1)
+        AND accounts.stage = 'accounts' AND accounts.actor_id = run.accounts_reviewer_id
+        AND final.stage = 'final' AND final.actor_id = run.final_reviewer_id AND final.actor_id <> accounts.actor_id
+        AND retained.line->'employment_id' = to_jsonb(payout.employment_id)
+        AND replacement.line->'employment_id' = retained.line->'employment_id'
+        AND retained.line->>'pay_type' = 'consultant' AND retained.line->>'currency' = 'INR'
+        AND retained.line #> '{amounts,net_minor}' = to_jsonb(payout.amount_minor)
+        AND ((replacement.line - 'preparation') #- '{source_snapshot,captured_at}') =
+          ((retained.line - 'preparation') #- '{source_snapshot,captured_at}')
+        AND (COALESCE(replacement.line->'preparation', '{}'::jsonb) - 'billing_identity') =
+          (COALESCE(retained.line->'preparation', '{}'::jsonb) - 'billing_identity')
+      FOR UPDATE OF payout;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement approval requires the current successor revision and its assigned approvals';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_approval_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_approvals
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_approval();
   SQL
   execute <<~SQL
     CREATE OR REPLACE FUNCTION public.validate_payroll_remittance_document()

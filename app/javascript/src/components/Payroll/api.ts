@@ -440,7 +440,11 @@ export interface RazorpaySalary {
   environment: "test" | "live" | null;
   source_account_configured: boolean;
   revision_digest: string | null;
-  permissions: { manage: boolean; record_credit: boolean };
+  permissions: {
+    manage: boolean;
+    record_credit: boolean;
+    authorize_replacement: boolean;
+  };
   lines: RazorpaySalaryLine[];
 }
 
@@ -460,6 +464,10 @@ export interface RazorpayRecoveryEvidence {
     statement_ids: string[];
   };
 }
+
+export type RazorpayReplacementApproval =
+  | { status: "awaiting_full_return" | "awaiting_payroll_approvals" }
+  | { status: "ready" | "recorded"; revision_number: number };
 
 type RequestSignal = InstanceType<typeof window.AbortController>["signal"];
 
@@ -497,6 +505,9 @@ const razorpayPayoutPath = (id: string, payoutId: number) =>
 
 const razorpayEvidencePath = (id: string, payoutId: number) =>
   `${razorpayPayoutPath(id, payoutId)}/recovery_documents`;
+
+const razorpayReplacementPath = (id: string, payoutId: number) =>
+  `${razorpayPayoutPath(id, payoutId)}/replacement_approval`;
 
 export const payrollApi = {
   index: (companyId: string, signal: RequestSignal, page: number) =>
@@ -584,7 +595,12 @@ export const payrollApi = {
   razorpayPayoutAction: (
     id: string,
     payoutId: number,
-    action: "confirm_name" | "submit" | "refresh" | "record_credit",
+    action:
+      | "confirm_name"
+      | "submit"
+      | "refresh"
+      | "match_payout"
+      | "record_credit",
     companyId: string,
     payload: Payload
   ) =>
@@ -652,6 +668,40 @@ export const payrollApi = {
     http.post<{ return_review: { id: string } }>(
       `${razorpayPayoutPath(id, payoutId)}/return_review`,
       { company_id: companyId, return_review: review },
+      { skipErrorToast: true, signal }
+    ),
+  razorpayReplacementApproval: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    expectedDigest: string,
+    signal: RequestSignal
+  ) =>
+    http.get<{ replacement_approval: RazorpayReplacementApproval }>(
+      razorpayReplacementPath(id, payoutId),
+      {
+        params: {
+          company_id: companyId,
+          replacement_approval: { expected_digest: expectedDigest },
+        },
+        headers: { "Cache-Control": "no-store" },
+        skipErrorToast: true,
+        signal,
+      }
+    ),
+  recordRazorpayReplacementApproval: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    expectedDigest: string,
+    signal: RequestSignal
+  ) =>
+    http.post<{ replacement_approval: RazorpayReplacementApproval }>(
+      razorpayReplacementPath(id, payoutId),
+      {
+        company_id: companyId,
+        replacement_approval: { expected_digest: expectedDigest },
+      },
       { skipErrorToast: true, signal }
     ),
   razorpayRecoveryDownloadPath: (

@@ -7,7 +7,12 @@ class Api::V1::PayrollRazorpayRecoveryDocumentsController < Api::V1::PayrollBase
     render json: { errors: "Recovery evidence not found" }, status: 404
   end
   rescue_from ActionController::ParameterMissing do
-    render json: { errors: "Provide recovery evidence in the review_evidence field" }, status: 400
+    message = if action_name.in?(%w[replacement_approval authorize_replacement])
+      "Provide the replacement_approval field"
+    else
+      "Provide recovery evidence in the review_evidence field"
+    end
+    render json: { errors: message }, status: 400
   end
 
   def index
@@ -49,6 +54,21 @@ class Api::V1::PayrollRazorpayRecoveryDocumentsController < Api::V1::PayrollBase
     review = evidence.confirm_full_return!(actor: current_user, payout_id: params[:razorpay_payout_id],
       expected_digest: input[:expected_digest], reason: input[:reason])
     render json: { return_review: { id: review.id.to_s } }, status: 201
+  end
+
+  def replacement_approval
+    authorize @payroll_run, :authorize_razorpay_replacement?
+    input = params.expect(replacement_approval: [:expected_digest])
+    status = evidence.replacement_approval_status(actor: current_user, payout_id: params[:razorpay_payout_id], expected_digest: input[:expected_digest])
+    render json: { replacement_approval: status }
+  end
+
+  def authorize_replacement
+    authorize @payroll_run, :authorize_razorpay_replacement?
+    input = params.expect(replacement_approval: [:expected_digest])
+    approval = evidence.bind_replacement_revision!(actor: current_user, payout_id: params[:razorpay_payout_id],
+      expected_digest: input[:expected_digest])
+    render json: { replacement_approval: { status: "recorded", revision_number: approval.payroll_revision.number } }
   end
 
   private
