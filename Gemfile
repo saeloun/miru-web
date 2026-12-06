@@ -48,7 +48,7 @@ gem "solid_cable"
 
 
 # Use Active Storage variants [https://guides.rubyonrails.org/active_storage_overview.html#transforming-images]
-gem "image_processing", "~> 2.0.3"
+gem "image_processing", "~> 2.2.2"
 gem "ruby-vips", "~> 2.3", require: false
 
 # Modern frontend bundling with Vite

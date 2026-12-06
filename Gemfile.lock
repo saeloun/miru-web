@@ -348,6 +348,7 @@ GEM
     ferrum_pdf (3.1.0)
       actionpack (>= 6.0.0)
       ferrum (~> 0.15)
+    ffi (1.17.4)
     ffi (1.17.4-arm64-darwin)
     ffi (1.17.4-x86_64-darwin)
     ffi (1.17.4-x86_64-linux-gnu)
@@ -387,6 +388,9 @@ GEM
       base64 (~> 0.2)
       faraday (>= 1.0, < 3.a)
     google-logging-utils (0.2.0)
+    google-protobuf (4.36.2)
+      bigdecimal
+      rake (~> 13.3)
     google-protobuf (4.36.2-arm64-darwin)
       bigdecimal
       rake (~> 13.3)
@@ -437,7 +441,7 @@ GEM
       rainbow (>= 2.2.2, < 4.0)
       ruby-progressbar (~> 1.8, >= 1.8.1)
       terminal-table (>= 1.5.1)
-    image_processing (2.0.3)
+    image_processing (2.2.2)
     importmap-rails (2.0.1)
       actionpack (>= 6.0.0)
       activesupport (>= 6.0.0)
@@ -1082,7 +1086,7 @@ DEPENDENCIES
   hash_dot
   httparty
   i18n-tasks
-  image_processing (~> 2.0.3)
+  image_processing (~> 2.2.2)
   iso_country_codes
   jbuilder (~> 2.11)
   json (>= 2.19.2)
