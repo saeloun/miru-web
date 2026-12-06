@@ -52,6 +52,7 @@ const TeamForm = ({
               <div>
                 <InputField
                   autoComplete="off"
+                  required
                   id="firstName"
                   inputBoxClassName="border focus:border-primary"
                   label={i18n.t("contacts.firstName")}
@@ -66,6 +67,7 @@ const TeamForm = ({
                 />
                 <InputField
                   autoComplete="off"
+                  required
                   id="lastName"
                   inputBoxClassName="border focus:border-primary"
                   label={i18n.t("contacts.lastName")}
@@ -80,6 +82,7 @@ const TeamForm = ({
                 />
                 <InputField
                   autoComplete="off"
+                  required
                   id="email"
                   label={i18n.t("email")}
                   name="email"
@@ -100,6 +103,12 @@ const TeamForm = ({
                 <div>
                   <span className="text-xs font-normal text-foreground">
                     {i18n.t("role")}
+                    <span
+                      aria-hidden="true"
+                      className="ml-0.5 text-destructive"
+                    >
+                      *
+                    </span>
                   </span>
                   <div className="flex">
                     <div>
