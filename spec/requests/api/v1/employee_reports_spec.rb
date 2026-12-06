@@ -9,6 +9,7 @@ RSpec.describe "Employee reports and settings", type: :request do
   let(:employee) { create(:user, current_workspace: company) }
   let!(:admin_employment) { create(:employment, company:, user: admin, resigned_at: nil) }
   let!(:employment) { create(:employment, company:, user: employee, resigned_at: nil) }
+  let(:workspace_today) { company.resolved_time_zone.today }
 
   before do
     allow(ENV).to receive(:[]).and_call_original
@@ -86,7 +87,7 @@ RSpec.describe "Employee reports and settings", type: :request do
     client = create(:user, current_workspace: company)
     create(:employment, company:, user: client, resigned_at: nil)
     client.add_role(:client, company)
-    [{ joined_at: Date.tomorrow }, { resigned_at: Date.yesterday }, { discarded_at: Time.current }].each do |attributes|
+    [{ joined_at: workspace_today.next_day }, { resigned_at: workspace_today.prev_day }, { discarded_at: Time.current }].each do |attributes|
       excluded = create(:user, current_workspace: company)
       excluded.add_role(:employee, company)
       create(:employment, company:, user: excluded, resigned_at: nil).update_columns(attributes)
@@ -119,8 +120,8 @@ RSpec.describe "Employee reports and settings", type: :request do
         case change
         when "workspace" then admin.update!(current_workspace: other_company)
         when "role" then admin.remove_role(:admin, company)
-        when "actor_employment" then admin_employment.update_column(:resigned_at, Date.yesterday)
-        when "target_employment" then employment.update_column(:resigned_at, Date.yesterday)
+        when "actor_employment" then admin_employment.update_column(:resigned_at, workspace_today.prev_day)
+        when "target_employment" then employment.update_column(:resigned_at, workspace_today.prev_day)
         when "target_role" then employee.remove_role(:employee, company)
         when "report_removed" then report.destroy!
         end
@@ -271,7 +272,7 @@ RSpec.describe "Employee reports and settings", type: :request do
     get "/api/v1/employee_reports"
     expect(response).to have_http_status(:forbidden)
     admin.add_role(:admin, company)
-    admin_employment.update_column(:resigned_at, Date.yesterday)
+    admin_employment.update_column(:resigned_at, workspace_today.prev_day)
     get "/api/v1/employee_reports"
     expect(response).to have_http_status(:forbidden)
   end
