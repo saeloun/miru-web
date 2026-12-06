@@ -2089,6 +2089,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
     t.check_constraint "validation_status::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'invalid'::character varying::text, 'failed'::character varying::text])", name: "payroll_razorpay_payout_validation_status"
   end
 
+  create_table "payroll_razorpay_recovery_documents", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_razorpay_payout_id", null: false
+    t.bigint "payroll_revision_id", null: false
+    t.bigint "reviewer_id", null: false
+    t.bigint "blob_id", null: false
+    t.string "kind", null: false
+    t.string "idempotency_key", null: false
+    t.string "command_digest", null: false
+    t.text "details", null: false
+    t.datetime "created_at", null: false
+    t.index ["blob_id"], name: "index_payroll_razorpay_recovery_documents_on_blob_id"
+    t.index ["company_id", "idempotency_key"], name: "razorpay_recovery_document_command", unique: true
+    t.index ["company_id"], name: "index_payroll_razorpay_recovery_documents_on_company_id"
+    t.index ["payroll_razorpay_payout_id"], name: "idx_on_payroll_razorpay_payout_id_1fbccdc7a5"
+    t.index ["payroll_revision_id"], name: "idx_on_payroll_revision_id_672ffbf6f0"
+    t.index ["reviewer_id"], name: "index_payroll_razorpay_recovery_documents_on_reviewer_id"
+    t.check_constraint "(kind::text = ANY (ARRAY['provider_receipt'::character varying, 'bank_statement'::character varying]::text[])) AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 100 AND command_digest::text ~ '^[0-9a-f]{64}$'::text", name: "razorpay_recovery_document_values"
+  end
+
   create_table "payroll_remittance_documents", force: :cascade do |t|
     t.bigint "company_id", null: false
     t.bigint "payroll_payment_instruction_id"
@@ -3208,6 +3228,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
   add_foreign_key "payroll_razorpay_payouts", "users", column: "name_confirmed_by_id"
   add_foreign_key "payroll_razorpay_payouts", "users", column: "prepared_by_id"
   add_foreign_key "payroll_razorpay_payouts", "users", column: "submitted_by_id"
+  add_foreign_key "payroll_razorpay_recovery_documents", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "payroll_razorpay_recovery_documents", "companies"
+  add_foreign_key "payroll_razorpay_recovery_documents", "payroll_razorpay_payouts"
+  add_foreign_key "payroll_razorpay_recovery_documents", "payroll_revisions"
+  add_foreign_key "payroll_razorpay_recovery_documents", "users", column: "reviewer_id"
   add_foreign_key "payroll_remittance_documents", "active_storage_blobs", column: "blob_id"
   add_foreign_key "payroll_remittance_documents", "companies"
   add_foreign_key "payroll_remittance_documents", "payroll_payment_instructions"
@@ -3796,6 +3821,31 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
   SQL
   execute <<~SQL
     CREATE TRIGGER consultant_invoice_delivery_immutable BEFORE UPDATE OR DELETE ON payroll_consultant_invoice_deliveries FOR EACH ROW EXECUTE FUNCTION public.protect_consultant_invoice_delivery();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_recovery_document()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay recovery evidence is immutable';
+      END IF;
+      IF NOT EXISTS (
+        SELECT 1 FROM public.payroll_razorpay_payouts payout
+        JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+        WHERE payout.id = NEW.payroll_razorpay_payout_id AND payout.company_id = NEW.company_id
+          AND payout.payroll_revision_id = NEW.payroll_revision_id AND run.accounts_reviewer_id = NEW.reviewer_id
+      ) THEN
+        RAISE EXCEPTION 'Razorpay recovery evidence does not match the payout';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_recovery_document_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_recovery_documents
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_recovery_document();
   SQL
   execute <<~SQL
     CREATE OR REPLACE FUNCTION public.validate_payroll_remittance_document()

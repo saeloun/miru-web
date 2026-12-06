@@ -1,12 +1,18 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 
-import { RazorpaySalary as SalaryReview, payrollApi } from "./api";
+import {
+  RazorpayRecoveryEvidence,
+  RazorpaySalary as SalaryReview,
+  payrollApi,
+} from "./api";
 import BankCreditForm from "./BankCreditForm";
 import RemittanceDocuments from "./RemittanceDocuments";
 import { errorMessage, label as paymentLabel } from "./paymentLabels";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader } from "../ui/card";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 
 const rupees = (minor: number | null | undefined) =>
   typeof minor === "number" ? `₹${(minor / 100).toFixed(2)}` : "—";
@@ -86,6 +92,185 @@ const requiresFreshRevision = (review: SalaryReview | null) =>
     line.blockers.includes("pto_reservation_revision_changed")
   );
 
+const evidenceLabels = {
+  bank_statement: "bank statement",
+  provider_receipt: "provider receipt",
+};
+
+const RecoveryEvidence = ({
+  companyId,
+  runId,
+  payoutId,
+  revisionDigest,
+}: {
+  companyId: string;
+  runId: string;
+  payoutId: number;
+  revisionDigest: string;
+}) => {
+  const fieldId = useId();
+  const [data, setData] = useState<RazorpayRecoveryEvidence>();
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const active = useRef<InstanceType<typeof window.AbortController>>();
+  const command = useRef<string>();
+
+  useEffect(() => {
+    const request = new window.AbortController();
+    active.current = request;
+    payrollApi
+      .razorpayRecoveryEvidence(runId, payoutId, companyId, request.signal)
+      .then(response => {
+        if (!request.signal.aborted) setData(response.data);
+      })
+      .catch(reason => {
+        if (!request.signal.aborted) setError(errorMessage(reason, issueLabel));
+      });
+
+    return () => request.abort();
+  }, [companyId, runId, payoutId]);
+
+  const submit = async (form: React.ElementRef<"form">) => {
+    const request = active.current;
+    if (!request || request.signal.aborted || saving) return;
+
+    const body = new FormData(form);
+    command.current ||= window.crypto.randomUUID();
+    body.set("review_evidence[idempotency_key]", command.current);
+    body.set("review_evidence[expected_digest]", revisionDigest);
+    setSaving(true);
+    setError("");
+    setSaved(false);
+    try {
+      const response = await payrollApi.recordRazorpayRecoveryEvidence(
+        runId,
+        payoutId,
+        companyId,
+        body,
+        request.signal
+      );
+      if (request.signal.aborted) return;
+
+      const document = response.data.recovery_document;
+      setData(
+        current =>
+          current && {
+            ...current,
+            recovery_documents: [
+              document,
+              ...current.recovery_documents.filter(
+                item => item.id !== document.id
+              ),
+            ],
+          }
+      );
+      form.reset();
+      command.current = undefined;
+      setSaved(true);
+    } catch (reason) {
+      if (!request.signal.aborted) setError(errorMessage(reason, issueLabel));
+    } finally {
+      if (!request.signal.aborted) setSaving(false);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Payout recovery evidence"
+      className="space-y-3 border-t pt-3"
+    >
+      {!data && !error && <p role="status">Loading recovery evidence…</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="text-sm">
+          Recovery evidence saved.
+        </p>
+      )}
+      {data?.recovery_documents.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          No recovery evidence recorded.
+        </p>
+      )}
+      {data?.recovery_documents.map(document => (
+        <div key={document.id}>
+          <Button asChild variant="outline">
+            <a
+              download
+              href={payrollApi.razorpayRecoveryDownloadPath(
+                runId,
+                payoutId,
+                companyId,
+                document.id
+              )}
+            >
+              Download {evidenceLabels[document.kind]} #{document.id}
+            </a>
+          </Button>
+        </div>
+      ))}
+      {data?.can_record && (
+        <form
+          onSubmit={event => {
+            event.preventDefault();
+            void submit(event.currentTarget);
+          }}
+          onChange={() => {
+            command.current = undefined;
+            setSaved(false);
+          }}
+        >
+          <fieldset disabled={saving} className="space-y-2">
+            <div>
+              <Label htmlFor={`${fieldId}-kind`}>Evidence type</Label>
+              <select
+                id={`${fieldId}-kind`}
+                name="review_evidence[kind]"
+                className="w-full rounded-md border bg-background p-2 text-sm"
+              >
+                <option value="bank_statement">Bank statement</option>
+                <option value="provider_receipt">Provider receipt</option>
+              </select>
+            </div>
+            <div>
+              <Label htmlFor={`${fieldId}-reference`}>Evidence reference</Label>
+              <Input
+                id={`${fieldId}-reference`}
+                name="review_evidence[reference]"
+                autoComplete="off"
+                required
+                maxLength={200}
+              />
+            </div>
+            <div>
+              <Label htmlFor={`${fieldId}-file`}>
+                Evidence file (PDF, JPEG or PNG; up to 5 MiB)
+              </Label>
+              <Input
+                id={`${fieldId}-file`}
+                name="review_evidence[file]"
+                type="file"
+                accept="application/pdf,image/jpeg,image/png"
+                required
+              />
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Saving evidence keeps the payout on hold.
+            </p>
+            <Button type="submit">
+              {saving ? "Saving evidence…" : "Save recovery evidence"}
+            </Button>
+          </fieldset>
+        </form>
+      )}
+    </section>
+  );
+};
+
 const RazorpaySalaryPanel = ({
   companyId,
   runId,
@@ -102,6 +287,7 @@ const RazorpaySalaryPanel = ({
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [documentsPayoutId, setDocumentsPayoutId] = useState<number>();
+  const [evidencePayoutId, setEvidencePayoutId] = useState<number>();
   const generation = useRef(0);
 
   useEffect(() => {
@@ -421,6 +607,36 @@ const RazorpaySalaryPanel = ({
                   )}
                 </>
               )}
+              {payout &&
+                data.permissions?.record_credit &&
+                data.revision_digest &&
+                ["submission_unknown", "failed", "reversed"].includes(
+                  payout.payout_status
+                ) && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      aria-expanded={evidencePayoutId === payout.id}
+                      onClick={() =>
+                        setEvidencePayoutId(current =>
+                          current === payout.id ? undefined : payout.id
+                        )
+                      }
+                    >
+                      Recovery evidence
+                    </Button>
+                    {evidencePayoutId === payout.id && (
+                      <RecoveryEvidence
+                        key={data.revision_digest}
+                        companyId={companyId}
+                        runId={runId}
+                        payoutId={payout.id}
+                        revisionDigest={data.revision_digest}
+                      />
+                    )}
+                  </>
+                )}
             </div>
           );
         })}

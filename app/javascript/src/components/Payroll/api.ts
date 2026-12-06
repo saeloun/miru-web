@@ -444,6 +444,16 @@ export interface RazorpaySalary {
   lines: RazorpaySalaryLine[];
 }
 
+export interface RazorpayRecoveryDocument {
+  id: string;
+  kind: "bank_statement" | "provider_receipt";
+}
+
+export interface RazorpayRecoveryEvidence {
+  can_record: boolean;
+  recovery_documents: RazorpayRecoveryDocument[];
+}
+
 type RequestSignal = InstanceType<typeof window.AbortController>["signal"];
 
 type Payload = Record<string, unknown>;
@@ -472,6 +482,11 @@ const get = (
     signal,
     skipErrorToast: true,
   });
+
+const razorpayEvidencePath = (id: string, payoutId: number) =>
+  `/payroll_runs/${encodeURIComponent(
+    id
+  )}/razorpay_payouts/${encodeURIComponent(payoutId)}/recovery_documents`;
 
 export const payrollApi = {
   index: (companyId: string, signal: RequestSignal, page: number) =>
@@ -570,6 +585,42 @@ export const payrollApi = {
       companyId,
       payload
     ),
+  razorpayRecoveryEvidence: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    signal: RequestSignal
+  ) =>
+    http.get<RazorpayRecoveryEvidence>(razorpayEvidencePath(id, payoutId), {
+      params: { company_id: companyId },
+      headers: { "Cache-Control": "no-store" },
+      skipErrorToast: true,
+      signal,
+    }),
+  recordRazorpayRecoveryEvidence: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    body: FormData,
+    signal: RequestSignal
+  ) => {
+    body.set("company_id", companyId);
+
+    return http.post<{ recovery_document: RazorpayRecoveryDocument }>(
+      razorpayEvidencePath(id, payoutId),
+      body,
+      { skipErrorToast: true, signal }
+    );
+  },
+  razorpayRecoveryDownloadPath: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    documentId: string
+  ) =>
+    `/api/v1${razorpayEvidencePath(id, payoutId)}/${encodeURIComponent(
+      documentId
+    )}?company_id=${encodeURIComponent(companyId)}`,
   indiaHandoffs: (id: string, companyId: string, signal: RequestSignal) =>
     get(
       `/payroll_runs/${encodeURIComponent(id)}/india_handoffs`,
