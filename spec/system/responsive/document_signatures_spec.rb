@@ -189,6 +189,12 @@ RSpec.describe "Uploaded documents for signing", type: :system, js: true do
     expect(record.current_revision.status).to eq("draft")
     expect(record.current_revision.review_invitations).to be_empty
     expect(record.current_revision.signature_operations).to be_empty
+    select "Version 1", from: "Document version"
+    expect(page).to have_text("This historical version is read-only.")
+    expect(page).not_to have_button("Use linked client signatory", disabled: :all)
+
+    select "Version #{record.current_revision.number}", from: "Document version"
+    expect(page).to have_button("Use linked client signatory", disabled: true)
     refresh
     expect(page).to have_button("Use linked client signatory", disabled: true)
     expect(@console_errors).to be_empty
