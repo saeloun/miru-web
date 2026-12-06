@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { RazorpaySalary as SalaryReview, payrollApi } from "./api";
 import BankCreditForm from "./BankCreditForm";
 import RemittanceDocuments from "./RemittanceDocuments";
-import { errorMessage } from "./paymentLabels";
+import { errorMessage, label as paymentLabel } from "./paymentLabels";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader } from "../ui/card";
@@ -61,6 +61,9 @@ const issueLabel = (code: string) =>
       "Confirm the account only after RazorpayX reports it active.",
     run_not_approved:
       "Both assigned reviewers must approve the current revision before paying.",
+    pto_reservation_revision_changed: paymentLabel(
+      "pto_reservation_revision_changed"
+    ),
     funding_not_india: "This consultant is not funded from the India account.",
     bank_profile_incomplete:
       "Complete the consultant's India bank profile before checking the account.",
@@ -78,12 +81,19 @@ const issueLabel = (code: string) =>
       "Verify the payout against its original live RazorpayX funding account.",
   }[code] || code.replace(/_/g, " "));
 
+const requiresFreshRevision = (review: SalaryReview | null) =>
+  review?.lines.some(line =>
+    line.blockers.includes("pto_reservation_revision_changed")
+  );
+
 const RazorpaySalaryPanel = ({
   companyId,
   runId,
+  onChanged,
 }: {
   companyId: string;
   runId: string;
+  onChanged: () => void;
 }) => {
   const [data, setData] = useState<SalaryReview | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -185,6 +195,22 @@ const RazorpaySalaryPanel = ({
           <p className="text-sm text-destructive">{actionError}</p>
         )}
         {notice && <p className="text-sm">{notice}</p>}
+        {requiresFreshRevision(data) && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={onChanged}
+            >
+              Reload payroll review
+            </Button>
+            <p className="text-sm text-muted-foreground">
+              Reloading refreshes Accounts preparation and clears unsaved
+              changes.
+            </p>
+          </div>
+        )}
         {data && !data.source_account_configured && (
           <p className="text-sm">
             Add the RazorpayX account number and API keys in Payment settings

@@ -7,6 +7,7 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
 
   let(:console_errors) { [] }
   let(:mailbox) { "accounts@example.test" }
+  let(:unpaid_hours) { "0" }
   let!(:claim) do
     expense = create(:expense, company:, user: worker, currency: "INR", amount: "500.25", date: "2026-11-20",
       description: "Synthetic internet reimbursement")
@@ -22,9 +23,9 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
       hours_per_day: 8, weekdays: [1, 2, 3, 4, 5], payment_source: "india", legal_entity_name: "Synthetic India Pvt Ltd",
       change_reason: "India accounts handoff")
     configure_synthetic_pto_policy
-    record_synthetic_pto_treatment
+    record_synthetic_pto_treatment(unpaid_hours:)
     @revision = Payroll::ConsultantRevision.new(run, actor: accounts).create!(consultants: [{ employment_id: employment.id,
-      confirmed_unpaid_hours: "0", expense_ids: [claim.id], acknowledged: true }], cutoff: "2026-11-30",
+      confirmed_unpaid_hours: unpaid_hours, expense_ids: [claim.id], acknowledged: true }], cutoff: "2026-11-30",
       expected_digest: nil, idempotency_key: "synthetic-india-browser")
     workflow.approve!(actor: accounts, stage: "accounts", expected_digest: @revision.digest)
     workflow.approve!(actor: owner, stage: "final", expected_digest: @revision.digest)
@@ -246,6 +247,112 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     end.value
     expect(claim).to be(true)
     expect(lock_held).to be(true)
+  end
+
+  context "when a Razorpay payout retained an unpaid PTO reservation" do
+    let(:unpaid_hours) { "1" }
+
+    around { |example| Capybara.using_wait_time(30) { example.run } }
+
+    it "refreshes payroll after rejection and requires both reviewers before replacing the payout" do
+      allow(ENV).to receive(:[]).with("MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT").and_return("live")
+      provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+        settings: { key_id: "rzp_live_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+      original = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+      line = @revision.payroll_payload.fetch("lines").find { |entry| entry.fetch("employment_id") == employment.id }
+      payout = PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: @revision, employment:,
+        consultant_compensation: employment.consultant_compensations.find_by!(payment_source: "india"),
+        prepared_by: owner, submitted_by: owner, submitted_at: 1.hour.ago, amount_minor: line.dig("amounts", "net_minor"),
+        bank_details_digest: synthetic_india_bank_digest, account_mask: "••••9012",
+        idempotency_key: SecureRandom.uuid, source_context_digest: PayrollRazorpayPayout.source_digest(provider),
+        validation_status: "active", name_match: "matched", validated_fund_account_id: "fa_original",
+        payout_status: "pending", razorpay_payout_id: "pout_original")
+      carried = approve_revision(payload: @revision.payroll_payload.deep_dup, parent: @revision.digest)
+      client = instance_double(PaymentProviders::RazorpayClient)
+      allow(PaymentProviders::RazorpayClient).to receive(:new).and_return(client)
+      allow(client).to receive(:fetch_bank_payout).with("pout_original").and_return({
+        "id" => "pout_original", "status" => "rejected", "currency" => "INR", "amount" => payout.amount_minor,
+        "reference_id" => payout.idempotency_key, "fund_account_id" => "fa_original", "mode" => "NEFT", "purpose" => "salary"
+      })
+      allow(client).to receive(:validate_bank_account).and_return({
+        "id" => "fav_replacement", "entity" => "fund_account.validation", "status" => "completed",
+        "validation_results" => { "account_status" => "active", "registered_name" => "Synthetic Consultant" },
+        "fund_account" => { "id" => "fa_replacement" }
+      })
+      allow(client).to receive(:create_bank_payout) do |payload, idempotency_key:|
+        { "id" => "pout_replacement", "status" => "processing", "currency" => "INR", "amount" => payload.fetch(:amount),
+          "reference_id" => idempotency_key, "fund_account_id" => "fa_replacement", "mode" => "NEFT", "purpose" => "salary" }
+      end
+
+      sign_in owner
+      with_forgery_protection do
+        visit "/payroll/#{run.id}"
+        expect(page).to have_text("Existing transfer retained", wait: 35)
+        within("[aria-label='RazorpayX salary']") do
+          expect(page).to have_text("active · pending")
+          click_button "Refresh"
+          expect(page).to have_text("The assigned Accounts reviewer must save and approve a fresh revision")
+          expect(page).to have_button("Check account", disabled: true)
+          expect(page).to have_button("Pay with RazorpayX", disabled: true)
+        end
+        expect(page).to have_text("Existing transfer retained")
+        click_button "Reload payroll review"
+        within("[data-testid='preparation-consultant-#{employment.id}']") do
+          expect(page).to have_text("Can be included")
+          expect(page).to have_no_text("Existing transfer retained")
+        end
+        expect(payout.reload).to have_attributes(payout_status: "rejected", released_at: nil)
+        expect(run.reload.current_revision).to eq(carried)
+        expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(original)
+        expect(client).not_to have_received(:validate_bank_account)
+        expect(client).not_to have_received(:create_bank_payout)
+
+        sign_out owner
+        sign_in accounts
+        visit "/payroll/#{run.id}"
+        row = find("[data-testid='preparation-consultant-#{employment.id}']", wait: 60)
+        within(row) do
+          check "Include in this revision"
+          find("label", text: "I reviewed:").find("input[type='checkbox']").check
+        end
+        control = find_button("Save revision for approval")
+        page.scroll_to(control, align: :center)
+        control.click
+        expect(page).to have_text("Revision 3")
+        click_button "Approve as accounts"
+        expect(page).to have_text("Accounts approved")
+        expect(client).not_to have_received(:create_bank_payout)
+
+        sign_out accounts
+        sign_in owner
+        visit "/payroll/#{run.id}"
+        within("[aria-label='RazorpayX salary']") do
+          expect(page).to have_text("active · rejected", wait: 60)
+          expect(page).to have_button("Check account", disabled: true)
+          expect(page).to have_button("Pay with RazorpayX", disabled: true)
+        end
+        click_button "Approve as owner and reserve claims"
+        expect(page).to have_text("Owner approved", wait: 60)
+        within("[aria-label='RazorpayX salary']") do
+          expect(page).to have_button("Check account", disabled: false)
+          click_button "Check account"
+          expect(page).to have_text("active · unsent")
+          click_button "Pay with RazorpayX"
+          expect(page).to have_text("active · processing")
+        end
+      end
+
+      fresh = run.reload.current_revision
+      recovery = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+      expect(recovery).to have_attributes(payroll_revision_id: fresh.id, kind: "reserved", amount_minor: original.amount_minor)
+      expect(recovery.previous_recovery).to have_attributes(kind: "released", previous_recovery_id: original.id)
+      expect(fresh.payroll_approvals.pluck(:stage)).to match_array(%w[accounts final])
+      expect(payout.reload).to have_attributes(payroll_revision_id: @revision.id, razorpay_payout_id: "pout_original", released_at: be_present)
+      replacement = PayrollRazorpayPayout.open.find_by!(payroll_run: run, employment:)
+      expect(replacement).to have_attributes(payroll_revision_id: fresh.id, amount_minor: payout.amount_minor, razorpay_payout_id: "pout_replacement")
+      expect(replacement.idempotency_key).not_to eq(payout.idempotency_key)
+      expect(client).to have_received(:create_bank_payout).once
+    end
   end
 
   it "lets assigned Accounts confirm a processed Razorpay payout from actual bank credit" do

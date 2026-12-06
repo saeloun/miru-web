@@ -14,6 +14,7 @@ import {
   RunPreparationOptions,
 } from "./api";
 import { exactAmount } from "./amount";
+import { label as paymentLabel } from "./paymentLabels";
 import MercuryPaymentsPanel from "./MercuryPayments";
 import IndiaHandoffsPanel from "./IndiaHandoffs";
 import PayrollInvoices from "./Invoices";
@@ -42,6 +43,9 @@ export const label = (code: string): string => {
     calculation_missing_or_inconsistent:
       "Calculation evidence is missing or inconsistent",
     calculation_requires_review: "Calculation exceptions need review",
+    pto_reservation_revision_changed: paymentLabel(
+      "pto_reservation_revision_changed"
+    ),
     accounts_approved: "Accounts approved",
     approved: "Owner approved",
     draft: "Draft",
@@ -656,6 +660,7 @@ const Review = () => {
             key={`${companyId}:${run.id}`}
             companyId={companyId}
             runId={run.id}
+            onChanged={() => setRefresh(value => value + 1)}
           />
           <IndiaHandoffsPanel
             key={`${companyId}:${run.id}:${run.status}:${run.revision?.digest}`}
