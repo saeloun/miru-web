@@ -11,7 +11,7 @@ overrides:
   '@types/react': 19.1.9
   '@types/react-dom': 19.1.7
   '@typescript-eslint/typescript-estree@8.72.0>minimatch': 11.0.10
-  'minimatch@11.0.10>@isaacs/nonrecursive-glob-match': 1.1.0
+  minimatch@11.0.10>@isaacs/nonrecursive-glob-match: 1.1.0
   minimatch@^3: 3.1.5
   rollup@^4: '>=4.59.0'
   picomatch@^4: 4.0.4
@@ -196,8 +196,8 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0
       date-fns:
-        specifier: ^2.30.0
-        version: 2.30.0
+        specifier: ^4.4.0
+        version: 4.4.0
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23

@@ -50,7 +50,7 @@
     "classnames": "^2.5.1",
     "cmdk": "^1.1.1",
     "currency-symbol-map": "^5.1.0",
-    "date-fns": "^2.30.0",
+    "date-fns": "^4.4.0",
     "dayjs": "^1.11.23",
     "formik": "^2.4.9",
     "framer-motion": "^12.43.0",
