@@ -48,17 +48,18 @@ RSpec.describe "Signed document archives", type: :system, js: true do
       downloads.set_behavior(save_path: directory)
       earlier_guids = downloads.files.map { |file| file.fetch("guid") }
       filename = entry.fetch("filename")
+      sha256 = entry.fetch("sha256")
       path = File.join(directory, filename)
       click_button filename, exact: true
-      # Ferrum's global wait also wakes for older/canceled transfers and returns true on timeout.
-      # Capybara retries its own assertion error; RSpec expectation failures bypass that loop.
       page.document.synchronize(10, errors: [Capybara::ExpectationNotMet]) do
-        current = downloads.files.find { |file| !earlier_guids.include?(file.fetch("guid")) && file["suggestedFilename"] == filename }
-        unless current&.fetch("state", nil) == "completed" && File.exist?(path)
-          raise Capybara::ExpectationNotMet, "Current archive download is not complete"
-        end
+        next if File.file?(path) && Digest::SHA256.file(path).hexdigest == sha256
+
+        raise Capybara::ExpectationNotMet, "Expected #{filename} to download with its verified SHA-256"
       end
-      expect(Digest::SHA256.file(path).hexdigest).to eq(entry.fetch("sha256"))
+    rescue Capybara::ExpectationNotMet => error
+      new_downloads = downloads.files.reject { |file| earlier_guids.include?(file.fetch("guid")) }
+      states = new_downloads.map { |file| file.fetch("state", "started") }.tally
+      raise error, "#{error.message} (new download states: #{states.inspect}, final file present: #{File.file?(path)})"
     end
   end
 

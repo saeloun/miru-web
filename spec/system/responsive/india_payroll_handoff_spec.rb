@@ -210,9 +210,11 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
     sign_in owner
     with_forgery_protection do
       visit "/payroll/#{run.id}"
-      expect(page).to have_css("[aria-label='RazorpayX salary']", wait: 35)
+      expect(page).to have_css("[data-testid='preparation-consultant-#{employment.id}']", wait: 35)
       within("[aria-label='RazorpayX salary']") do
-        click_button "Pay with RazorpayX"
+        pay_button = find_button("Pay with RazorpayX", exact: true)
+        page.scroll_to(pay_button, align: :center)
+        find_button("Pay with RazorpayX", exact: true, disabled: false, obscured: false).click
         expect(page).to have_text("Synthetic interruption before dispatch")
         expect(payout.reload).to have_attributes(dispatch_payload_digest: be_present, submitted_at: nil)
         expect(client).not_to have_received(:create_bank_payout)
