@@ -3,7 +3,10 @@
 module SystemSelectHelpers
   def combobox_for(label)
     find("[role='combobox']", wait: 10) do |control|
-      control["aria-label"] == label
+      explicit_label = control["aria-label"]
+      next explicit_label == label if explicit_label.present?
+
+      control.evaluate_script("Array.from(this.labels || [], label => label.textContent.trim())").include?(label)
     end
   end
 
