@@ -77,6 +77,8 @@ Employee-record API responses keep configured salary settings in `private_detail
 and expose effective terms separately in `current_salary`. When
 `compensation_history_requires_review` is true, all four `current_salary` values
 are null; configured settings remain available to the existing editor.
+See the [salary API guide](../ai/employee-records-salary-api.md) for worked examples
+from scheduling through review and CSV export.
 
 Owners and admins can open `/employee-records/:employment_id/salary-history` from
 the profile or compensation report warning, including in free workspaces and for
