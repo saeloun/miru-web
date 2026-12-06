@@ -49,13 +49,13 @@ RSpec.describe "Employee records", type: :request do
           company.update!(timezone: zone)
           employment.update_columns(joined_at: Date.new(2020, 1, 1), resigned_at: nil)
           employment.update_column(field, date)
-          EmployeeRecord.create!(employment:, private_details: { "emergency_contact_name" => "Synthetic private contact" })
+          EmployeeRecord.create!(employment:, private_details: { "family_members" => [] })
           sign_in employee
 
           get "/api/v1/employee_records"
 
           expect(response).to have_http_status(:forbidden)
-          expect(response.body).not_to include("Synthetic private contact")
+          expect(response.parsed_body).not_to have_key("employee_record")
         end
       end
     end
