@@ -23,6 +23,7 @@ class PayrollRunPolicy < ApplicationPolicy
   alias_method :mercury_payments?, :show?
   alias_method :split_arrangements?, :show?
   alias_method :india_handoffs?, :show?
+  alias_method :razorpay_payouts?, :show?
   alias_method :profile_completion_requests?, :show?
 
   def create?
@@ -45,9 +46,18 @@ class PayrollRunPolicy < ApplicationPolicy
     show? && roles.where(name: "owner").exists?
   end
 
+  def manage_razorpay_payouts?
+    show? && roles.where(name: "owner").exists?
+  end
+
+  def authorize_razorpay_replacement?
+    manage_razorpay_payouts? && record.final_reviewer_id == user.id
+  end
+
   def record_india_credit?
     show? && record.accounts_reviewer_id == user.id
   end
+  alias_method :record_razorpay_credit?, :record_india_credit?
 
   def roles
     user.roles.where(resource_type: "Company", resource_id: workspace_id, name: %w[owner admin book_keeper])

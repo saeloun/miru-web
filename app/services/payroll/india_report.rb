@@ -20,6 +20,7 @@ module Payroll
 
     def call
       minutes = @line.fetch("source_snapshot").fetch("work_entries").sum { |entry| BigDecimal(entry.fetch("duration_minutes")) }
+      bank_details = self.class.bank_details(@employment)
       {
         "accounts_email" => nil, "consultant_name" => @employment.user.full_name, "period" => @run.period.strftime("%Y-%m"),
         "legal_entity" => @terms.legal_entity_name, "recorded_hours" => (minutes / 60).round(4).to_s("F"),
@@ -27,9 +28,9 @@ module Payroll
         "monthly_fee" => @terms.monthly_fee.to_s("F"),
         "confirmed_unpaid_hours" => @line.dig("preparation", "confirmed_unpaid_hours"),
         "pto" => @line.dig("source_snapshot", "pto")&.deep_dup,
-        "line" => @line.deep_dup, "reimbursements" => reimbursements, "bank_details" => self.class.bank_details(@employment),
+        "line" => @line.deep_dup, "reimbursements" => reimbursements, "bank_details" => bank_details,
         "revision_digest" => @run.current_revision.digest, "terms_id" => @terms.id,
-        "line_digest" => IndiaHandoff.line_digest(@line), "bank_digest" => MercurySetup.digest(self.class.bank_details(@employment).sort.to_h),
+        "line_digest" => IndiaHandoff.line_digest(@line), "bank_digest" => MercurySetup.digest(bank_details.sort.to_h),
         "entitlement_minor" => @line.dig("amounts", "net_minor"),
         "reviewers" => @run.current_revision.payroll_approvals.order(:stage).map { |approval| { "stage" => approval.stage, "actor_id" => approval.actor_id } }
       }.tap do |report|

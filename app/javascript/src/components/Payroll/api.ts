@@ -405,6 +405,83 @@ export interface IndiaHandoffs {
   }[];
 }
 
+export interface RazorpaySalaryPayout {
+  id: number;
+  validation_status: "pending" | "active" | "invalid" | "failed";
+  name_match: "pending" | "matched" | "review";
+  registered_name: string | null;
+  payout_status: string;
+  bank_credit_recorded: boolean;
+  bank_credit_status:
+    | "awaiting_confirmation"
+    | "confirmed"
+    | "settlement_review"
+    | "reversed_review"
+    | null;
+  retryable: boolean;
+  original_submission_resumable?: boolean;
+  razorpay_payout_id: string | null;
+  failure_code: string | null;
+  account_mask: string;
+  amount_minor: number;
+}
+
+export interface RazorpaySalaryLine {
+  employment_id: number;
+  name: string;
+  amount_minor: number | null;
+  account_mask: string | null;
+  bank_digest: string | null;
+  blockers: string[];
+  payout: RazorpaySalaryPayout | null;
+}
+
+export interface RazorpaySalary {
+  writes_enabled: boolean;
+  environment: "test" | "live" | null;
+  source_account_configured: boolean;
+  revision_digest: string | null;
+  permissions: {
+    manage: boolean;
+    record_credit: boolean;
+    authorize_replacement: boolean;
+  };
+  lines: RazorpaySalaryLine[];
+}
+
+export interface RazorpayRecoveryDocument {
+  id: string;
+  kind: "bank_statement" | "provider_receipt";
+}
+
+export interface RazorpayRecoveryEvidence {
+  can_record: boolean;
+  recovery_documents: RazorpayRecoveryDocument[];
+  can_confirm_full_return?: boolean;
+  return_review?: { id: string };
+  replacement_credit?:
+    | { status: "ready"; preparation_id: string }
+    | { status: "recorded" | "under_review" | "held" };
+  bank_return?: {
+    recorded_minor: number;
+    remaining_minor: number;
+    statement_ids: string[];
+  };
+}
+
+export type RazorpayReplacementApproval =
+  | { status: "awaiting_full_return" | "awaiting_payroll_approvals" }
+  | { status: "ready"; revision_number: number; preparation_id?: string }
+  | {
+      status: "recorded";
+      revision_number: number;
+      id?: string;
+      preparation_id?: string;
+      can_resume?: boolean;
+      can_readback?: boolean;
+      dispatch_status?: string;
+    };
+
 type RequestSignal = InstanceType<typeof window.AbortController>["signal"];
 
 type Payload = Record<string, unknown>;
@@ -433,6 +510,17 @@ const get = (
     signal,
     skipErrorToast: true,
   });
+
+const razorpayPayoutPath = (id: string, payoutId: number) =>
+  `/payroll_runs/${encodeURIComponent(
+    id
+  )}/razorpay_payouts/${encodeURIComponent(payoutId)}`;
+
+const razorpayEvidencePath = (id: string, payoutId: number) =>
+  `${razorpayPayoutPath(id, payoutId)}/recovery_documents`;
+
+const razorpayReplacementPath = (id: string, payoutId: number) =>
+  `${razorpayPayoutPath(id, payoutId)}/replacement_approval`;
 
 export const payrollApi = {
   index: (companyId: string, signal: RequestSignal, page: number) =>
@@ -503,6 +591,199 @@ export const payrollApi = {
       companyId,
       signal
     ),
+  razorpaySalary: (id: string, companyId: string, signal: RequestSignal) =>
+    get(
+      `/payroll_runs/${encodeURIComponent(id)}/razorpay_payouts`,
+      companyId,
+      signal
+    ),
+  validateRazorpayAccount: (id: string, companyId: string, payload: Payload) =>
+    post(
+      `/payroll_runs/${encodeURIComponent(
+        id
+      )}/razorpay_payouts/validate_account`,
+      companyId,
+      payload
+    ),
+  razorpayPayoutAction: (
+    id: string,
+    payoutId: number,
+    action:
+      | "confirm_name"
+      | "submit"
+      | "refresh"
+      | "match_payout"
+      | "record_credit",
+    companyId: string,
+    payload: Payload
+  ) =>
+    post(
+      `/payroll_runs/${encodeURIComponent(
+        id
+      )}/razorpay_payouts/${encodeURIComponent(payoutId)}/${action}`,
+      companyId,
+      payload
+    ),
+  razorpayRecoveryEvidence: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    signal: RequestSignal
+  ) =>
+    http.get<RazorpayRecoveryEvidence>(razorpayEvidencePath(id, payoutId), {
+      params: { company_id: companyId },
+      headers: { "Cache-Control": "no-store" },
+      skipErrorToast: true,
+      signal,
+    }),
+  recordRazorpayRecoveryEvidence: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    body: FormData,
+    signal: RequestSignal
+  ) => {
+    body.set("company_id", companyId);
+
+    return http.post<{ recovery_document: RazorpayRecoveryDocument }>(
+      razorpayEvidencePath(id, payoutId),
+      body,
+      { skipErrorToast: true, signal }
+    );
+  },
+  recordRazorpayBankReturn: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    documentId: string,
+    bankReturn: {
+      expected_digest: string;
+      amount: string;
+      returned_on: string;
+      reference: string;
+    },
+    signal: RequestSignal
+  ) =>
+    http.post<{ bank_return: { id: string; amount_minor: number } }>(
+      `${razorpayEvidencePath(id, payoutId)}/${encodeURIComponent(
+        documentId
+      )}/bank_return`,
+      { company_id: companyId, bank_return: bankReturn },
+      { skipErrorToast: true, signal }
+    ),
+  recordRazorpayReplacementCredit: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    body: FormData,
+    signal: RequestSignal
+  ) => {
+    body.set("company_id", companyId);
+
+    return http.post<{ replacement_credit: { status: "recorded" } }>(
+      `${razorpayPayoutPath(id, payoutId)}/replacement_credit`,
+      body,
+      { skipErrorToast: true, signal }
+    );
+  },
+  confirmRazorpayFullReturn: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    review: { expected_digest: string; reason: string },
+    signal: RequestSignal
+  ) =>
+    http.post<{ return_review: { id: string } }>(
+      `${razorpayPayoutPath(id, payoutId)}/return_review`,
+      { company_id: companyId, return_review: review },
+      { skipErrorToast: true, signal }
+    ),
+  razorpayReplacementApproval: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    expectedDigest: string,
+    signal: RequestSignal
+  ) =>
+    http.get<{ replacement_approval: RazorpayReplacementApproval }>(
+      razorpayReplacementPath(id, payoutId),
+      {
+        params: {
+          company_id: companyId,
+          replacement_approval: { expected_digest: expectedDigest },
+        },
+        headers: { "Cache-Control": "no-store" },
+        skipErrorToast: true,
+        signal,
+      }
+    ),
+  recordRazorpayReplacementApproval: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    expectedDigest: string,
+    signal: RequestSignal
+  ) =>
+    http.post<{ replacement_approval: RazorpayReplacementApproval }>(
+      razorpayReplacementPath(id, payoutId),
+      {
+        company_id: companyId,
+        replacement_approval: { expected_digest: expectedDigest },
+      },
+      { skipErrorToast: true, signal }
+    ),
+  prepareRazorpayReplacement: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    approvalId: string,
+    expectedDigest: string,
+    signal: RequestSignal
+  ) =>
+    http.post<{ replacement_preparation: { id: string; status: "prepared" } }>(
+      `/payroll_runs/${encodeURIComponent(
+        id
+      )}/razorpay_payouts/${payoutId}/prepare_replacement`,
+      {
+        company_id: companyId,
+        replacement_approval: {
+          approval_id: approvalId,
+          expected_digest: expectedDigest,
+        },
+      },
+      { skipErrorToast: true, signal }
+    ),
+  razorpayReplacementDispatch: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    action: "submit_replacement" | "readback_replacement",
+    preparationId: string,
+    revisionDigest: string,
+    signal: RequestSignal
+  ) =>
+    post(
+      `${razorpayPayoutPath(id, payoutId)}/${action}`,
+      companyId,
+      {
+        payload: {
+          preparation_id: preparationId,
+          ...(action === "submit_replacement"
+            ? { expected_digest: revisionDigest }
+            : {}),
+        },
+      },
+      signal
+    ),
+  razorpayRecoveryDownloadPath: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    documentId: string
+  ) =>
+    `/api/v1${razorpayEvidencePath(id, payoutId)}/${encodeURIComponent(
+      documentId
+    )}?company_id=${encodeURIComponent(companyId)}`,
   indiaHandoffs: (id: string, companyId: string, signal: RequestSignal) =>
     get(
       `/payroll_runs/${encodeURIComponent(id)}/india_handoffs`,

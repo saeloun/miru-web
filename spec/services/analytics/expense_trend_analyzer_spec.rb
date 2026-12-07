@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe Analytics::ExpenseTrendAnalyzer do
   describe "#process" do
-    let(:company) { create(:company) }
+    let(:company) { create(:company, base_currency: "USD") }
     let(:client) { create(:client, company:) }
     let(:travel_category) { create(:expense_category, company:, name: "Travel") }
     let(:software_category) { create(:expense_category, company:, name: "Software") }

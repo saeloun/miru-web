@@ -2,14 +2,45 @@
 
 require "razorpay"
 require "razorpay/request"
+require "timeout"
 
 module PaymentProviders
   class RazorpayClient
     class Error < StandardError; end
     class NotSent < Error; end
     class CreationRejected < Error; end
+    class BankPayoutAuthenticationDeclined < Error; end
+
+    class BankingRequest < Razorpay::Request
+      base_uri Razorpay::BASE_URI
+      follow_redirects false
+    end
+
+    module BankPayoutSocket
+      private
+
+        def connect
+          super.tap { @bank_payout_connected = true }
+        rescue SystemCallError, SocketError, Net::OpenTimeout, OpenSSL::SSL::SSLError
+          raise if @bank_payout_connected
+
+          raise NotSent, "RazorpayX connection failed before sending the payout", cause: nil
+        end
+    end
+
+    class BankPayoutConnection < HTTParty::ConnectionAdapter
+      def connection
+        super.tap do |http|
+          http.ignore_eof = false
+          http.extend(BankPayoutSocket)
+        end
+      end
+    end
+    private_constant :BankingRequest, :BankPayoutConnection, :BankPayoutSocket
 
     SDK_MUTEX = Mutex.new
+    TRANSPORT_ERRORS = [IOError, SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError, Net::ProtocolError, HTTParty::Error].freeze
+    private_constant :TRANSPORT_ERRORS
     # Exact documented create errors, excluding the duplicate-reference error, prove input was rejected.
     CREATION_REJECTIONS = [
       "wrong input fields sent.", "extra fields sent.", "amount: cannot be blank.",
@@ -57,6 +88,32 @@ module PaymentProviders
       with_sdk(headers: { "X-Payout-Idempotency" => idempotency_key }) do
         normalize_response(Razorpay::Request.new("payouts").create(payload))
       end
+    end
+
+    def validate_bank_account(payload)
+      unless provider.key_id.to_s.start_with?("rzp_live_")
+        raise NotSent, "Bank account validation requires RazorpayX Lite in live mode"
+      end
+
+      validation = { source_account_number: payload.fetch(:account_number), validation_type: "penniless",
+        fund_account: payload.fetch(:fund_account) }
+      banking_request(:post, "/v1/fund_accounts/validations", JSON.generate(validation))
+    end
+
+    def fetch_bank_validation(validation_id)
+      banking_request(:get, "/v1/fund_accounts/validations/#{validation_id}")
+    end
+
+    def create_bank_payout(payload, idempotency_key:)
+      banking_request(:post, "/v1/payouts", JSON.generate(payload), headers: { "X-Payout-Idempotency" => idempotency_key })
+    end
+
+    def fetch_bank_payout(payout_id)
+      banking_request(:get, "/v1/payouts/#{payout_id}")
+    end
+
+    def find_bank_payouts(reference_id:, fund_account_id:)
+      banking_request(:get, "/v1/payouts", { account_number: provider.payout_account_number, reference_id:, fund_account_id:, count: 2 })
     end
 
     def verify_payment_link_signature(attributes)
@@ -122,7 +179,7 @@ module PaymentProviders
         end
       rescue Razorpay::Error => error
         raise Error, error.message.presence || "Razorpay request failed"
-      rescue IOError, SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError, Net::ProtocolError, HTTParty::Error
+      rescue *TRANSPORT_ERRORS
         raise Error, "Razorpay request could not be confirmed", cause: nil
       end
 
@@ -146,6 +203,52 @@ module PaymentProviders
         PaymentProviders::RazorpayOauthConnection.new(provider:, actor: nil).access_token
       rescue PaymentProviders::RazorpayOauthConnection::Error
         raise NotSent, "Razorpay account connection is unavailable", cause: nil
+      end
+
+      def banking_request(method, path, payload = {}, headers: {})
+        raise Error, "Razorpay key id and key secret are required" unless provider.razorpay_configured?
+
+        creating_payout = method == :post && path == "/v1/payouts"
+        options = {
+          basic_auth: { username: provider.key_id, password: provider.key_secret }, timeout: 30,
+          headers: headers.merge("Content-Type" => "application/json", "User-Agent" => "Razorpay-Ruby/#{Razorpay::VERSION}; Ruby/#{RUBY_VERSION}")
+        }
+        if creating_payout
+          options[:connection_adapter] = BankPayoutConnection
+          options[:max_retries] = 0
+        end
+        options[method == :get ? :query : :body] = payload
+        response = Timeout.timeout(35) { BankingRequest.public_send(method, path, options) }
+        banking_response!(response, creating_payout:)
+      rescue JSON::ParserError, *TRANSPORT_ERRORS
+        raise Error, "Razorpay request could not be confirmed", cause: nil
+      end
+
+      def banking_response!(response, creating_payout:)
+        if creating_payout && bank_payout_authentication_declined?(response)
+          raise BankPayoutAuthenticationDeclined, "RazorpayX rejected the payout credentials"
+        end
+        body = response.parsed_response
+        unless response.code.between?(200, 299) && body.is_a?(Hash) && !body.key?("error")
+          description = body.dig("error", "description") if body.is_a?(Hash) && body["error"].is_a?(Hash)
+          raise Error, description.is_a?(String) && description.present? ? description : "Razorpay request could not be confirmed"
+        end
+
+        body
+      end
+
+      def bank_payout_authentication_declined?(response)
+        return false unless response.code == 401 && response.headers["content-type"].to_s.split(";").first&.casecmp?("application/json")
+        return false unless response.headers["www-authenticate"].to_s.match?(/\ABasic[ \t]+realm="[\x20-\x7e&&[^"\\]]+"[ \t]*\z/i)
+
+        body = JSON.parse(response.body, allow_duplicate_key: false)
+        return false unless body.is_a?(Hash) && body.keys == ["error"] && body["error"].is_a?(Hash)
+
+        error = body["error"]
+        details = { "source" => "NA", "step" => "NA", "reason" => "NA", "metadata" => {} }
+        error["code"] == "BAD_REQUEST_ERROR" &&
+          error["description"].in?(["The api key provided is invalid", "The api secret provided is invalid"]) &&
+          error.except("code", "description") == details.slice(*error.keys)
       end
 
       def normalize_response(response)

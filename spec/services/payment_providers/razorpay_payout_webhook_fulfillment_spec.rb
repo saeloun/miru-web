@@ -141,6 +141,183 @@ RSpec.describe PaymentProviders::RazorpayPayoutWebhookFulfillment do
     expect(payout.reload).to be_processing
   end
 
+  describe "a payroll salary payout" do
+    let(:salary) do
+      PayrollRazorpayPayout.new(id: 41, company:, payout_status: "processing", amount_minor: 10_000,
+        razorpay_payout_id: "pout_salary", idempotency_key: SecureRandom.uuid, validated_fund_account_id: "fa_fixture",
+        source_context_digest: "bound")
+    end
+    let(:salary_payload) do
+      JSON.parse(payload).tap do |body|
+        body.dig("payload", "payout", "entity").merge!("id" => "pout_salary", "amount" => 10_000,
+          "currency" => "INR", "reference_id" => salary.idempotency_key, "mode" => "NEFT", "purpose" => "salary",
+          "fund_account_id" => salary.validated_fund_account_id)
+      end
+    end
+
+    before do
+      allow(PayrollRazorpayPayout).to receive(:find_by).with(razorpay_payout_id: "pout_salary").and_return(salary)
+      run = instance_double(PayrollRun)
+      allow(run).to receive(:with_lock).and_yield
+      allow(salary).to receive(:payroll_run).and_return(run)
+      allow(salary).to receive(:lock!)
+      allow(salary).to receive(:source_matches?).with(provider).and_return(true)
+    end
+
+    it "updates the salary payout while leaving the invoice payout alone" do
+      expect(salary).to receive(:update!).with(hash_including(payout_status: "processed"))
+
+      body = salary_payload.to_json
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+      expect(payout.reload).to be_processing
+    end
+
+    it "does not move a processing salary payout backward when a queued event arrives late" do
+      salary_payload["event"] = "payout.queued"
+      salary_payload.dig("payload", "payout", "entity")["status"] = "queued"
+      expect(salary).not_to receive(:update!)
+
+      body = salary_payload.to_json
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+    end
+
+    it "preserves the definitive rejection of a pending salary approval" do
+      salary.payout_status = "pending"
+      salary_payload["event"] = "payout.rejected"
+      salary_payload.dig("payload", "payout", "entity")["status"] = "rejected"
+      expect(salary).to receive(:update!).with(hash_including(payout_status: "rejected"))
+
+      body = salary_payload.to_json
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+    end
+
+    it "preserves a salary rejection when the generic update arrives before the dedicated event" do
+      salary.payout_status = "pending"
+      salary_payload.dig("payload", "payout", "entity")["status"] = "rejected"
+      expect(salary).to receive(:update!).once.with(hash_including(payout_status: "rejected")) do |attributes|
+        salary.assign_attributes(attributes)
+      end
+
+      %w[payout.updated payout.rejected].each do |event|
+        salary_payload["event"] = event
+        body = salary_payload.to_json
+        expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+        expect(salary.payout_status).to eq("rejected")
+      end
+    end
+
+    it "keeps the explicit processed event authoritative over a conflicting payload status" do
+      salary.payout_status = "pending"
+      salary_payload["event"] = "payout.processed"
+      salary_payload.dig("payload", "payout", "entity")["status"] = "rejected"
+      expect(salary).to receive(:update!).with(hash_including(payout_status: "processed"))
+
+      body = salary_payload.to_json
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+    end
+
+    it "rejects a signed event that identifies a different approved amount" do
+      salary_payload.dig("payload", "payout", "entity")["amount"] = 9000
+      expect(salary).not_to receive(:update!)
+
+      body = salary_payload.to_json
+      fulfillment = described_class.new(payload: body, signature: sign(body))
+      expect(fulfillment.process).to be(false)
+      expect(fulfillment.error).to include("does not match the approved payment")
+    end
+
+    it "records a return after outgoing payouts were paused" do
+      provider.update!(enabled: false)
+      salary.payout_status = "processed"
+      salary_payload["event"] = "payout.reversed"
+      salary_payload.dig("payload", "payout", "entity")["status"] = "reversed"
+      expect(salary).to receive(:update!).with(hash_including(payout_status: "reversed"))
+
+      body = salary_payload.to_json
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+    end
+  end
+
+  context "when a salary payout was submitted" do
+    include_context "approved mercury consultant payroll"
+
+    around { |example| travel_to(Time.utc(2026, 12, 5, 12)) { example.run } }
+
+    let(:unresolved) do
+      terms = ConsultantCompensation.create!(employment:, created_by: owner, effective_on: Date.new(2026, 11, 1),
+        monthly_fee: 62_500, hours_per_day: 8, weekdays: [1, 2, 3, 4, 5], payment_source: "india",
+        legal_entity_name: legal_name, change_reason: "Synthetic India funding")
+      configure_synthetic_pto_policy
+      record_synthetic_pto_treatment
+      revision = approve_revision
+      PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: revision, employment:,
+        consultant_compensation: terms, prepared_by: owner, submitted_by: owner, amount_minor: 6_250_000,
+        bank_details_digest: synthetic_india_bank_digest, account_mask: "••••1234", idempotency_key: SecureRandom.uuid,
+        source_context_digest: PayrollRazorpayPayout.source_digest(provider), validated_fund_account_id: "fa_fixture",
+        submitted_at: Time.current, validation_status: "active", name_match: "matched")
+    end
+
+    let(:held_payload) do
+      JSON.parse(payload).tap do |body|
+        body.dig("payload", "payout", "entity").merge!("id" => "pout_recovered", "amount" => unresolved.amount_minor,
+          "currency" => "INR", "reference_id" => unresolved.provider_reference, "mode" => "NEFT", "purpose" => "salary",
+          "fund_account_id" => unresolved.validated_fund_account_id)
+      end
+    end
+
+    it "learns the original provider ID from the matched signed event and accepts replay without another attempt" do
+      body = held_payload.to_json
+
+      2.times { expect(described_class.new(payload: body, signature: sign(body)).process).to be(true) }
+      expect(unresolved.reload).to have_attributes(razorpay_payout_id: "pout_recovered", payout_status: "processed")
+      expect(PayrollRazorpayPayout.bank_activity.where(payroll_run: run).count).to eq(1)
+    end
+
+    it "retains the hold if the event's fund account differs from the validated beneficiary" do
+      held_payload.dig("payload", "payout", "entity")["fund_account_id"] = "fa_other"
+      body = held_payload.to_json
+
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(false)
+      expect(unresolved.reload.razorpay_payout_id).to be_nil
+      expect(unresolved).to be_submission_unknown
+    end
+
+    it "retains the hold if the provider funding account changed after submission" do
+      body = held_payload.to_json
+      provider.update!(settings: provider.settings.merge("payout_account_number" => "00000009876"))
+
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(false)
+      expect(unresolved.reload.razorpay_payout_id).to be_nil
+      expect(unresolved).to be_submission_unknown
+    end
+
+    %w[rejected cancelled].product(["processing", "processed", nil]).each do |event_status, entity_status|
+      it "keeps a pending payout held for a #{event_status} event with entity status #{entity_status.inspect}" do
+        unresolved.update!(razorpay_payout_id: "pout_recovered", payout_status: "pending")
+        held_payload["event"] = "payout.#{event_status}"
+        held_payload.dig("payload", "payout", "entity")["status"] = entity_status
+        body = held_payload.to_json
+
+        expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+        expect(unresolved.reload.payout_status).to eq("pending")
+        expect(unresolved).not_to be_retryable
+        expect(unresolved.released_at).to be_nil
+      end
+    end
+
+    it "records a reversal for a known processing payout after the funding account changes" do
+      unresolved.update!(razorpay_payout_id: "pout_recovered", payout_status: "processing")
+      provider.update!(settings: provider.settings.merge("payout_account_number" => "00000009876"))
+      expect(unresolved.source_matches?(provider)).to be(false)
+      held_payload["event"] = "payout.reversed"
+      held_payload.dig("payload", "payout", "entity")["status"] = "reversed"
+      body = held_payload.to_json
+
+      expect(described_class.new(payload: body, signature: sign(body)).process).to be(true)
+      expect(unresolved.reload).to have_attributes(razorpay_payout_id: "pout_recovered", payout_status: "reversed", released_at: nil)
+    end
+  end
+
   it "rejects webhook deliveries for unknown payout ids" do
     missing_payout_payload = JSON.parse(payload)
     missing_payout_payload["payload"]["payout"]["entity"]["id"] = "pout_missing"

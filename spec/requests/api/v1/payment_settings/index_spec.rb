@@ -192,6 +192,62 @@ RSpec.describe "Api::V1::PaymentSettings#index", type: :request do
       expect(provider.settings["webhook_secret_ciphertext"]).to be_present
     end
 
+    context "with an unresolved Razorpay salary payout" do
+      include_context "approved mercury consultant payroll"
+
+      around { |example| travel_to(Time.utc(2026, 12, 5, 12)) { example.run } }
+
+      it "preserves the funding source until the original submission is recovered" do
+        ConsultantCompensation.create!(employment:, created_by: owner, effective_on: Date.new(2026, 11, 1), monthly_fee: 62_500,
+          hours_per_day: 8, weekdays: [1, 2, 3, 4, 5], payment_source: "india", legal_entity_name: legal_name,
+          change_reason: "Synthetic India terms")
+        configure_synthetic_pto_policy
+        record_synthetic_pto_treatment
+        revision = approve_revision
+        account_number = "2323230003049615"
+        provider = create(:payments_provider, company:, name: "razorpay", enabled: true, connected: true,
+          settings: { key_id: "rzp_test_salary", key_secret: "synthetic", payout_account_number: account_number })
+        allow(ENV).to receive(:[]).with("MIRU_PAYROLL_RAZORPAY_WRITE_ENVIRONMENT").and_return("test")
+        client = instance_double(PaymentProviders::RazorpayClient)
+        allow(PaymentProviders::RazorpayClient).to receive(:new).and_return(client)
+        allow(client).to receive(:validate_bank_account).and_return({ "id" => "fav_synthetic", "entity" => "fund_account.validation",
+          "status" => "completed", "validation_results" => { "account_status" => "active", "registered_name" => "Synthetic Consultant" },
+          "fund_account" => { "id" => "fa_synthetic" } })
+        allow(client).to receive(:create_bank_payout).and_raise(PaymentProviders::RazorpayClient::Error, "Synthetic response lost")
+        service = Payroll::RazorpaySalary.new(run)
+        payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+        arguments = { actor: owner, payout_id: payout.id, expected_digest: revision.digest }
+        expect(service.submit!(**arguments)).to be_submission_unknown
+
+        patch_razorpay_source(account_number: "999999999999", key_id: provider.key_id)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body).to include("code" => "razorpay_payout_recovery_required",
+          "errors" => "Reconcile the outstanding salary payout before changing the RazorpayX funding account or mode")
+        expect(provider.reload.payout_account_number).to eq(account_number)
+        patch_razorpay_source(account_number:, key_id: "rzp_live_other")
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(provider.reload.key_id).to eq("rzp_test_salary")
+
+        patch_razorpay_source(account_number:, key_id: "rzp_test_rotated", enabled: false)
+        expect(response).to have_http_status(:ok)
+        expect(provider.reload).to have_attributes(key_id: "rzp_test_rotated", enabled: false)
+        allow(client).to receive(:find_bank_payouts).with(reference_id: payout.idempotency_key, fund_account_id: "fa_synthetic")
+          .and_return({ "entity" => "collection", "count" => 1, "items" => [{ "id" => "pout_synthetic", "entity" => "payout",
+            "status" => "processing", "amount" => payout.amount_minor, "currency" => "INR", "mode" => "NEFT", "purpose" => "salary",
+            "reference_id" => payout.idempotency_key, "fund_account_id" => "fa_synthetic" }] })
+        expect(service.refresh!(**arguments)).to have_attributes(razorpay_payout_id: "pout_synthetic", payout_status: "processing")
+        expect(client).to have_received(:create_bank_payout).once
+
+        patch_razorpay_source(account_number: "999999999999", key_id: "rzp_test_rotated", enabled: false)
+        expect(response).to have_http_status(:ok)
+      end
+
+      def patch_razorpay_source(account_number:, key_id:, enabled: true)
+        patch "/api/v1/payments/settings/razorpay", headers: auth_headers(user),
+          params: { provider: { enabled:, key_id:, payout_account_number: account_number } }
+      end
+    end
+
     context "when the workspace has Indian pro access" do
       let(:company) { create(:india_company, plan_tier: "paid") }
 

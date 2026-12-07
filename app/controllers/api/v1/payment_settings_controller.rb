@@ -55,14 +55,7 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
 
     outcome = current_company.with_lock("FOR NO KEY UPDATE") do
       @_razorpay_provider = current_company.payments_providers.find_or_initialize_by(name: PaymentsProvider::RAZORPAY_PROVIDER)
-      razorpay_provider.with_lock do
-        next :oauth_in_use if razorpay_provider.razorpay_oauth_in_use?
-
-        razorpay_provider.settings.delete("authentication_mode")
-        razorpay_provider.assign_attributes(razorpay_provider_attributes)
-        assign_razorpay_secrets_if_present
-        razorpay_provider.save ? :saved : :invalid
-      end
+      razorpay_provider.with_lock { save_razorpay_settings }
     end
 
     case outcome
@@ -70,6 +63,9 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
       render :index, locals: payment_settings_locals
     when :oauth_in_use
       render json: { errors: "Disconnect the Razorpay account connection before saving API keys" }, status: 409
+    when :payout_recovery_required
+      render json: { code: "razorpay_payout_recovery_required",
+                     errors: "Reconcile the outstanding salary payout before changing the RazorpayX funding account or mode" }, status: 422
     else
       render json: { errors: razorpay_provider.errors.to_hash(true) }, status: 422
     end
@@ -101,6 +97,25 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
   end
 
   private
+
+    def save_razorpay_settings
+      return :oauth_in_use if razorpay_provider.razorpay_oauth_in_use?
+
+      prior_source = PayrollRazorpayPayout.source_digest(razorpay_provider)
+      razorpay_provider.settings.delete("authentication_mode")
+      razorpay_provider.assign_attributes(razorpay_provider_attributes)
+      return :payout_recovery_required if payout_source_needed_for_recovery?(prior_source)
+
+      assign_razorpay_secrets_if_present
+      razorpay_provider.save ? :saved : :invalid
+    end
+
+    def payout_source_needed_for_recovery?(prior_source)
+      return false if prior_source.nil? || prior_source == PayrollRazorpayPayout.source_digest(razorpay_provider)
+
+      PayrollRazorpayPayout.open.where(company_id: current_company.id, source_context_digest: prior_source,
+        payout_status: "unsent", razorpay_payout_id: nil).where.not(submitted_at: nil).exists?
+    end
 
     def stripe_connected_account
       current_company.stripe_connected_account

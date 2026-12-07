@@ -57,6 +57,8 @@ Tax identifier: <%= entity["tax_identifier"].presence || entity["tax_reason"] %>
         <p>Confirmed credit: <%= data["credited_on"] %> · <%= data["reference"] %></p>
       <% end %>
     <% end %>
+  <% elsif settlement["rail"] == "razorpay" %>
+    <p>RazorpayX NEFT · Beneficiary credited on <%= settlement.fetch("credited_on") %> · <%= money.call(settlement.fetch("credited_minor")) %></p>
   <% else %>
     <p><%= settlement.fetch("credited_on") %> · <%= money.call(settlement.fetch("credited_minor")) %> · <%= settlement.fetch("reference") %></p>
   <% end %>
