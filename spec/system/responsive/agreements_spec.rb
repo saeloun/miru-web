@@ -329,6 +329,29 @@ RSpec.describe "Agreement authoring", type: :system, js: true do
     expect(page).to have_no_field("Replacement PDFs", wait: 0)
     find("summary", exact_text: "Read page text").click
     expect(page).to have_text("Original clause")
+
+    addendum = Rails.root.join("docs/qa/generic-document-signing-2462/qa-addendum.pdf")
+    within("[aria-label='Supporting documents']") do
+      attach_file "Supporting PDFs", addendum
+      click_button "Save supporting PDFs"
+    end
+    within("[role='dialog']") do
+      expect(page).to have_text("Update supporting documents?")
+      click_button "Update supporting documents"
+    end
+    expect(page).to have_button("Download original: qa-addendum.pdf", wait: 30)
+    expect(page).to have_select("Preview document", selected: "agreement-#{draft.id}.pdf")
+    expect(request.reload.current_revision.documents.first).to eq(revision.documents.first)
+    expect(request.current_revision.documents.second.fetch("sha256")).to eq(Digest::SHA256.file(addendum).hexdigest)
+
+    click_button "Remove supporting PDFs"
+    within("[role='dialog']") do
+      expect(page).to have_text("Remove supporting documents?")
+      click_button "Remove supporting documents"
+    end
+    expect(page).to have_no_button("Download original: qa-addendum.pdf", wait: 30)
+    expect(page).to have_select("Preview document", selected: "agreement-#{draft.id}.pdf")
+    expect(request.reload.current_revision.documents.sole).to eq(revision.documents.sole)
     expect(@console_errors).to be_empty
   end
 

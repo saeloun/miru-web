@@ -377,10 +377,12 @@ RSpec.describe Payroll::MercuryReconciliation do
       expect(resolved.payroll_payment_group.reload.fully_credited_at).to be_present
     end
 
-    it "deduplicates a repeated credit entry" do
-      credit(amount: "1000.00")
+    it "preserves the original reference and deduplicates with a normalized comparison" do
+      expect(blocked_codes { credit(reference: "   ") }).to eq(["credit_reference_invalid"])
+      credit(amount: "1000.00", reference: " utr 123 ")
       expect(credit(amount: "1000.00").credited_minor).to eq(100_000)
-      expect(leg.payroll_payment_events.where(kind: "credit_recorded").count).to eq(1)
+      event = leg.payroll_payment_events.where(kind: "credit_recorded").sole
+      expect(event.data.fetch("reference")).to eq(" utr 123 ")
     end
 
     it "recovers group settlement when an identical credit is replayed" do
@@ -409,7 +411,7 @@ RSpec.describe Payroll::MercuryReconciliation do
       credit(amount: "1000.00")
       original = leg.payroll_payment_events.find_by!(kind: "credit_recorded")
       leg.payroll_payment_events.create!(kind: "credit_recorded", actor: accounts,
-        data: original.data.merge("amount_minor" => 200_000))
+        data: original.data.merge("reference" => " utr123 ", "amount_minor" => 200_000))
 
       expect { credit(amount: "1000.00") }.to raise_error(Payroll::Workflow::Conflict)
 
