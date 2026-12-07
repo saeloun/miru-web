@@ -97,6 +97,12 @@ RSpec.describe Payroll::MercuryUsdPayment do
   end
 
   context "when bank evidence and PTO reconciliation need separate recovery", :usd_ach_pto do
+    around(:example, :pto_schema_round_trip) do |example|
+      PayrollMercuryUsdPayout.connection_pool.with_connection do |connection|
+        connection.unprepared_statement { example.run }
+      end
+    end
+
     let(:request_url) { "#{mercury_base}/request-send-money/#{request_id}" }
     let(:transaction_url) { %r{#{Regexp.escape(mercury_base)}/account/#{account_id}/transactions} }
     let(:request) { mercury_request("paymentMethod" => "ach", "amount" => 4_970.24) }
@@ -225,7 +231,7 @@ RSpec.describe Payroll::MercuryUsdPayment do
     end
 
     %w[sent reversed].each do |status|
-      it "backfills the hold and preserves it on rollback for an older #{status} payout" do
+      it "backfills the hold and preserves it on rollback for an older #{status} payout", :pto_schema_round_trip do
         require Rails.root.join("db/migrate/20261206225700_add_pto_reconciliation_required_to_mercury_usd_payouts")
         migration = AddPtoReconciliationRequiredToMercuryUsdPayouts.new
         if status == "reversed"
@@ -522,6 +528,342 @@ RSpec.describe Payroll::MercuryUsdPayment do
     expect(PayrollMercuryUsdPayout.where(payroll_run: run)).to contain_exactly(payout)
     expect(payout.reload.released_at).to be_nil
     expect(a_request(:post, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+  end
+
+  context "when verifying a declined ACH request" do
+    let(:payout) do
+      record_synthetic_pto_treatment(unpaid_hours: "1")
+      approve_usd_revision
+      stub_ach_recipient
+      linked = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+      stub_mercury_write(mercury_json(rejected_request(linked)))
+      payout = service.submit!(actor: owner, payout_id: linked.id)
+      allow(ENV).to receive(:[]).with(described_class::PRE_NETWORK_SWITCH).and_return("1")
+      payout
+    end
+    let(:request_url) { "#{mercury_base}/request-send-money/#{request_id}" }
+    let(:bank_transactions) { "#{mercury_base}/account/#{account_id}/transactions" }
+
+    before { allow(ENV).to receive(:[]).with(described_class::PRE_NETWORK_SWITCH).and_return(nil) }
+
+    def rejected_request(payout)
+      mercury_request("paymentMethod" => "ach", "amount" => payout.amount_minor / 100.0, "status" => "rejected",
+        "memo" => payout.idempotency_key, "reviews" => [
+          { "reviewedAt" => 2.seconds.from_now.utc.iso8601, "reviewerUserId" => SecureRandom.uuid, "status" => "rejected" }
+        ])
+    end
+
+    it "releases the exact verified request while preserving claim and PTO for a separately linked replacement" do
+      original = payout.attributes.except("released_at", "updated_at")
+      reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+      detail = stub_request(:get, request_url).to_return(mercury_json(rejected_request(payout)))
+      transactions = stub_request(:get, bank_transactions).with(query: {
+        requestId: request_id, limit: PayrollProviders::MercuryClient::TRANSACTIONS_PAGE_LIMIT.to_s,
+        start: (payout.created_at - 1.day).iso8601
+      }).to_return(mercury_json({ "total" => 0, "transactions" => [] }))
+      WebMock.reset_executed_requests!
+
+      expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }
+        .not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+      expect(payout.reload.released_at).to be_present
+      expect(payout.attributes.except("released_at", "updated_at")).to eq(original)
+      expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(reservation)
+      expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }
+        .to raise_error(Payroll::MercuryPayment::Blocked)
+      replacement = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+      expect(replacement.payroll_revision_id).to eq(payout.payroll_revision_id)
+      expect(replacement.idempotency_key).not_to eq(payout.idempotency_key)
+      expect(detail).to have_been_requested.once
+      expect(transactions).to have_been_requested.once
+      expect(a_request(:post, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+    end
+
+    it "holds when provider readback cannot prove rejection without any approval" do
+      original = rejected_request(payout)
+      rejection = original.fetch("reviews").first
+      responses = [
+        { "accountId" => SecureRandom.uuid }, { "recipientId" => SecureRandom.uuid }, { "requestId" => SecureRandom.uuid },
+        { "memo" => SecureRandom.uuid }, { "amount" => 1 }, { "paymentMethod" => "domesticWire" },
+        { "status" => "cancelled" }, { "status" => "pendingApproval" },
+        { "createdAt" => 1.day.ago.utc.iso8601 }, { "reviews" => [] },
+        { "reviews" => [rejection.merge("reviewedAt" => 1.day.ago.utc.iso8601)] },
+        { "reviews" => [rejection.merge("reviewedAt" => 5.seconds.from_now.utc.iso8601), rejection] },
+        { "reviews" => [rejection.merge("reviewedAt" => rejection.fetch("reviewedAt").delete_suffix("Z"))] },
+        { "reviews" => [rejection.except("reviewerUserId")] }
+      ].map { |overrides| mercury_json(original.merge(overrides)) }
+      responses += [mercury_json(original.except("reviews")), { status: 400 }, { status: 404 }]
+      transaction_lookup = stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+      WebMock.reset_executed_requests!
+      responses.each do |response|
+        stub_request(:get, request_url).to_return(response)
+        expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::MercuryPayment::Blocked)
+      end
+      stub_request(:get, request_url).to_timeout
+      expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::MercuryPayment::Blocked)
+      expect(payout.reload.released_at).to be_nil
+      expect(transaction_lookup).not_to have_been_requested
+      expect(a_request(:post, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+    end
+
+    it "preserves carried PTO while requiring revision approval before replacing a rejected request" do
+      original = payout.payroll_revision
+      carried = approve_revision(payload: original.payroll_payload.deep_dup, parent: original.digest)
+      expect(workflow.status).to eq("approved")
+      reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+      expect(reservation.payroll_revision_id).to eq(original.id)
+      stub_request(:get, request_url).to_return(mercury_json(rejected_request(payout)))
+      stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+        .to_return(mercury_json({ "total" => 0, "transactions" => [] }))
+
+      service.verify_rejection_and_release!(actor: owner, payout_id: payout.id)
+
+      expect(PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)).to eq(reservation)
+      expect(carried.approval_issues).to include("pto_reservation_revision_changed")
+      expect { service.link!(actor: owner, employment_id: employment.id, recipient_id:) }
+        .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["run_not_approved"]) }
+    end
+
+    it "holds when transaction readback is incomplete or contains any transaction" do
+      stub_request(:get, request_url).to_return(mercury_json(rejected_request(payout)))
+      transaction = mercury_transaction("status" => "failed", "amount" => -1, "requestId" => SecureRandom.uuid)
+      responses = [{ "total" => 1, "transactions" => [] }, { "total" => 0, "transactions" => [transaction] },
+        { "total" => 1, "transactions" => [transaction] }, { "transactions" => [] }, { "total" => 0, "transactions" => nil }]
+      WebMock.reset_executed_requests!
+      responses.each do |response|
+        stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id)).to_return(mercury_json(response))
+        expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::MercuryPayment::Blocked)
+      end
+      expect(payout.reload.released_at).to be_nil
+      expect(a_request(:post, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+    end
+
+    it "retains prior approval or an exact prior transaction when later verification would appear empty" do
+      rejected = rejected_request(payout)
+      review = rejected.fetch("reviews").first
+      approvals = [
+        rejected.merge("status" => "approved"),
+        rejected.merge("reviews" => [{}, review.merge("status" => "approved"), review])
+      ]
+      approvals.each do |response|
+        PayrollMercuryUsdPayout.transaction(requires_new: true) do
+          stub_request(:get, request_url).to_return(mercury_json(response))
+          expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::MercuryPayment::Blocked)
+          expect(payout.reload.failure_reason).to eq("previous_approval_observed")
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      stub_request(:get, request_url).to_return(mercury_json(rejected))
+      transaction = mercury_transaction("status" => "failed")
+      stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+        .to_return(mercury_json({ "total" => 2, "transactions" => [{}, transaction] }))
+      expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::MercuryPayment::Blocked)
+      expect(payout.reload.failure_reason).to eq("prior_transaction_observed")
+
+      empty = stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+        .to_return(mercury_json({ "total" => 0, "transactions" => [] }))
+      WebMock.reset_executed_requests!
+      expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::MercuryPayment::Blocked)
+      expect(payout.reload.released_at).to be_nil
+      expect(empty).not_to have_been_requested
+    end
+
+    it "retains a prior approval with incomplete review metadata while the sandbox pilot was disabled" do
+      rejected = rejected_request(payout)
+      allow(ENV).to receive(:[]).with(described_class::PRE_NETWORK_SWITCH).and_return(nil)
+      reviews = [{ "status" => "approved" }]
+      payout.update!(payout_status: "pending_approval", request_status: "pendingApproval")
+      stub_request(:get, request_url)
+        .to_return(mercury_json(rejected.merge("status" => "pendingApproval", "reviews" => reviews)), mercury_json(rejected))
+      stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+        .to_return(mercury_json({ "total" => 0, "transactions" => [] }))
+
+      service.refresh!(actor: accounts, payout_id: payout.id)
+      service.refresh!(actor: accounts, payout_id: payout.id)
+
+      allow(ENV).to receive(:[]).with(described_class::PRE_NETWORK_SWITCH).and_return("1")
+      WebMock.reset_executed_requests!
+      expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::MercuryPayment::Blocked)
+      expect(payout.reload).to have_attributes(payout_status: "rejected", failure_reason: "previous_approval_observed", settled_at: nil, released_at: nil)
+      expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+    end
+
+    [:submission, :by_id_recovery, :discovery].each do |source|
+      it "preserves the first approving observation from #{source} through an apparently clean rejection" do
+        approve_usd_revision
+        stub_ach_recipient
+        linked = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+        rejected = rejected_request(linked)
+        approval = rejected.fetch("reviews").first.merge("status" => "approved")
+        pending = rejected.merge("status" => "pendingApproval", "reviews" => [])
+        reviewed = pending.merge("reviews" => [{}, approval])
+
+        if source == :submission
+          submitted = stub_mercury_write(mercury_json(reviewed))
+          service.submit!(actor: owner, payout_id: linked.id)
+        else
+          submitted = stub_mercury_write({ status: 504 })
+          expect { service.submit!(actor: owner, payout_id: linked.id) }.to raise_error(Payroll::Workflow::Conflict)
+          if source == :discovery
+            stub_request(:get, "#{mercury_base}/request-send-money").with(query: hash_including("accountId" => account_id))
+              .to_return(mercury_json({ "requests" => [reviewed], "page" => { "nextPage" => nil } }))
+            stub_request(:get, request_url).to_return(mercury_json(pending))
+            service.reconcile!(actor: owner, payout_id: linked.id, request_id: nil, discover: true)
+          else
+            stub_request(:get, request_url).to_return(mercury_json(reviewed.merge("accountId" => SecureRandom.uuid)))
+            expect { service.reconcile!(actor: owner, payout_id: linked.id, request_id:) }.to raise_error(Payroll::MercuryPayment::Blocked)
+            expect(linked.reload).to have_attributes(provider_request_id: nil, failure_reason: nil)
+            stub_request(:get, request_url).to_return(mercury_json(reviewed))
+            service.reconcile!(actor: owner, payout_id: linked.id, request_id:)
+          end
+        end
+
+        expect(linked.reload).to have_attributes(provider_request_id: request_id, request_status: "pendingApproval",
+          failure_reason: "previous_approval_observed")
+        stub_request(:get, request_url).to_return(mercury_json(rejected))
+        stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+          .to_return(mercury_json({ "total" => 0, "transactions" => [] }))
+        service.refresh!(actor: accounts, payout_id: linked.id)
+        expect(linked.reload).to have_attributes(payout_status: "rejected", failure_reason: "previous_approval_observed", released_at: nil)
+        expect(submitted).to have_been_requested.once
+
+        allow(ENV).to receive(:[]).with(described_class::PRE_NETWORK_SWITCH).and_return("1")
+        WebMock.reset_executed_requests!
+        expect { service.verify_rejection_and_release!(actor: owner, payout_id: linked.id) }.to raise_error(Payroll::MercuryPayment::Blocked)
+        expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+      end
+    end
+
+    [[:wrong_amount, 1], [:incomplete_page, 3], [:malformed_sibling, 2], [:missing_id, 1]].each do |scenario, total|
+      it "latches the exact transaction from refresh on #{scenario} before a later empty readback" do
+        stub_request(:get, request_url).to_return(mercury_json(rejected_request(payout)))
+        transaction = mercury_transaction("status" => "failed", "amount" => -payout.amount_minor / 100.0)
+        if scenario == :wrong_amount
+          transaction["amount"] = -1
+          transaction["kind"] = "wireFee"
+        end
+        transaction.delete("id") if scenario == :missing_id
+        entries = scenario == :malformed_sibling ? [{}, transaction] : [transaction]
+        lookup = stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+          .to_return(mercury_json({ "total" => total, "transactions" => entries }),
+            mercury_json({ "total" => 0, "transactions" => [] }))
+
+        if scenario.in?([:malformed_sibling, :missing_id])
+          expect { service.refresh!(actor: accounts, payout_id: payout.id) }.to raise_error(Payroll::Workflow::Conflict)
+        else
+          service.refresh!(actor: accounts, payout_id: payout.id)
+        end
+
+        expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }.to raise_error(Payroll::MercuryPayment::Blocked)
+        expect(payout.reload).to have_attributes(payout_status: "rejected", failure_reason: "prior_transaction_observed",
+          provider_transaction_id: nil, settled_at: nil, released_at: nil)
+        expect(lookup).to have_been_requested.once
+      end
+    end
+
+    it "keeps unrelated transaction IDs and account IDs out of another request's hold evidence" do
+      stub_request(:get, request_url).to_return(mercury_json(rejected_request(payout)))
+      entries = [mercury_transaction("requestId" => SecureRandom.uuid), mercury_transaction("accountId" => SecureRandom.uuid)]
+      stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+        .to_return(mercury_json({ "total" => 2, "transactions" => entries }),
+          mercury_json({ "total" => 0, "transactions" => [] }))
+
+      service.refresh!(actor: accounts, payout_id: payout.id)
+      expect(payout.reload).to have_attributes(payout_status: "rejected", failure_reason: nil, provider_transaction_id: nil)
+
+      service.verify_rejection_and_release!(actor: owner, payout_id: payout.id)
+      expect(payout.reload.released_at).to be_present
+    end
+
+    it "settles an exact sent transaction even when the request was previously reported rejected" do
+      approval = rejected_request(payout).merge("status" => "approved")
+      stub_request(:get, request_url).to_return(mercury_json(approval))
+      transaction = mercury_transaction("status" => "sent", "amount" => -payout.amount_minor / 100.0)
+      stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+        .to_return(mercury_json({ "total" => 1, "transactions" => [transaction] }))
+
+      expect { service.refresh!(actor: accounts, payout_id: payout.id) }.to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+      expect(payout.reload).to be_settled
+      expect(payout).to have_attributes(request_status: "rejected", provider_transaction_id: transaction.fetch("id"),
+        failure_reason: nil, released_at: nil)
+    end
+
+    it "retains a previously rejected live request when a later approved status has no transaction" do
+      payout.update!(environment: "live")
+      PayrollMercuryConnection.find_by!(company_id: company.id).update_columns(environment: "live")
+      live_base = mercury_base.sub("api-sandbox.", "api.")
+      approved = rejected_request(payout).merge("status" => "approved")
+      stub_request(:get, "#{live_base}/request-send-money/#{request_id}").to_return(mercury_json(approved))
+      transactions = stub_request(:get, "#{live_base}/account/#{account_id}/transactions")
+        .with(query: hash_including("requestId" => request_id))
+        .to_return(mercury_json({ "total" => 0, "transactions" => [] }))
+      WebMock.reset_executed_requests!
+
+      expect { service.refresh!(actor: accounts, payout_id: payout.id) }.not_to have_enqueued_job(PayrollConsultantInvoiceIssueJob)
+      expect(payout.reload.attributes.slice("payout_status", "request_status", "provider_transaction_id", "transaction_status", "released_at"))
+        .to eq("payout_status" => "rejected", "request_status" => "rejected",
+          "provider_transaction_id" => nil, "transaction_status" => nil, "released_at" => nil)
+      expect(transactions).to have_been_requested.once
+      expect(a_request(:post, %r{#{Regexp.escape(live_base)}})).not_to have_been_made
+    end
+
+    it "never asks the provider to release live, legacy, conflicted or credited rows" do
+      rows = [{ environment: "live" }, { idempotency_key: SecureRandom.uuid }, { submitted_at: nil },
+        { provider_request_id: nil }, { failure_reason: "provider_request_conflict" }, { payout_status: "approved" },
+        { provider_transaction_id: mercury_transaction.fetch("id") }, { transaction_status: "failed" }, { settled_at: Time.current },
+        { pto_reconciliation_required: true }]
+      payout
+      WebMock.reset_executed_requests!
+      rows.each do |attributes|
+        PayrollMercuryUsdPayout.transaction(requires_new: true) do
+          payout.reload.update!(**attributes)
+          expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }
+            .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["mercury_rejection_unverified"]) }
+          expect(payout.reload.released_at).to be_nil
+          raise ActiveRecord::Rollback
+        end
+      end
+
+      reservation = PayrollPtoRecovery.heads.find_by!(payroll_run: run, employment:)
+      Payroll::PtoRecovery.append(reservation, "settled")
+      expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }
+        .to raise_error(Payroll::MercuryPayment::Blocked)
+      expect(payout.reload.released_at).to be_nil
+      expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+    end
+
+    it "serializes release with refresh and retains a contradictory approval without transaction readback", :committed_ach_profile do
+      rejected = rejected_request(payout)
+      fetching = Queue.new
+      respond = Queue.new
+      request_readback = stub_request(:get, request_url).to_return do
+        fetching << true
+        Timeout.timeout(10) { respond.pop }
+        mercury_json(rejected.merge("status" => "approved"))
+      end
+      stub_request(:get, bank_transactions).with(query: hash_including("requestId" => request_id))
+        .to_return(mercury_json({ "total" => 0, "transactions" => [] }))
+      refresh = Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          described_class.new(PayrollRun.find(run.id)).refresh!(actor: User.find(owner.id), payout_id: payout.id)
+        end
+      end
+
+      Timeout.timeout(5) { fetching.pop }
+      expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }
+        .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["submission_uncertain"]) }
+      respond << true
+      expect(Timeout.timeout(10) { refresh.value }).to have_attributes(payout_status: "rejected", request_status: "rejected",
+        failure_reason: "previous_approval_observed", provider_transaction_id: nil)
+
+      expect { service.verify_rejection_and_release!(actor: owner, payout_id: payout.id) }
+        .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["mercury_rejection_unverified"]) }
+      expect(request_readback).to have_been_requested.once
+      expect(payout.reload.released_at).to be_nil
+    ensure
+      respond << true if respond
+      refresh&.join(10)
+    end
   end
 
   it "holds a pre-marker ACH payout before another submit can reach Mercury", :ach_release do

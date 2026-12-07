@@ -17,6 +17,8 @@ type UsdPayout = {
   account_mask: string;
   provider_request_id: string | null;
   can_release: boolean;
+  can_verify_rejection: boolean;
+  can_verify_undispatched: boolean;
   can_reconcile: boolean;
   can_relink: boolean;
   failure_reason: string | null;
@@ -57,6 +59,14 @@ const achLabels: Record<string, string> = {
     "Mercury did not return one matching approval request. This payout stays on hold.",
   mercury_recovery_incomplete:
     "Mercury's request list could not be checked in full. This payout stays on hold.",
+  mercury_rejection_unverified:
+    "Miru could not verify that this request was rejected before approval. This payout stays on hold.",
+  pre_network_dispatch_unavailable:
+    "Miru can no longer verify that it stopped before sending this request. The payout stays on hold.",
+  pre_network_dispatch_changed:
+    "The original payout details have changed. This payout stays on hold.",
+  pre_network_receipt_invalid:
+    "This verification is no longer valid. Verify again if the option is available.",
 };
 
 const achLabel = (code: string) => achLabels[code] || label(code);
@@ -68,6 +78,10 @@ const MercuryUsdPaymentsReview = ({
   const [review, setReview] = useState<UsdReview | null>(null);
   const [recipientIds, setRecipientIds] = useState<Record<number, string>>({});
   const [requestIds, setRequestIds] = useState<Record<number, string>>({});
+  const [verification, setVerification] = useState<{
+    payoutId: number;
+    token: string;
+  } | null>(null);
   const [actionError, setActionError] = useState("");
   const [reviewUnavailable, setReviewUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -75,10 +89,16 @@ const MercuryUsdPaymentsReview = ({
   const reviewRequest = useRef<InstanceType<
     typeof window.AbortController
   > | null>(null);
+  const resumeButton = useRef<React.ElementRef<typeof Button>>(null);
   const controlsDisabled = busy || loading || reviewUnavailable;
+
+  useEffect(() => {
+    if (verification && !controlsDisabled) resumeButton.current?.focus();
+  }, [verification, controlsDisabled]);
 
   const loadReview = useCallback(async () => {
     reviewRequest.current?.abort();
+    setVerification(null);
     const controller = new window.AbortController();
     reviewRequest.current = controller;
     setLoading(true);
@@ -105,15 +125,22 @@ const MercuryUsdPaymentsReview = ({
     return () => reviewRequest.current?.abort();
   }, [loadReview]);
 
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async (
+    action: (
+      signal: InstanceType<typeof window.AbortController>["signal"]
+    ) => Promise<unknown>,
+    reload = true
+  ) => {
     const controller = reviewRequest.current;
     if (controlsDisabled || !controller || controller.signal.aborted) return;
 
     setBusy(true);
     setActionError("");
+    setVerification(null);
     try {
-      await action();
+      await action(controller.signal);
     } catch (failure) {
+      reload = true;
       if (!controller.signal.aborted) {
         setActionError(errorMessage(failure, achLabel));
       }
@@ -121,7 +148,7 @@ const MercuryUsdPaymentsReview = ({
 
     if (controller.signal.aborted) return;
 
-    await loadReview();
+    if (reload) await loadReview();
     setBusy(false);
   };
 
@@ -168,6 +195,8 @@ const MercuryUsdPaymentsReview = ({
         {review?.lines.map(line => {
           const blocked = line.blockers.length > 0;
           const payout = line.payout;
+          const receipt =
+            verification?.payoutId === payout?.id ? verification : null;
 
           return (
             <div
@@ -265,7 +294,7 @@ const MercuryUsdPaymentsReview = ({
                     Send ACH for approval
                   </Button>
                 )}
-              {payout?.can_release && (
+              {(payout?.can_release || payout?.can_verify_rejection) && (
                 <Button
                   disabled={controlsDisabled}
                   type="button"
@@ -275,7 +304,9 @@ const MercuryUsdPaymentsReview = ({
                       await payrollApi.mercuryUsdAction(
                         runId,
                         String(payout.id),
-                        "release",
+                        payout.can_verify_rejection
+                          ? "release_rejected"
+                          : "release",
                         companyId
                       );
 
@@ -286,13 +317,89 @@ const MercuryUsdPaymentsReview = ({
                     })
                   }
                 >
-                  Release unsent payout
+                  {payout.can_verify_rejection
+                    ? "Verify rejection and release"
+                    : "Release unsent payout"}
                 </Button>
               )}
               {payout?.payout_status === "submission_uncertain" && (
                 <p className="text-sm text-muted-foreground">
                   Confirm the request in Mercury before starting another payout.
                 </p>
+              )}
+              {payout?.payout_status === "held_before_sending" &&
+                review.can_manage &&
+                !payout.can_verify_undispatched && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Verification is unavailable, so the payout stays on hold.
+                  </p>
+                )}
+              {review.can_manage && payout?.can_verify_undispatched && (
+                <div className="space-y-2">
+                  <p
+                    className="text-sm text-muted-foreground empty:sr-only"
+                    role="status"
+                  >
+                    {receipt &&
+                      "Miru has no record of sending this request to Mercury. Verification expires after 10 minutes."}
+                  </p>
+                  {receipt ? (
+                    <Button
+                      ref={resumeButton}
+                      disabled={controlsDisabled}
+                      type="button"
+                      onClick={() => {
+                        const amount = exactAmount(
+                          String(payout.amount_minor),
+                          "USD"
+                        );
+
+                        const confirmed = window.confirm(
+                          `Send the original ${amount} ACH request for ${line.name} to the account ending ${payout.account_mask} for Mercury approval?`
+                        );
+
+                        if (!confirmed) return;
+
+                        void run(signal =>
+                          payrollApi.resumeMercuryUsdOriginal(
+                            runId,
+                            String(payout.id),
+                            companyId,
+                            receipt.token,
+                            signal
+                          )
+                        );
+                      }}
+                    >
+                      Resume original request
+                    </Button>
+                  ) : (
+                    <Button
+                      disabled={controlsDisabled}
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
+                        void run(async signal => {
+                          const response =
+                            await payrollApi.verifyMercuryUsdUndispatched(
+                              runId,
+                              String(payout.id),
+                              companyId,
+                              signal
+                            );
+                          if (!signal.aborted) {
+                            setVerification({
+                              payoutId: payout.id,
+                              token: response.data.resume_token,
+                            });
+                          }
+                        }, false)
+                      }
+                    >
+                      Verify undispatched
+                    </Button>
+                  )}
+                </div>
               )}
               {payout?.pto_reconciliation_required && (
                 <p role="status" className="text-sm text-muted-foreground">

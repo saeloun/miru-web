@@ -3,7 +3,7 @@
 module PayrollProviders
   module MercuryContract
     Request = Data.define(:request_id, :account_id, :recipient_id, :payment_method, :amount_minor, :status, :memo,
-      :created_at, :scheduled_send_on, :approvers_required, :requester_may_approve)
+      :created_at, :scheduled_send_on, :approvers_required, :requester_may_approve, :approval_observed)
     Transaction = Data.define(:id, :account_id, :request_id, :amount_minor, :status, :kind, :failure_reason)
     Recipient = Data.define(:id, :status, :name, :swift_code, :account_number, :ifsc_code)
     AchRecipient = Data.define(:id, :status, :name, :account_number, :routing_number, :account_type)
@@ -18,25 +18,48 @@ module PayrollProviders
 
     module_function
 
-    def send_money_request(value)
+    def send_money_request(value, observe_reviews: false)
       hash = object(value)
+      created_at = time(hash["createdAt"])
       Request.new(
         request_id: uuid(hash["requestId"]), account_id: uuid(hash["accountId"]), recipient_id: uuid(hash["recipientId"]),
         payment_method: member(hash["paymentMethod"], PAYMENT_METHODS), amount_minor: minor_units(hash["amount"]),
-        status: member(hash["status"], REQUEST_STATUSES), memo: optional_string(hash["memo"]), created_at: time(hash["createdAt"]),
+        status: member(hash["status"], REQUEST_STATUSES), memo: optional_string(hash["memo"]), created_at:,
         scheduled_send_on: optional_date(hash["scheduledSendDate"]),
         approvers_required: optional_integer(hash["numberOfApproversRequired"]),
-        requester_may_approve: optional_boolean(hash["requesterMayApprove"])
+        requester_may_approve: optional_boolean(hash["requesterMayApprove"]),
+        approval_observed: observe_reviews && recorded_approval?(hash["reviews"])
       )
     end
 
-    def send_money_requests(value)
+    def send_money_requests(value, observe_reviews: false)
       hash = object(value)
       requests = hash["requests"]
       malformed! unless requests.is_a?(Array)
       page = object(hash["page"])
       next_page = page.fetch("nextPage") { malformed! }
-      [requests.map { |entry| send_money_request(entry) }, next_page.nil? ? nil : uuid(next_page)]
+      [requests.map { |entry| send_money_request(entry, observe_reviews:) }, next_page.nil? ? nil : uuid(next_page)]
+    end
+
+    def approval_review_statuses(value, created_at:)
+      reviews = object(value)["reviews"]
+      malformed! unless reviews.is_a?(Array)
+
+      previous = created_at
+      reviews.map do |review|
+        review = object(review)
+        reviewed_at = approval_review_time(review)
+        malformed! unless reviewed_at >= previous
+
+        previous = reviewed_at
+        member(review["status"], %w[approved rejected])
+      end
+    end
+
+    def recorded_approval?(reviews)
+      return false unless reviews.is_a?(Array)
+
+      reviews.any? { |review| review.is_a?(Hash) && review["status"] == "approved" }
     end
 
     def request_id(value)
@@ -59,6 +82,15 @@ module PayrollProviders
       total = hash["total"]
       malformed! unless entries.is_a?(Array) && total.is_a?(Integer)
       [entries.map { |entry| transaction(entry) }, total]
+    end
+
+    def request_transaction_present?(value, request_id:, account_id:)
+      entries = object(value)["transactions"]
+      return false unless entries.is_a?(Array)
+
+      entries.any? do |entry|
+        entry.is_a?(Hash) && entry["requestId"] == request_id && entry["accountId"] == account_id
+      end
     end
 
     def recipient(value)
@@ -124,6 +156,14 @@ module PayrollProviders
       Time.iso8601(string(value))
     rescue ArgumentError
       malformed!
+    end
+
+    def approval_review_time(review)
+      uuid(review["reviewerUserId"])
+      timestamp = string(review["reviewedAt"])
+      malformed! unless timestamp.end_with?("Z")
+
+      time(timestamp)
     end
 
     def optional_date(value)

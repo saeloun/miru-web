@@ -440,6 +440,11 @@ const get = (
     skipErrorToast: true,
   });
 
+const mercuryUsdActionPath = (id: string, payoutId: string, action: string) =>
+  `/payroll_runs/${encodeURIComponent(
+    id
+  )}/mercury_usd_payments/${encodeURIComponent(payoutId)}/${action}`;
+
 export const payrollApi = {
   index: (companyId: string, signal: RequestSignal, page: number) =>
     get("/payroll_runs", companyId, signal, page),
@@ -518,16 +523,33 @@ export const payrollApi = {
   mercuryUsdAction: (
     id: string,
     payoutId: string,
-    action: "submit" | "release" | "refresh" | "reconcile",
+    action: "submit" | "release" | "release_rejected" | "refresh" | "reconcile",
     companyId: string,
     payload?: Payload
+  ) => post(mercuryUsdActionPath(id, payoutId, action), companyId, payload),
+  verifyMercuryUsdUndispatched: (
+    id: string,
+    payoutId: string,
+    companyId: string,
+    signal: RequestSignal
+  ) =>
+    http.post<{ resume_token: string }>(
+      mercuryUsdActionPath(id, payoutId, "verify_undispatched"),
+      { company_id: companyId },
+      { skipErrorToast: true, signal }
+    ),
+  resumeMercuryUsdOriginal: (
+    id: string,
+    payoutId: string,
+    companyId: string,
+    resumeToken: string,
+    signal: RequestSignal
   ) =>
     post(
-      `/payroll_runs/${encodeURIComponent(
-        id
-      )}/mercury_usd_payments/${encodeURIComponent(payoutId)}/${action}`,
+      mercuryUsdActionPath(id, payoutId, "resume_original"),
       companyId,
-      payload
+      { resume_token: resumeToken },
+      signal
     ),
   mercury: (id: string, companyId: string, signal: RequestSignal) =>
     get(

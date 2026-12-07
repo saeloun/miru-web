@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_225700) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_07_044700) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -1823,6 +1823,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_225700) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.boolean "pto_reconciliation_required", default: false, null: false
+    t.string "dispatch_phase"
+    t.string "dispatch_fingerprint"
     t.index ["company_id", "environment", "provider_request_id"], name: "index_mercury_usd_payouts_on_unique_request", unique: true, where: "(provider_request_id IS NOT NULL)"
     t.index ["company_id"], name: "index_payroll_mercury_usd_payouts_on_company_id"
     t.index ["consultant_compensation_id"], name: "idx_on_consultant_compensation_id_f9b3c51dd0"

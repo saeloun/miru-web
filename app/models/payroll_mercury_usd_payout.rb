@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class PayrollMercuryUsdPayout < ApplicationRecord
+  PRE_NETWORK_PHASE = "pre_network_v1"
+  WIRE_PHASE = "network_possible_v1"
   STATUSES = %w[unsent pending_approval approved rejected cancelled sent failed reversed].freeze
   RECOVERY_KEY_PATTERN = "ach-[a-f0-9]{32}"
 
@@ -27,6 +29,13 @@ class PayrollMercuryUsdPayout < ApplicationRecord
 
   def submission_unconfirmed?
     payout_status == "unsent" && provider_request_id.blank? && (submitted_at.present? || submitted_by_id.present?)
+  end
+
+  def pre_network_dispatch?
+    environment == "sandbox" && dispatch_phase == PRE_NETWORK_PHASE && dispatch_fingerprint.present? &&
+      submitted_at.present? && submitted_by_id.present? && payout_status == "unsent" && released_at.nil? &&
+      provider_request_id.nil? && provider_transaction_id.nil? && request_status.nil? && transaction_status.nil? &&
+      settled_at.nil? && failure_reason.nil? && !pto_reconciliation_required?
   end
 
   def request_conflicted?

@@ -75,8 +75,8 @@ RSpec.describe "Mercury ACH source changes" do
     claim_ready = Queue.new
     release_claim = Queue.new
     submission = settings = nil
-    allow(payment).to receive(:ensure_submittable!).and_wrap_original do |original, *arguments, **keywords|
-      original.call(*arguments, **keywords).tap do
+    allow(payment).to receive(:verify_dispatch_recipient!).and_wrap_original do |original, *arguments|
+      original.call(*arguments).tap do
         claim_ready << true
         Timeout.timeout(10) { release_claim.pop }
       end

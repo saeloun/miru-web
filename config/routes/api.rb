@@ -470,6 +470,9 @@ namespace :api, defaults: { format: "json" } do
         member do
           post :submit
           post :release
+          post :release_rejected
+          post :verify_undispatched
+          post :resume_original
           post :refresh
           post :reconcile
         end

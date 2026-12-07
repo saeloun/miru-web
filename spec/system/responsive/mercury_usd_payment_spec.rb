@@ -168,6 +168,125 @@ RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
     expect(PayrollMercuryUsdPayout.open.sole.mercury_recipient_id).to eq(replacement_id)
   end
 
+  it "verifies a rejected ACH before releasing it without sending another approval request" do
+    allow(ENV).to receive(:[]).with(Payroll::MercuryUsdPayment::PRE_NETWORK_SWITCH).and_return("1")
+    approve_usd_revision
+    stub_ach_recipient
+    service = Payroll::MercuryUsdPayment.new(run)
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    rejected = mercury_request("paymentMethod" => "ach", "amount" => 5_000, "status" => "rejected", "memo" => payout.idempotency_key)
+    submitted = stub_mercury_write(mercury_json(rejected))
+    service.submit!(actor: owner, payout_id: payout.id)
+    readback = "#{mercury_base}/request-send-money/#{request_id}"
+    stub_request(:get, readback).to_return(mercury_json(rejected))
+
+    sign_in_through_ui(owner)
+    expect(page).to have_current_path("/dashboard", ignore_query: true, wait: 45)
+    visit "/payroll/#{run.id}"
+    button = find_button("Verify rejection and release", wait: 45)
+    page.scroll_to(button, align: :center)
+    button.click
+    expect(page).to have_text("This payout stays on hold.", wait: 45)
+    expect(page).to have_no_button("Match recipient")
+    expect(payout.reload.released_at).to be_nil
+
+    rejection = { "status" => "rejected", "reviewerUserId" => SecureRandom.uuid, "reviewedAt" => Time.current.utc.iso8601 }
+    stub_request(:get, readback).to_return(mercury_json(rejected.merge("reviews" => [rejection])))
+    transactions = stub_request(:get, "#{mercury_base}/account/#{account_id}/transactions").with(query: hash_including("requestId" => request_id))
+      .to_return(mercury_json({ "total" => 0, "transactions" => [] }))
+    click_button "Verify rejection and release"
+    expect(page).to have_field("Mercury recipient ID", with: "", wait: 45)
+    expect(payout.reload).to have_attributes(released_at: be_present, provider_request_id: request_id, payout_status: "rejected")
+    expect(submitted).to have_been_requested.once
+    expect(transactions).to have_been_requested.once
+  end
+
+  it "verifies an undispatched ACH without sending it and asks before resuming the original request" do
+    pilot = Payroll::MercuryUsdPayment::PRE_NETWORK_SWITCH
+    allow(ENV).to receive(:[]).with(pilot).and_return("1")
+    approve_usd_revision
+    stub_ach_recipient
+    service = Payroll::MercuryUsdPayment.new(run)
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    allow(service).to receive(:admit_wire!).and_raise(SignalException.new("TERM"))
+    expect { service.submit!(actor: owner, payout_id: payout.id) }.to raise_error(SignalException)
+    expect(payout.reload).to be_pre_network_dispatch
+    WebMock.reset_executed_requests!
+
+    post = stub_request(:post, "#{mercury_base}/account/#{account_id}/request-send-money").to_return do |posted|
+      expect(JSON.parse(posted.body)).to include("idempotencyKey" => payout.idempotency_key, "note" => payout.idempotency_key)
+      mercury_json(mercury_request("paymentMethod" => "ach", "amount" => 5_000))
+    end
+    sign_in_through_ui(owner)
+    expect(page).to have_current_path("/dashboard", ignore_query: true, wait: 45)
+    path = "/payroll/#{run.id}"
+    verify = "Verify undispatched"
+    resume = "Resume original request"
+
+    allow(ENV).to receive(:[]).with(pilot).and_return(nil)
+    visit path
+    expect(page).to have_text("Payout: held before sending", wait: 45)
+    expect(page).to have_css("[role='status']", text: "Verification is unavailable, so the payout stays on hold.")
+    expect(page).to have_no_text("Confirm the request in Mercury before starting another payout.")
+    expect(page).to have_no_button("Find matching Mercury request")
+    expect(page).to have_no_field("Mercury approval request ID")
+    expect(page).to have_no_button(verify)
+    expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+
+    allow(ENV).to receive(:[]).with(pilot).and_return("1")
+    visit path
+    find_button(verify, wait: 45).click
+    expect(page).to have_css("[role='status']", text: "Miru has no record of sending this request to Mercury.")
+    expect(page).to have_css("button:focus", text: resume)
+    expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+
+    visit path
+    expect(page).to have_button(verify, wait: 45)
+    expect(page).to have_no_button(resume)
+    click_button verify
+    confirmation = "Send the original USD 5,000.00 ACH request for #{worker.full_name} to the account ending 7890 for Mercury approval?"
+    dismiss_confirm(confirmation) { find_button(resume, wait: 45).click }
+    expect(post).not_to have_been_requested
+    expect(payout.reload).to be_pre_network_dispatch
+
+    accept_confirm(confirmation) { click_button resume }
+    expect(page).to have_button("Refresh Mercury status", wait: 45)
+    expect(page).to have_no_button(verify)
+    expect(page).to have_no_button(resume)
+    expect(page).to have_no_button("Send ACH for approval")
+    expect(payout.reload).to have_attributes(provider_request_id: request_id, dispatch_phase: PayrollMercuryUsdPayout::WIRE_PHASE)
+    expect(post).to have_been_requested.once
+  end
+
+  it "lets the owner release an undispatched ACH when recovery is disabled" do
+    pilot = Payroll::MercuryUsdPayment::PRE_NETWORK_SWITCH
+    allow(ENV).to receive(:[]).with(pilot).and_return("1")
+    approve_usd_revision
+    stub_ach_recipient
+    service = Payroll::MercuryUsdPayment.new(run)
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    allow(service).to receive(:admit_wire!).and_raise(SignalException.new("TERM"))
+    expect { service.submit!(actor: owner, payout_id: payout.id) }.to raise_error(SignalException)
+    expect(payout.reload).to be_pre_network_dispatch
+    original = payout.attributes.except("released_at", "updated_at")
+    allow(ENV).to receive(:[]).with(pilot).and_return(nil)
+    WebMock.reset_executed_requests!
+
+    sign_in_through_ui(owner)
+    expect(page).to have_current_path("/dashboard", ignore_query: true, wait: 45)
+    find_link("Payroll review", href: "/payroll", wait: 45).click
+    find_link(href: "/payroll/#{run.id}", wait: 45).click
+    expect(page).to have_current_path("/payroll/#{run.id}", ignore_query: true, wait: 45)
+    expect(page).to have_text("Payout: held before sending", wait: 45)
+    expect(page).to have_no_button("Verify undispatched")
+    find_button("Release unsent payout", wait: 45).click
+    expect(page).to have_field("Mercury recipient ID", with: "", wait: 45)
+    expect(page).to have_no_button("Release unsent payout")
+    expect(payout.reload.released_at).to be_present
+    expect(payout.attributes.except("released_at", "updated_at")).to eq(original)
+    expect(a_request(:any, %r{#{Regexp.escape(mercury_base)}})).not_to have_been_made
+  end
+
   it "holds an uncertain submission and lets the owner find the original Mercury request" do
     approve_usd_revision
     stub_ach_recipient
@@ -188,7 +307,7 @@ RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
 
     sign_in(owner)
     visit "/payroll/#{run.id}"
-    click_button "Send ACH for approval"
+    find_button("Send ACH for approval", wait: 45).click
 
     expect(page).to have_text("Outcome unknown. Reconcile before anything else")
     expect(page).to have_text("Confirm the request in Mercury before starting another payout.")
