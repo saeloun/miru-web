@@ -8,7 +8,7 @@ RSpec.describe "Organization compensation profitability", type: :request do
   let(:admin) { create(:user, confirmed_at: Time.current, current_workspace: company) }
   let(:person) { create(:user, current_workspace: company) }
   let!(:employment) { create(:employment, company:, user: person, joined_at: "2026-01-01", resigned_at: nil) }
-  let!(:admin_employment) { create(:employment, company:, user: admin, joined_at: Date.current, resigned_at: nil) }
+  let!(:admin_employment) { create(:employment, company:, user: admin, joined_at: company.resolved_time_zone.today, resigned_at: nil) }
   let(:path) { "/reports/compensation-profitability" }
 
   before do
@@ -58,6 +58,40 @@ RSpec.describe "Organization compensation profitability", type: :request do
     links = Nokogiri::HTML(response.body).css("a[href*='/salary-history']")
     expect(links.map { |link| link["href"].split("?").first }).to contain_exactly(
       salary_history_review_path(employment_id: employment.id), salary_history_review_path(employment_id: latest.id))
+  end
+
+  context "when the company's date is ahead of UTC" do
+    let(:company) { create(:india_company, plan_tier: "paid", compensation_proration: "calendar_days") }
+
+    around do |example|
+      Time.use_zone("UTC") do
+        travel_to(Time.utc(2026, 12, 6, 18, 29)) { example.run }
+      end
+    end
+
+    before { admin_employment.update!(joined_at: Date.new(2026, 12, 5)) }
+
+    it "keeps report access when an admin saves the company joining date in the employment editor" do
+      travel 2.minutes
+      generate
+
+      put api_v1_bulk_previous_employment_path(admin), params: {
+        employments: { current_employment: { joined_at: "07-12-2026" } }
+      }, headers: auth_headers(admin)
+      expect(response).to have_http_status(:ok)
+      expect(admin_employment.reload.joined_at).to eq(Date.new(2026, 12, 7))
+
+      generate
+    end
+
+    it "allows access through the local resignation date and denies it the next local day" do
+      admin_employment.update!(resigned_at: company.resolved_time_zone.today)
+      generate
+
+      travel 2.minutes
+      get "#{path}.json"
+      expect(response).to have_http_status(:forbidden)
+    end
   end
 
   it "encrypts snapshots, audits generation and downloads the same snapshot after data changes" do
@@ -188,13 +222,14 @@ RSpec.describe "Organization compensation profitability", type: :request do
     get payload.fetch("export_url")
     expect(response).not_to have_http_status(:ok)
     admin.add_role(:admin, company)
-    admin_employment.update!(joined_at: 2.days.ago.to_date, resigned_at: Date.yesterday)
+    today = company.resolved_time_zone.today
+    admin_employment.update!(joined_at: today - 2, resigned_at: today.yesterday)
     get "#{path}.json"
     expect(response).to have_http_status(:forbidden)
-    admin_employment.update_columns(resigned_at: nil, joined_at: Date.tomorrow)
+    admin_employment.update_columns(resigned_at: nil, joined_at: today.tomorrow)
     get "#{path}.json"
     expect(response).to have_http_status(:forbidden)
-    admin_employment.update!(joined_at: company.resolved_time_zone.today, discarded_at: Time.current)
+    admin_employment.update!(joined_at: today, discarded_at: Time.current)
     get payload.fetch("export_url")
     expect(response).not_to have_http_status(:ok)
     admin_employment.undiscard!
