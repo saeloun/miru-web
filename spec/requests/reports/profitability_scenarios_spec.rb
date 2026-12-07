@@ -15,7 +15,7 @@ RSpec.describe "Organization profitability planning", type: :request do
 
   before do
     admin.add_role(:admin, company)
-    create(:employment, company:, user: admin, joined_at: Date.current, resigned_at: nil)
+    create(:employment, company:, user: admin, joined_at: company.resolved_time_zone.today, resigned_at: nil)
     sign_in admin
   end
 
@@ -78,7 +78,7 @@ RSpec.describe "Organization profitability planning", type: :request do
     other = create(:company, plan_tier: "paid")
     admin.update!(current_workspace: other)
     admin.add_role(:owner, other)
-    create(:employment, company: other, user: admin, joined_at: Date.current, resigned_at: nil)
+    create(:employment, company: other, user: admin, joined_at: other.resolved_time_zone.today, resigned_at: nil)
     get "#{path}/#{plan.id}"
     expect(response).to have_http_status(:not_found)
     patch "#{path}/#{plan.id}", params: { profitability_scenario: { company_id: other.id, name: "Cross tenant", lock_version: 0, assumptions: } }
@@ -137,7 +137,7 @@ RSpec.describe "Organization profitability planning", type: :request do
     original_id = company.id
     other = create(:company, plan_tier: "paid")
     admin.add_role(:owner, other)
-    create(:employment, user: admin, company: other, joined_at: Date.current, resigned_at: nil)
+    create(:employment, user: admin, company: other, joined_at: other.resolved_time_zone.today, resigned_at: nil)
     admin.update!(current_workspace: other)
     [path, "#{path}/preview"].each do |url|
       post url, params: { profitability_scenario: { company_id: original_id, name: "Wrong workspace", assumptions: } }
@@ -185,7 +185,7 @@ RSpec.describe "Organization profitability planning", type: :request do
     plan = create_plan
     viewer = create(:user, confirmed_at: Time.current, current_workspace: company)
     viewer.add_role(:owner, company)
-    create(:employment, user: viewer, company:, joined_at: Date.current, resigned_at: nil)
+    create(:employment, user: viewer, company:, joined_at: company.resolved_time_zone.today, resigned_at: nil)
     admin.destroy!
     expect(ProfitabilityScenario.exists?(plan.id)).to be(true)
     expect(plan.reload.created_by).to be_nil

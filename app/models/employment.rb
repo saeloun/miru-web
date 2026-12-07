@@ -30,7 +30,11 @@ class Employment < ApplicationRecord
   validates :employee_id, uniqueness: { scope: :company_id }, unless: -> { employee_id.blank? }
   validate :employee_number_within_range, if: :will_save_change_to_employee_id?
   validates :resigned_at, comparison: { greater_than: :joined_at }, unless: -> { resigned_at.nil? }
-  validates :joined_at, comparison: { less_than_or_equal_to: -> { Date.current }, message: "date must be in past" },
+  validates :joined_at,
+    comparison: {
+      less_than_or_equal_to: ->(employment) { employment.company&.resolved_time_zone&.today || Date.current },
+      message: "date must be in past"
+    },
     on: :update, if: :will_save_change_to_joined_at?
   # Callbacks
   before_destroy :remove_user_invitations
