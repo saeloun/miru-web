@@ -9,7 +9,7 @@ module Payroll
 
     def submit!(actor:, payout_id:, preparation_reference:, expected_digest:)
       command = { actor:, payout_id:, preparation_reference:, expected_digest: }
-      dispatch = @evidence.with_approved_preparation(**command) do |preparation, original, source|
+      dispatch = @evidence.with_approved_preparation(**command) do |preparation:, original:, source:, **|
         claim = PayrollRazorpayReplacementDispatch.find_by(preparation:) || begin
           ensure_test_write!(source)
           verify_eligibility!(preparation, original)
@@ -93,7 +93,7 @@ module Payroll
       end
 
       def admit_wire!(claim, command, claimed_source)
-        @evidence.with_approved_preparation(**command) do |preparation, original, source, approval|
+        @evidence.with_approved_preparation(**command) do |preparation:, original:, source:, approval:|
           next unless claim.reload.wire_admission_pending?
           next unless verified_dispatch_payload(claim, preparation, original, source, claimed_source)
 
@@ -114,7 +114,7 @@ module Payroll
 
       def transmit!(admission, claim, command, admitted_source)
         wire_started = false
-        @evidence.with_approved_preparation(**command) do |preparation, original, source, approval|
+        @evidence.with_approved_preparation(**command) do |preparation:, original:, source:, approval:|
           next unless admission.approval_id == approval.id
           next unless claim.reload.status == "submission_unknown" && claim.provider_payout_id.nil?
 

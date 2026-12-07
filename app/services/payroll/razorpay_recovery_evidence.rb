@@ -125,7 +125,7 @@ class Payroll::RazorpayRecoveryEvidence
       employment = payout.employment
       employment.with_lock do
         source = verify_replacement_bank_context!(payout, employment)
-        yield preparation, payout, source, approval
+        yield preparation:, original: payout, source:, approval:
       end
     end
   end
