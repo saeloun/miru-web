@@ -128,9 +128,6 @@ module Payroll
           settle_if_complete!(handoff)
           next
         end
-        if PayrollRazorpayReplacementCreditEvidence.exists?(company_id: @run.company_id, reference_digest: values[:reference_digest])
-          conflict!("Credit reference conflicts with the recorded transfer")
-        end
         blocked!("delivery_not_confirmed") unless !handoff.released_at && attempt&.state == "sent"
         handoff.payroll_india_credits.create!(**values, company_id: @run.company_id, actor:)
         handoff.update!(credited_minor: handoff.payroll_india_credits.sum(:amount_minor))

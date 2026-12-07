@@ -196,9 +196,14 @@ module Payroll
         return ["india_handoff_activity"] if PayrollIndiaHandoff.active.exists?(payroll_run: @run, employment:)
 
         retained_revisions = open_payouts.reservation_activity.where(employment:).select(:payroll_revision_id)
+        blockers = []
         stale_reservations = PayrollExpenseReservation.active.where(company_id: @run.company_id, payroll_run: @run, employment:)
           .where.not(payroll_revision_id: @run.current_revision.id).where.not(payroll_revision_id: retained_revisions)
-        stale_reservations.exists? ? ["reimbursement_reservation_revision_changed"] : []
+        blockers << "reimbursement_reservation_revision_changed" if stale_reservations.exists?
+        stale_pto = PayrollPtoRecovery.heads.where(company_id: @run.company_id, payroll_run: @run, employment:, kind: "reserved")
+          .where.not(payroll_revision_id: @run.current_revision.id).where.not(payroll_revision_id: retained_revisions)
+        blockers << "pto_reservation_revision_changed" if stale_pto.exists?
+        blockers
       end
 
       def create_payout!(actor, employment, prepared, source)
@@ -213,7 +218,7 @@ module Payroll
 
       def release_stale!(payout, prepared, source)
         retryable = payout.retryable?
-        held = payout.sent? && !retryable
+        held = payout.sent? && !retryable && !payout.pre_network_dispatch?
         require_source!(payout, source) if held
         current = payout.bank_details_digest == prepared.dig(:report, "bank_digest") &&
           payout.payroll_revision_id == @run.current_revision.id && payout.source_matches?(source)
@@ -329,7 +334,7 @@ module Payroll
       def handle_dispatch_blocker!(payout, blocker)
         not_sent = blocker == PayrollRazorpayPayout::NOT_SENT_FAILURE
         auth_declined = blocker == "razorpay_payout_authentication_declined"
-        pre_send_gate = blocker.in?(%w[razorpayx_not_configured razorpay_payout_source_changed razorpay_writes_disabled submission_outcome_unknown])
+        pre_send_gate = blocker.in?(%w[razorpayx_not_configured razorpay_payout_source_changed razorpay_writes_disabled])
         if payout.original_dispatch_phase && !not_sent && !auth_declined
           clear_unapplied_claim!(payout, failure_code: PayrollRazorpayPayout::NOT_SENT_FAILURE) if pre_send_gate
           blocked!(blocker)
