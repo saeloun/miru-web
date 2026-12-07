@@ -301,6 +301,15 @@ RSpec.describe "Mercury spouse split payments" do
       expect(reservation.reload.settled_at).to be_nil
       expect(claim.reload).to have_attributes(status: "approved", paid_at: nil)
 
+      expect do
+        service.record_credit!(**credits.last.merge(reference: credits.first.fetch(:reference)))
+      end.to raise_error(Payroll::Workflow::Conflict)
+      expect(legs.last.reload).to have_attributes(credit_state: "none", credited_minor: 0)
+      expect(legs.last.payroll_payment_events.where(kind: "credit_recorded")).to be_empty
+      expect(group.reload.fully_credited_at).to be_nil
+      expect(reservation.reload.settled_at).to be_nil
+      expect(claim.reload).to have_attributes(status: "approved", paid_at: nil)
+
       service.record_credit!(**credits.last)
       expect(claim.reload).to have_attributes(status: "paid", amount: 5_000, currency: "INR", user_id: worker.id)
       expect(reservation.reload).to have_attributes(amount_minor: 500_000, released_at: nil)

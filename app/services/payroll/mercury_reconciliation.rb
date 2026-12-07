@@ -117,14 +117,14 @@ module Payroll
       date = credit_date(credited_on)
       raise MercuryPayment::Blocked.new("credit_reference_invalid") unless reference.is_a?(String) && reference.match?(REFERENCE_FORMAT)
 
-      instruction.with_lock do
-        next if duplicate_credit?(instruction, minor, date, reference)
-        raise MercuryPayment::Blocked.new("credit_not_recordable") unless instruction.credit_recordable?
+      instruction.payroll_payment_group.with_lock do
+        instruction.with_lock do
+          next if duplicate_credit?(instruction, minor, date, reference)
+          raise MercuryPayment::Blocked.new("credit_not_recordable") unless instruction.credit_recordable?
 
-        total = instruction.credited_minor + minor
-        instruction.update!(credited_minor: total, credit_state: total >= instruction.entitlement_minor ? "credited" : "partial")
-        instruction.payroll_payment_events.create!(kind: "credit_recorded", actor:, data: { "amount_minor" => minor,
-          "currency" => instruction.entitlement_currency, "credited_on" => date.iso8601, "reference" => reference })
+          ensure_credit_reference_available!(instruction, reference)
+          apply_credit!(instruction, actor:, minor:, date:, reference:)
+        end
       end
       sync_group(instruction, actor)
       instruction
@@ -464,6 +464,21 @@ module Payroll
         end
 
         credits.any?
+      end
+
+      def ensure_credit_reference_available!(instruction, reference)
+        sibling_ids = instruction.payroll_payment_group.payroll_payment_instructions.where.not(id: instruction.id).select(:id)
+        matching_credits = PayrollPaymentEvent.where(payroll_payment_instruction_id: sibling_ids, kind: "credit_recorded")
+        if matching_credits.exists?(["data->>'reference' = ?", reference])
+          raise Workflow::Conflict, "This bank credit reference is already recorded on another transfer"
+        end
+      end
+
+      def apply_credit!(instruction, actor:, minor:, date:, reference:)
+        total = instruction.credited_minor + minor
+        instruction.update!(credited_minor: total, credit_state: total >= instruction.entitlement_minor ? "credited" : "partial")
+        instruction.payroll_payment_events.create!(kind: "credit_recorded", actor:, data: { "amount_minor" => minor,
+          "currency" => instruction.entitlement_currency, "credited_on" => date.iso8601, "reference" => reference })
       end
   end
 end
