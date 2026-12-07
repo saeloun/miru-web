@@ -9,6 +9,7 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
   AGREEMENT_SOURCE_KEYS = %w[company_id agreement_id lock_version].freeze
   AGREEMENT_SOURCE_KEY_PREFIX = "agreement-source-"
   UPDATE_KEYS = %w[company_id lock_version title recipients fields].freeze
+  SOURCES_KEYS = %w[company_id lock_version source_mode].freeze
 
   before_action do
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -214,10 +215,10 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
 
     def mutate(replace: false)
       record = find_request
-      attributes = payload(replace ? %w[company_id lock_version] : UPDATE_KEYS)
+      attributes = payload(replace ? SOURCES_KEYS : UPDATE_KEYS)
       return unless current_agreement_workspace?(attributes)
 
-      upload = Signatures::Upload.new(params[:files]) if replace
+      upload, supplements = replace ? source_update(attributes) : [nil, false]
       operation = lambda do
         current_user.with_lock do
           record.with_lock do
@@ -226,12 +227,27 @@ class Api::V1::SignatureRequestsController < Api::V1::ApplicationController
             unless version.is_a?(Integer) && version >= 0 && version == record.lock_version
               raise ActiveRecord::StaleObjectError.new(record, "update")
             end
-            record.revise!(actor: current_user, attributes:, upload:)
+            record.revise!(actor: current_user, attributes:, upload:, supplements:)
           end
         end
       end
       upload ? upload.with_cleanup(&operation) : operation.call
       render json: { signature_request: details(record, record.current_revision) }
+    end
+
+    def source_update(attributes)
+      return [Signatures::Upload.new(params[:files]), false] unless attributes.key?(:source_mode)
+
+      case attributes.delete(:source_mode)
+      when "supplements"
+        [Signatures::Upload.new(params[:files]), true]
+      when "remove_supplements"
+        raise ActionController::BadRequest if params.key?(:files)
+
+        [nil, true]
+      else
+        raise ActionController::BadRequest
+      end
     end
 
     def payload(allowed)
