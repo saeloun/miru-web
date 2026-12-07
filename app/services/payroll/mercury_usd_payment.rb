@@ -140,8 +140,7 @@ module Payroll
         client = verified_connection!(payout).client
         candidate = discover_request!(client, payout) if discover
         request_id = candidate.request_id if candidate
-        request = parse_approval_request(client.send_money_request(request_id), payout)
-        blocked!("request_mismatch") unless request.request_id == request_id
+        request = read_recovery_request!(client, payout, request_id)
         bind_recovered_request!(payout, request, actor)
       end
       payout
@@ -519,6 +518,11 @@ module Payroll
           payout.update!(submitted_by: nil, submitted_at: nil) if payout.dispatch_phase.nil? && payout.submission_unconfirmed?
         end
         blocked!("mercury_writes_disabled")
+      rescue PayrollProviders::MercuryClient::Rejected
+        payout.with_lock do
+          payout.update!(submitted_by: nil, submitted_at: nil) if payout.dispatch_phase.nil? && payout.submission_unconfirmed?
+        end
+        blocked!("mercury_rejected")
       rescue PayrollProviders::Error
         raise Workflow::Conflict, "The ACH submission is on hold. Confirm the request in Mercury before starting another payout."
       rescue ActiveRecord::RecordNotUnique
@@ -561,9 +565,7 @@ module Payroll
         MAX_RECOVERY_REQUEST_PAGES.times do
           value = client.send_money_requests(account_id: payout.source_account_id, start_after: cursors.last)
           requests, cursor = recovery_page(payout, value)
-          page_matches = requests.select { |request| recovery_matches?(request, payout) }
-          retain_recovered_approval!(payout, page_matches)
-          matches.concat(page_matches)
+          matches.concat(requests.select { |request| recovery_matches?(request, payout) })
           unless cursor
             blocked!("mercury_recovery_no_unique_match") unless matches.one?
             return matches.first
@@ -575,27 +577,35 @@ module Payroll
       end
 
       def recovery_page(payout, value)
-        Contract.send_money_requests(value, observe_reviews: payout.environment == "sandbox")
-      rescue PayrollProviders::MercuryClient::Malformed
         entries = value["requests"] if value.is_a?(Hash)
-        if entries.is_a?(Array)
-          matches = entries.filter_map do |entry|
-            request = parse_approval_request(entry, payout)
-            request if recovery_matches?(request, payout)
-          rescue PayrollProviders::MercuryClient::Malformed
-            nil
-          end
-          retain_recovered_approval!(payout, matches)
-        end
-        raise
+        retain_recovered_approval!(payout, entries) if entries.is_a?(Array)
+        Contract.send_money_requests(value, observe_reviews: payout.environment == "sandbox")
       end
 
-      def retain_recovered_approval!(payout, requests)
-        return unless requests.any? { |request| request.status == "approved" || request.approval_observed }
+      def read_recovery_request!(client, payout, request_id)
+        response = client.send_money_request(request_id)
+        retain_recovered_approval!(payout, [response], request_id:)
+        request = parse_approval_request(response, payout)
+        blocked!("request_mismatch") unless request.request_id == request_id
+        request
+      end
+
+      def retain_recovered_approval!(payout, responses, request_id: nil)
+        return unless responses.any? { |response| observed_recovery_approval?(payout, response, request_id) }
 
         payout.with_lock do
           payout.update!(failure_reason: "previous_approval_observed") if reconcilable?(payout) && payout.failure_reason.nil?
         end
+      end
+
+      def observed_recovery_approval?(payout, response, request_id)
+        return false unless response.is_a?(Hash) && response["memo"] == payout.idempotency_key
+        return false if request_id && response["requestId"] != request_id
+
+        observation = parse_approval_request(response.except("scheduledSendDate", "numberOfApproversRequired", "requesterMayApprove"), payout)
+        recovery_matches?(observation, payout) && (observation.status == "approved" || observation.approval_observed)
+      rescue PayrollProviders::MercuryClient::Malformed
+        false
       end
 
       def bind_recovered_request!(payout, request, actor)

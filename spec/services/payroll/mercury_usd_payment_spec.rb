@@ -577,8 +577,8 @@ RSpec.describe Payroll::MercuryUsdPayment do
       expect(post).to have_been_requested.once
     end
 
-    [:detail_error, :malformed_entry, :missing_page].each do |failure|
-      it "keeps a rejected request held when approved discovery encountered #{failure}" do
+    [:detail_error, :malformed_entry, :missing_page, :malformed_approved_entry, :malformed_approved_detail].each do |failure|
+      it "keeps a rejected request held after observing approval with #{failure}" do
         approve_usd_revision
         stub_ach_recipient
         linked = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
@@ -586,16 +586,22 @@ RSpec.describe Payroll::MercuryUsdPayment do
         expect { service.submit!(actor: owner, payout_id: linked.id) }.to raise_error(Payroll::Workflow::Conflict)
         rejected = rejected_request(linked)
         approved = rejected.except("reviews").merge("status" => "approved")
+        malformed_approved = approved.merge("requesterMayApprove" => "true")
         page = { "requests" => [approved], "page" => { "nextPage" => nil } }
         page.fetch("requests").unshift({}) if failure == :malformed_entry
+        page["requests"] = [malformed_approved] if failure == :malformed_approved_entry
         page.delete("page") if failure == :missing_page
         stub_request(:get, "#{mercury_base}/request-send-money").with(query: hash_including("accountId" => account_id))
           .to_return(mercury_json(page))
         responses = [mercury_json(rejected)]
         responses.unshift({ status: 503 }) if failure == :detail_error
+        responses.unshift(mercury_json(malformed_approved)) if failure == :malformed_approved_detail
         stub_request(:get, request_url).to_return(*responses)
-        expect { service.reconcile!(actor: owner, payout_id: linked.id, request_id: nil, discover: true) }
+        discover = failure != :malformed_approved_detail
+        expect { service.reconcile!(actor: owner, payout_id: linked.id, request_id: discover ? nil : request_id, discover:) }
           .to raise_error(Payroll::MercuryPayment::Blocked, /provider_status_unavailable/)
+        expect(linked.reload).to have_attributes(provider_request_id: nil, payout_status: "unsent",
+          failure_reason: "previous_approval_observed", released_at: nil)
         service.reconcile!(actor: owner, payout_id: linked.id, request_id:)
 
         allow(ENV).to receive(:[]).with(described_class::PRE_NETWORK_SWITCH).and_return("1")
@@ -1365,5 +1371,26 @@ RSpec.describe Payroll::MercuryUsdPayment do
 
     expect { PayrollMercuryUsdPayout.transaction(requires_new: true) { duplicate.save! } }
       .to raise_error(ActiveRecord::RecordNotUnique, /index_mercury_usd_payouts_on_unique_request/)
+  end
+
+  it "clears submission intent after a definitive Mercury 4xx rejection so the owner can retry" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    stub_mercury_write({ status: 422, body: { error: "invalid recipient" }.to_json })
+
+    expect { service.submit!(actor: owner, payout_id: payout.id) }
+      .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["mercury_rejected"]) }
+    expect(payout.reload).to have_attributes(
+      submitted_by_id: nil,
+      submitted_at: nil,
+      provider_request_id: nil,
+      payout_status: "unsent",
+      released_at: nil
+    )
+
+    stub_mercury_write(mercury_json(mercury_request("paymentMethod" => "ach", "amount" => 5_000)))
+    submitted = service.submit!(actor: owner, payout_id: payout.id)
+    expect(submitted).to have_attributes(provider_request_id: request_id, payout_status: "pending_approval")
   end
 end
