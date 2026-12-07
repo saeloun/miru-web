@@ -4011,6 +4011,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_082000) do
       IF TG_OP <> 'INSERT' THEN
         RAISE EXCEPTION 'Razorpay bank returns are immutable';
       END IF;
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay bank returns in a read committed transaction';
+      END IF;
       SELECT payout.amount_minor INTO principal
       FROM public.payroll_razorpay_payouts payout
       JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
