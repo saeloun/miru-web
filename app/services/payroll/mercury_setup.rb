@@ -89,7 +89,8 @@ module Payroll
             failure_reason IS DISTINCT FROM 'provider_request_conflict' AND NOT pto_reconciliation_required
             AND provider_request_id <> '' AND provider_transaction_id <> ''
             AND payout_status = transaction_status
-            AND (transaction_status IN ('cancelled', 'failed', 'reversed') OR (transaction_status = 'sent' AND settled_at IS NOT NULL))
+            AND (transaction_status IN ('cancelled', 'failed', 'reversed')
+              OR (environment = 'sandbox' AND transaction_status = 'sent' AND settled_at IS NOT NULL))
           ) IS NOT TRUE
         SQL
         raise Workflow::Conflict, "Resolve the ACH payout before changing the Mercury environment or source account." if source_required

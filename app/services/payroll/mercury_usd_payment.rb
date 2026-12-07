@@ -119,17 +119,7 @@ module Payroll
         ensure_rejected_release_candidate!(payout.reload)
         observed = payout.attributes
         hold_reason = rejection_release_hold(payout, verified_connection!(payout).client)
-        @run.with_lock do
-          payout.lock!
-          authorize_owner!(actor)
-          blocked!("mercury_rejection_unverified") unless payout.attributes == observed
-          ensure_rejected_release_candidate!(payout)
-          if hold_reason
-            payout.update!(failure_reason: hold_reason)
-          else
-            payout.update!(released_at: Time.current)
-          end
-        end
+        apply_rejected_release!(payout, actor:, observed:, hold_reason:)
         blocked!("mercury_rejection_unverified") if hold_reason
       end
       payout
@@ -480,6 +470,20 @@ module Payroll
         entries, total = Contract.transactions(value)
         blocked!("mercury_rejection_unverified") unless total.zero? && entries.empty?
         nil
+      end
+
+      def apply_rejected_release!(payout, actor:, observed:, hold_reason:)
+        @run.with_lock do
+          payout.lock!
+          authorize_owner!(actor)
+          blocked!("mercury_rejection_unverified") unless payout.attributes == observed
+          ensure_rejected_release_candidate!(payout)
+          if hold_reason
+            payout.update!(failure_reason: hold_reason)
+          else
+            payout.update!(released_at: Time.current)
+          end
+        end
       end
 
       def same_verified_connection?(source, current)
