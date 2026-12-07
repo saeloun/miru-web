@@ -10,7 +10,7 @@ module Payroll
     Contract = PayrollProviders::MercuryContract
     LIVE_WRITES_SWITCH = "MIRU_PAYROLL_MERCURY_USD_LIVE_WRITES"
     PRE_NETWORK_SWITCH = "MIRU_PAYROLL_MERCURY_USD_PRE_NETWORK_SANDBOX"
-    RECONCILABLE_REQUEST_STATUSES = %w[pendingApproval approved].freeze
+    RECONCILABLE_REQUEST_STATUSES = %w[pendingApproval approved rejected].freeze
     MAX_RECOVERY_REQUEST_PAGES = 10
     RECOVERY_MARKER = /\A#{PayrollMercuryUsdPayout::RECOVERY_KEY_PATTERN}\z/
     REJECTION_HOLD_REASONS = %w[previous_approval_observed prior_transaction_observed].freeze
@@ -142,7 +142,7 @@ module Payroll
         request_id = candidate.request_id if candidate
         request = parse_approval_request(client.send_money_request(request_id), payout)
         blocked!("request_mismatch") unless request.request_id == request_id
-        bind_recovered_request!(payout, request, actor, prior_approval: candidate&.approval_observed)
+        bind_recovered_request!(payout, request, actor)
       end
       payout
     rescue PayrollProviders::Error
@@ -560,8 +560,10 @@ module Payroll
         cursors = []
         MAX_RECOVERY_REQUEST_PAGES.times do
           value = client.send_money_requests(account_id: payout.source_account_id, start_after: cursors.last)
-          requests, cursor = Contract.send_money_requests(value, observe_reviews: payout.environment == "sandbox")
-          matches.concat(requests.select { |request| recovery_matches?(request, payout) })
+          requests, cursor = recovery_page(payout, value)
+          page_matches = requests.select { |request| recovery_matches?(request, payout) }
+          retain_recovered_approval!(payout, page_matches)
+          matches.concat(page_matches)
           unless cursor
             blocked!("mercury_recovery_no_unique_match") unless matches.one?
             return matches.first
@@ -572,7 +574,31 @@ module Payroll
         blocked!("mercury_recovery_incomplete")
       end
 
-      def bind_recovered_request!(payout, request, actor, prior_approval:)
+      def recovery_page(payout, value)
+        Contract.send_money_requests(value, observe_reviews: payout.environment == "sandbox")
+      rescue PayrollProviders::MercuryClient::Malformed
+        entries = value["requests"] if value.is_a?(Hash)
+        if entries.is_a?(Array)
+          matches = entries.filter_map do |entry|
+            request = parse_approval_request(entry, payout)
+            request if recovery_matches?(request, payout)
+          rescue PayrollProviders::MercuryClient::Malformed
+            nil
+          end
+          retain_recovered_approval!(payout, matches)
+        end
+        raise
+      end
+
+      def retain_recovered_approval!(payout, requests)
+        return unless requests.any? { |request| request.status == "approved" || request.approval_observed }
+
+        payout.with_lock do
+          payout.update!(failure_reason: "previous_approval_observed") if reconcilable?(payout) && payout.failure_reason.nil?
+        end
+      end
+
+      def bind_recovered_request!(payout, request, actor)
         @run.with_lock do
           payout.lock!
           authorize_owner!(actor)
@@ -582,7 +608,7 @@ module Payroll
           blocked!("mercury_recovery_unavailable") unless reconcilable?(payout)
           blocked!("mercury_recovery_terminal") unless request.status.in?(RECONCILABLE_REQUEST_STATUSES)
           verified_connection!(payout)
-          record_accepted_request!(payout, request, prior_approval:)
+          record_accepted_request!(payout, request)
         end
       end
 
@@ -591,8 +617,9 @@ module Payroll
           request.memo == payout.idempotency_key && request_matches?(request, payout)
       end
 
-      def record_accepted_request!(payout, request, prior_approval: false)
-        reason = "previous_approval_observed" if request.approval_observed || prior_approval
+      def record_accepted_request!(payout, request)
+        reason = payout.failure_reason.presence_in(REJECTION_HOLD_REASONS)
+        reason ||= "previous_approval_observed" if request.approval_observed
         phase = payout.dispatch_phase
         phase = PayrollMercuryUsdPayout::WIRE_PHASE if phase == PayrollMercuryUsdPayout::PRE_NETWORK_PHASE
         payout.update!(provider_request_id: request.request_id, request_status: request.status,
