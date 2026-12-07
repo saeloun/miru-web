@@ -127,6 +127,8 @@ RSpec.describe Employment, type: :model do
   end
 
   describe "validate comparisons" do
+    let(:company_today) { company.resolved_time_zone.today }
+
     it "joining date should not be after than resigned_at date" do
       expect(employment.joined_at).to be <= employment.resigned_at
     end
@@ -134,7 +136,8 @@ RSpec.describe Employment, type: :model do
     context "when joined_at is in the future" do
       it "is not valid and returns an error message" do
         employment.assign_attributes(
-          joined_at: Date.tomorrow,
+          joined_at: company_today.next_day,
+          resigned_at: nil,
           designation: "Developer",
           employment_type: "Full-time",
           employee_id: "EMP001"
@@ -147,8 +150,8 @@ RSpec.describe Employment, type: :model do
     context "when updating and joined_at is today" do
       it "is valid" do
         employment.assign_attributes(
-          joined_at: Date.current,
-          resigned_at: Date.tomorrow,
+          joined_at: company_today,
+          resigned_at: company_today.next_day,
           designation: "Developer",
           employment_type: "Full-time",
           employee_id: "EMP001"
@@ -161,8 +164,8 @@ RSpec.describe Employment, type: :model do
     context "when updating and joined_at is in the past" do
       it "is valid" do
         employment.assign_attributes(
-          joined_at: Date.yesterday,
-          resigned_at: Date.current,
+          joined_at: company_today.prev_day,
+          resigned_at: company_today,
           designation: "Developer",
           employment_type: "Full-time",
           employee_id: "EMP001"

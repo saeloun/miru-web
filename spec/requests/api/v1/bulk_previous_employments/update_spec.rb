@@ -104,6 +104,27 @@ RSpec.describe "Api::V1::BulkPreviousEmployments#update", type: :request do
         headers: auth_headers(user)
       expect(response).to have_http_status(:ok)
     end
+
+    it "uses the company day when validating the joining date from the employment editor" do
+      company.update!(timezone: "Asia/Kolkata", date_format: "DD-MM-YYYY")
+      current = target_user.employments.kept.find_by!(company:)
+      current.update!(resigned_at: nil)
+
+      Time.use_zone("UTC") do
+        travel_to(Time.utc(2026, 12, 6, 18, 31)) do
+          payload = { employments: { current_employment: { joined_at: "07-12-2026" } } }
+          put api_v1_bulk_previous_employment_path(target_user), params: payload, headers: auth_headers(user)
+          expect(response).to have_http_status(:ok)
+          expect(current.reload.joined_at).to eq(Date.new(2026, 12, 7))
+
+          payload[:employments][:current_employment][:joined_at] = "08-12-2026"
+          put api_v1_bulk_previous_employment_path(target_user), params: payload, headers: auth_headers(user)
+          expect(response).to have_http_status(422)
+          expect(json_response["error_details"]).to eq("model" => "Employment", "attribute" => "joined_at")
+          expect(current.reload.joined_at).to eq(Date.new(2026, 12, 7))
+        end
+      end
+    end
   end
 
   context "when user is an employee updating own data" do

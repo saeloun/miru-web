@@ -134,7 +134,7 @@ RSpec.describe "Api::V1::Employments#update", type: :request do
         :patch, api_v1_employment_path(user), params: {
           employment: {
             designation: "Current designation", employment_type: "Consultant", employee_id: "SA123",
-            joined_at: Date.current
+            joined_at: company.resolved_time_zone.today
           }
         }, headers: auth_headers(user))
     end

@@ -194,7 +194,7 @@ RSpec.describe "Organization compensation profitability", type: :request do
     admin_employment.update_columns(resigned_at: nil, joined_at: Date.tomorrow)
     get "#{path}.json"
     expect(response).to have_http_status(:forbidden)
-    admin_employment.update!(joined_at: Date.current, discarded_at: Time.current)
+    admin_employment.update!(joined_at: company.resolved_time_zone.today, discarded_at: Time.current)
     get payload.fetch("export_url")
     expect(response).not_to have_http_status(:ok)
     admin_employment.undiscard!
