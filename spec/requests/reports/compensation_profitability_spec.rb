@@ -8,7 +8,7 @@ RSpec.describe "Organization compensation profitability", type: :request do
   let(:admin) { create(:user, confirmed_at: Time.current, current_workspace: company) }
   let(:person) { create(:user, current_workspace: company) }
   let!(:employment) { create(:employment, company:, user: person, joined_at: "2026-01-01", resigned_at: nil) }
-  let!(:admin_employment) { create(:employment, company:, user: admin, joined_at: Date.current, resigned_at: nil) }
+  let!(:admin_employment) { create(:employment, company:, user: admin, joined_at: company.resolved_time_zone.today, resigned_at: nil) }
   let(:path) { "/reports/compensation-profitability" }
 
   before do
