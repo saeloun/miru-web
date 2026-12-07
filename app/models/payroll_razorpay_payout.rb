@@ -99,7 +99,8 @@ class PayrollRazorpayPayout < ApplicationRecord
 
   def original_dispatch_ready?
     pre_network_dispatch? || (original_dispatch_phase == "network_possible_v1" &&
-      failure_code == NOT_SENT_FAILURE && submission_unknown? && razorpay_payout_id.nil?)
+      failure_code.in?([NOT_SENT_FAILURE, "razorpay_payout_authentication_declined"]) &&
+      submission_unknown? && razorpay_payout_id.nil?)
   end
 
   def provider_transition_allowed?(next_status)
@@ -107,7 +108,7 @@ class PayrollRazorpayPayout < ApplicationRecord
     return false unless PAYOUT_STATUSES.include?(next_status) && !next_status.in?(["unsent", payout_status])
     return false if payout_status.in?(%w[cancelled rejected reversed])
     return next_status == "reversed" if payout_status.in?(%w[failed processed])
-    return false if next_status == "rejected" && (payout_status == "processing" || transfer_evidence?)
+    return false if next_status.in?(%w[cancelled rejected]) && (payout_status == "processing" || transfer_evidence?)
 
     current_rank = ACTIVE_STATUS_RANK[payout_status]
     next_rank = ACTIVE_STATUS_RANK[next_status]

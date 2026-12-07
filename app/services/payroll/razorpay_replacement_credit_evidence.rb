@@ -189,6 +189,8 @@ class Payroll::RazorpayReplacementCreditEvidence
 
     def validate_distinct_evidence!(review, values, descriptor)
       digest = values.fetch(:reference_digest)
+      lock_id = Digest::SHA256.digest("payroll:india-credit-reference:#{@run.company_id}:#{digest}").unpack1("q>")
+      PayrollRazorpayReplacementCreditEvidence.connection.execute("SELECT pg_advisory_xact_lock(#{lock_id})")
       if PayrollIndiaCredit.exists?(company_id: @run.company_id, reference_digest: digest) ||
           PayrollRazorpayBankReturn.exists?(company_id: @run.company_id, reference_digest: digest) ||
           review.details.fetch("statements").any? { |statement| statement.dig("file", "sha256") == descriptor.fetch("sha256") }

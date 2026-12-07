@@ -43,7 +43,7 @@ class Payroll::RazorpayRecoveryEvidence
     payout = find_payout(payout_id)
     document = documents.where(payroll_razorpay_payout: payout).find(document_id)
     bytes, type = Payroll::BillingEvidence.read_file!(document.blob, document.details.fetch("file"))
-    authorize!(actor)
+    User.uncached { authorize!(actor) }
     [bytes, type]
   end
 
@@ -459,6 +459,9 @@ class Payroll::RazorpayRecoveryEvidence
       end
       if returned_on < payout.submitted_at.in_time_zone(@run.company.resolved_time_zone).to_date
         raise Payroll::ConsultantReview::InvalidInput, "The bank return date must be on or after the original submission"
+      end
+      if payout.bank_credit&.credited_on && returned_on < payout.bank_credit.credited_on
+        raise Payroll::ConsultantReview::InvalidInput, "The bank return date must be on or after the original confirmed credit"
       end
     end
 

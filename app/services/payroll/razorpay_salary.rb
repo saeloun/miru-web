@@ -328,9 +328,14 @@ module Payroll
 
       def handle_dispatch_blocker!(payout, blocker)
         not_sent = blocker == PayrollRazorpayPayout::NOT_SENT_FAILURE
-        blocked!(blocker) if payout.original_dispatch_phase && !not_sent
+        auth_declined = blocker == "razorpay_payout_authentication_declined"
+        pre_send_gate = blocker.in?(%w[razorpayx_not_configured razorpay_payout_source_changed razorpay_writes_disabled submission_outcome_unknown])
+        if payout.original_dispatch_phase && !not_sent && !auth_declined
+          clear_unapplied_claim!(payout, failure_code: PayrollRazorpayPayout::NOT_SENT_FAILURE) if pre_send_gate
+          blocked!(blocker)
+        end
 
-        failure_code = blocker if not_sent || blocker == "razorpay_payout_authentication_declined"
+        failure_code = blocker if not_sent || auth_declined
         cleared = clear_unapplied_claim!(payout, failure_code:)
         blocked!(blocker) if cleared && !not_sent
         payout
