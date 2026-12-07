@@ -435,12 +435,13 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
           expect(page).to have_button("Check account", disabled: true)
           expect(page).to have_button("Pay with RazorpayX", disabled: true)
         end
-        page.scroll_to(find_button("Approve as owner and reserve claims"), align: :center)
-        find_button("Approve as owner and reserve claims", exact: true, disabled: false, obscured: false).click
+        approve_button = find_button("Approve as owner and reserve claims", exact: true, disabled: false, wait: 60)
+        approve_button.execute_script("this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })")
+        find_button("Approve as owner and reserve claims", exact: true, disabled: false, obscured: false, wait: 60).click
         expect(page).to have_text("Owner approved", wait: 60)
         within(find(razorpay_panel, wait: 60)) do
           control = find_button("Check account", exact: true, disabled: false, wait: 60)
-          page.scroll_to(control, align: :center)
+          control.execute_script("this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })")
           find_button("Check account", exact: true, disabled: false, obscured: false, wait: 60).click
           validation_statuses = -> { razorpay_post_requests("validate_account").map { |exchange| exchange.response&.status || :pending } }
           expect(page).to have_text("active · unsent"), -> {
