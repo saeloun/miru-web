@@ -377,12 +377,12 @@ RSpec.describe Payroll::MercuryReconciliation do
       expect(resolved.payroll_payment_group.reload.fully_credited_at).to be_present
     end
 
-    it "normalizes a credit reference and deduplicates a repeated entry" do
+    it "preserves the original reference and deduplicates with a normalized comparison" do
       expect(blocked_codes { credit(reference: "   ") }).to eq(["credit_reference_invalid"])
       credit(amount: "1000.00", reference: " utr 123 ")
       expect(credit(amount: "1000.00").credited_minor).to eq(100_000)
       event = leg.payroll_payment_events.where(kind: "credit_recorded").sole
-      expect(event.data.fetch("reference")).to eq("UTR123")
+      expect(event.data.fetch("reference")).to eq(" utr 123 ")
     end
 
     it "recovers group settlement when an identical credit is replayed" do

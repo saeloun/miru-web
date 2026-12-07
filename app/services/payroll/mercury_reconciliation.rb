@@ -116,14 +116,14 @@ module Payroll
       instruction = find_instruction(instruction_id)
       minor = credit_minor(amount)
       date = credit_date(credited_on)
-      reference = credit_reference(reference)
+      reference_key = credit_reference_key(reference)
 
       instruction.payroll_payment_group.with_lock do
         instruction.with_lock do
-          recorded = duplicate_credit?(instruction, minor, date, reference)
+          recorded = duplicate_credit?(instruction, minor, date, reference_key)
           raise MercuryPayment::Blocked.new("credit_not_recordable") unless recorded || instruction.credit_recordable?
 
-          ensure_credit_reference_available!(instruction, reference)
+          ensure_credit_reference_available!(instruction, reference_key)
           apply_credit!(instruction, actor:, minor:, date:, reference:) unless recorded
         end
       end
@@ -457,7 +457,7 @@ module Payroll
         raise MercuryPayment::Blocked.new("credit_date_invalid"), cause: nil
       end
 
-      def credit_reference(value)
+      def credit_reference_key(value)
         if value.is_a?(String) && value.match?(REFERENCE_FORMAT)
           normalized = value.delete(" ").upcase
           return normalized if normalized.present?
