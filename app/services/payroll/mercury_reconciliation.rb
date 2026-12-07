@@ -469,7 +469,7 @@ module Payroll
       def ensure_credit_reference_available!(instruction, reference)
         sibling_ids = instruction.payroll_payment_group.payroll_payment_instructions.where.not(id: instruction.id).select(:id)
         matching_credits = PayrollPaymentEvent.where(payroll_payment_instruction_id: sibling_ids, kind: "credit_recorded")
-        if matching_credits.exists?(["data->>'reference' = ?", reference])
+        if matching_credits.where("data->>'reference' = ?", reference).exists?
           raise Workflow::Conflict, "This bank credit reference is already recorded on another transfer"
         end
       end
