@@ -3,6 +3,14 @@
 require "rails_helper"
 
 RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
+  before do |example|
+    next unless example.metadata[:committed_replacement]
+
+    DatabaseCleaner.clean
+    DatabaseCleaner.strategy = :truncation
+    DatabaseCleaner.start
+  end
+
   include_context "approved mercury consultant payroll"
 
   around { |example| travel_to(Time.utc(2026, 12, 5, 12)) { example.run } }
@@ -285,6 +293,9 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
   end
 
   it "records the assigned Owner's approval for the exact newer revision without exposing recovery evidence" do
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_test_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    PayrollRazorpayPayout.where(id: payout.id).update_all(source_context_digest: PayrollRazorpayPayout.source_digest(provider))
     payout.update!(payout_status: "reversed", settled_at: 30.minutes.ago)
     held = payout.reload.attributes
     sign_in owner
@@ -329,7 +340,8 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
 
     post replacement_path, params: payload
     expect(response).to have_http_status(:ok)
-    recorded = { "replacement_approval" => { "status" => "recorded", "revision_number" => successor.number } }
+    approval = PayrollRazorpayReplacementApproval.sole
+    recorded = { "replacement_approval" => { "id" => approval.id.to_s, "status" => "recorded", "revision_number" => successor.number } }
     expect(response.parsed_body).to eq(recorded)
     expect(response.headers["Cache-Control"]).to include("private", "no-store")
     expect(request.filtered_parameters["replacement_approval"]).to eq("[FILTERED]")
@@ -338,7 +350,26 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
     replacement_status(successor)
     expect(response.parsed_body).to eq(recorded)
     expect(response.body).not_to include(reference, statement.blob.key, payout.razorpay_payout_id)
-    expect(PayrollRazorpayReplacementApproval.sole.payroll_revision).to eq(successor)
+    expect(approval.payroll_revision).to eq(successor)
+
+    prepare_path = replacement_path.sub(/replacement_approval\z/, "prepare_replacement")
+    prepare = payload.deep_merge(replacement_approval: { approval_id: approval.id.to_s })
+    sign_in accounts
+    post prepare_path, params: prepare
+    expect(response).to have_http_status(:forbidden)
+    sign_in owner
+    post prepare_path, params: prepare.deep_merge(replacement_approval: { expected_digest: revision.digest })
+    expect(response).to have_http_status(:conflict)
+    expect { post prepare_path, params: prepare }.to change(PayrollRazorpayReplacementPreparation, :count).by(1)
+    expect(response).to have_http_status(:ok)
+    prepared = PayrollRazorpayReplacementPreparation.find_by!(replacement_approval: approval)
+    expect(response.parsed_body).to eq("replacement_preparation" => { "id" => prepared.reference, "status" => "prepared" })
+    expect(response.headers["Cache-Control"]).to include("private", "no-store")
+    expect(request.filtered_parameters["replacement_approval"]).to eq("[FILTERED]")
+    expect { post prepare_path, params: prepare }.not_to change(PayrollRazorpayReplacementPreparation, :count)
+    replacement_status(successor)
+    expect(response.parsed_body).to eq(recorded.deep_merge("replacement_approval" => { "preparation_id" => prepared.reference }))
+    expect(PayrollRazorpayPayout.where(payroll_run: run, released_at: nil)).to contain_exactly(payout)
     expect(payout.reload.attributes).to eq(held)
     expect(a_request(:any, /razorpay\.com|mercury\.com/)).not_to have_been_made
   end
@@ -365,6 +396,209 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
     post other_path, params: payload
     expect(response).to have_http_status(:not_found)
     expect(PayrollRazorpayReplacementApproval.count).to eq(0)
+  end
+
+  describe "replacement dispatch API", :committed_replacement do
+    self.use_transactional_tests = false
+
+    let(:provider) do
+      create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+        settings: { key_id: "rzp_test_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    end
+    let(:provider_url) { "https://api.razorpay.com/v1/payouts" }
+    let(:dispatch_path) { replacement_path.sub(/replacement_approval\z/, "submit_replacement") }
+    let(:readback_path) { replacement_path.sub(/replacement_approval\z/, "readback_replacement") }
+    let(:invoice) { retain_original_invoice }
+    let(:preparation) do
+      PayrollRazorpayPayout.where(id: payout.id).update_all(source_context_digest: PayrollRazorpayPayout.source_digest(provider))
+      payout.reload.update!(payout_status: "reversed", settled_at: 30.minutes.ago, validation_status: "active", name_match: "matched")
+      invoice
+      sign_in accounts
+      upload_evidence
+      service = Payroll::RazorpayRecoveryEvidence.new(run)
+      service.record_bank_return!(actor: accounts, payout_id: payout.id, document_id: PayrollRazorpayRecoveryDocument.sole.id,
+        expected_digest: revision.digest, amount: format("%.2f", payout.amount_minor.to_d / 100),
+        returned_on: Date.current.iso8601, reference: "Synthetic returned principal")
+      service.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Synthetic return verification")
+      successor = approve_revision(payload: revision.payroll_payload, parent: revision.digest)
+      approval = service.bind_replacement_revision!(actor: owner, payout_id: payout.id, expected_digest: successor.digest)
+      service.prepare_replacement!(actor: owner, payout_id: payout.id, approval_id: approval.id, expected_digest: successor.digest)
+    end
+    let(:readback_command) { { company_id: company.id, payload: { preparation_id: preparation.reference } } }
+    let(:dispatch_command) do
+      readback_command.deep_merge(payload: { expected_digest: preparation.replacement_approval.payroll_revision.digest })
+    end
+    let(:provider_payout) do
+      { id: "pout_replacement", entity: "payout", status: "processing", mode: "NEFT", purpose: "salary", amount: payout.amount_minor,
+        currency: "INR", fund_account_id: payout.validated_fund_account_id, reference_id: "rep-#{preparation.reference}" }
+    end
+
+    before do
+      PayrollRazorpayReplacementDispatch.with_connection do |connection|
+        expect(connection.transaction_open?).to be(false)
+      end
+      preparation
+      allow(ENV).to receive(:[]).with(Payroll::RazorpayWrites::SWITCH).and_return("test")
+    end
+
+    def retain_original_invoice
+      credit_values = Payroll::IndiaCredit.attributes(run, amount: format("%.2f", payout.amount_minor.to_d / 100),
+        credited_on: Date.current.iso8601, reference: "Original credited transfer")
+      credit = payout.create_bank_credit!(**credit_values, company:, actor: accounts)
+      payout.update!(credit_settled_at: Time.current)
+      pdf = File.open(fixture) do |file|
+        ActiveStorage::Blob.create_and_upload!(io: file, filename: "original.pdf", content_type: "application/pdf")
+      end
+      issued = PayrollInvoicePreparation.create!(company:, payroll_run: run, payroll_revision: revision, employment:,
+        actor: accounts, facts: { "mode" => "existing" }, command_digest: "a" * 64,
+        idempotency_key: "retained-original", original_blob: pdf)
+      PayrollConsultantInvoice.create!(company:, payroll_run: run, payroll_revision: revision, employment:,
+        preparation: issued, issuer: worker, payroll_razorpay_payout: payout, pdf_blob: pdf, original_blob: pdf,
+        snapshot: { "razorpay_credit_id" => credit.id }, mode: "existing", number_digest: "b" * 64,
+        issued_on: Date.current, financial_year: "2026-2027")
+    end
+
+    def provider_json(body)
+      { body: body.to_json, headers: { "Content-Type" => "application/json" } }
+    end
+
+    it "submits once and reads back through GET while preserving the paid evidence" do
+      credit_id = payout.bank_credit.id
+      original = payout.attributes
+      invoice_facts = invoice.attributes
+      submit = stub_request(:post, provider_url).with(headers: { "X-Payout-Idempotency" => preparation.reference })
+        .to_return(provider_json(provider_payout))
+      read = stub_request(:get, "#{provider_url}/pout_replacement").with(basic_auth: [provider.key_id, provider.key_secret])
+        .to_return(provider_json(provider_payout.merge(status: "processed", debit_account_number: provider.payout_account_number)))
+
+      sign_in owner
+      expect do
+        post dispatch_path, params: dispatch_command
+        expect(response).to have_http_status(:ok), response.body
+      end.to change(PayrollRazorpayReplacementDispatch, :count).by(1)
+      expect(response.parsed_body).to eq("replacement_dispatch" => { "status" => "processing" })
+      expect(response.headers["Cache-Control"]).to include("private", "no-store")
+      expect(request.filtered_parameters["payload"]).to eq("[FILTERED]")
+      expect { post dispatch_path, params: dispatch_command }.not_to change(PayrollRazorpayReplacementDispatch, :count)
+      expect(response.parsed_body).to eq("replacement_dispatch" => { "status" => "processing" })
+      expect(read).not_to have_been_requested
+
+      post readback_path, params: readback_command
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to eq("replacement_dispatch" => { "status" => "processed" })
+      expect(response.headers["Cache-Control"]).to include("private", "no-store")
+      expect(request.filtered_parameters["payload"]).to eq("[FILTERED]")
+      post readback_path, params: readback_command
+      expect(response.parsed_body).to eq("replacement_dispatch" => { "status" => "processed" })
+      expect(submit).to have_been_requested.once
+      expect(read).to have_been_requested.twice
+      expect(payout.reload.attributes).to eq(original)
+      expect(payout.bank_credit.id).to eq(credit_id)
+      expect(invoice.reload.attributes).to eq(invoice_facts)
+      expect(invoice.original_blob.download).to eq(fixture.binread)
+      expect(Payroll::ConsultantInvoiceDelivery.credit_review?(invoice)).to be(true)
+    end
+
+    it "advertises only the current approval when a test claim can safely resume" do
+      previous = preparation.replacement_approval.payroll_revision
+      claim = nil
+      successor = nil
+      PayrollRazorpayReplacementDispatch.transaction do
+        claim = Payroll::RazorpayReplacementDispatch.new(run).submit!(actor: owner, payout_id: payout.id,
+          preparation_reference: preparation.reference, expected_digest: previous.digest)
+        successor = workflow.revise!(actor: accounts, payload: previous.payroll_payload, expected_digest: previous.digest,
+          idempotency_key: "operator-resume")
+      end
+      expect(claim.reload).to be_wire_admission_pending
+
+      sign_in owner
+      replacement_status(successor)
+      expect(response.parsed_body).to eq("replacement_approval" => { "status" => "awaiting_payroll_approvals" })
+      workflow.approve!(actor: accounts, stage: "accounts", expected_digest: successor.digest)
+      workflow.approve!(actor: owner, stage: "final", expected_digest: successor.digest)
+      replacement_status(successor)
+      expect(response.parsed_body.fetch("replacement_approval")).to include("status" => "ready",
+        "revision_number" => successor.number, "preparation_id" => preparation.reference)
+
+      post replacement_path, params: { company_id: company.id, replacement_approval: { expected_digest: successor.digest } }
+      expect(response.parsed_body.fetch("replacement_approval")).to include("status" => "recorded",
+        "revision_number" => successor.number, "preparation_id" => preparation.reference, "can_resume" => true)
+      expect(a_request(:any, /razorpay\.com/)).not_to have_been_made
+
+      allow(ENV).to receive(:[]).with(Payroll::RazorpayWrites::SWITCH).and_return("live")
+      replacement_status(successor)
+      expect(response.parsed_body.fetch("replacement_approval")["can_resume"]).not_to be(true)
+      post dispatch_path, params: dispatch_command.deep_merge(payload: { expected_digest: successor.digest })
+      expect(a_request(:any, /razorpay\.com/)).not_to have_been_made
+      expect(claim.reload).to be_wire_admission_pending
+    end
+
+    it "keeps a legacy claim held when another revision is approved" do
+      service = Payroll::RazorpayReplacementDispatch.new(run)
+      payload = service.send(:payout_payload, preparation, payout, provider)
+      claim = PayrollRazorpayReplacementDispatch.create!(preparation:, claimed_by: owner, amount_minor: payout.amount_minor,
+        fund_account_id: payout.validated_fund_account_id, source_context_digest: payout.source_context_digest,
+        payload_digest: service.send(:payload_digest, payload), claimed_at: Time.current)
+      previous = preparation.replacement_approval.payroll_revision
+      successor = approve_revision(payload: previous.payroll_payload, parent: previous.digest)
+
+      sign_in owner
+      replacement_status(successor)
+      expect(response.parsed_body.fetch("replacement_approval")).to include("status" => "recorded",
+        "revision_number" => previous.number, "preparation_id" => preparation.reference)
+      expect(response.parsed_body.fetch("replacement_approval")["can_resume"]).not_to be(true)
+      expect(claim).not_to be_wire_admission_enabled
+      expect(a_request(:any, /razorpay\.com/)).not_to have_been_made
+    end
+
+    it "requires the assigned Owner, workspace, and exact preparation on both actions" do
+      sign_in accounts
+      post dispatch_path, params: dispatch_command
+      expect(response).to have_http_status(:forbidden)
+      post readback_path, params: readback_command
+      expect(response).to have_http_status(:forbidden)
+
+      sign_in owner
+      wrong_workspace = create(:company).id
+      post dispatch_path, params: dispatch_command.merge(company_id: wrong_workspace)
+      expect(response).to have_http_status(:conflict)
+      post readback_path, params: readback_command.merge(company_id: wrong_workspace)
+      expect(response).to have_http_status(:conflict)
+      post dispatch_path, params: dispatch_command.deep_merge(payload: { expected_digest: revision.digest })
+      expect(response).to have_http_status(:conflict)
+      wrong_reference = SecureRandom.uuid
+      post dispatch_path, params: dispatch_command.deep_merge(payload: { preparation_id: wrong_reference })
+      expect(response).to have_http_status(:conflict)
+      post readback_path, params: readback_command.deep_merge(payload: { preparation_id: wrong_reference })
+      expect(response).to have_http_status(:conflict)
+      post dispatch_path, params: { company_id: company.id }
+      expect(response).to have_http_status(:bad_request)
+      expect(response.parsed_body).to eq("errors" => "Provide the payload field")
+      expect(PayrollRazorpayReplacementDispatch.count).to eq(0)
+      expect(a_request(:any, /razorpay\.com|mercury\.com/)).not_to have_been_made
+    end
+
+    it "blocks a changed funding source and leaves an existing claim held without a provider read" do
+      sign_in owner
+      allow(ENV).to receive(:[]).with(Payroll::RazorpayWrites::SWITCH).and_return(nil)
+      post dispatch_path, params: dispatch_command
+      expect(response).to have_http_status(:conflict)
+      expect(PayrollRazorpayReplacementDispatch.count).to eq(0)
+      expect(a_request(:any, /razorpay\.com/)).not_to have_been_made
+
+      allow(ENV).to receive(:[]).with(Payroll::RazorpayWrites::SWITCH).and_return("test")
+      submit = stub_request(:post, provider_url).to_return(provider_json(provider_payout))
+      post dispatch_path, params: dispatch_command
+      expect(response.parsed_body).to eq("replacement_dispatch" => { "status" => "processing" })
+      provider.update!(payout_account_number: "123456780")
+
+      post dispatch_path, params: dispatch_command
+      expect(response).to have_http_status(:conflict)
+      post readback_path, params: readback_command
+      expect(response.parsed_body).to eq("replacement_dispatch" => { "status" => "processing" })
+      expect(submit).to have_been_requested.once
+      expect(a_request(:get, /razorpay\.com/)).not_to have_been_made
+    end
   end
 
   it "rejects a missing upload and filters the private command root from request logs" do

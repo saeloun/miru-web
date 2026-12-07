@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_203000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_211000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -2143,6 +2143,39 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_203000) do
     t.index ["return_review_id", "payroll_revision_id"], name: "one_razorpay_replacement_approval_per_revision", unique: true
   end
 
+  create_table "payroll_razorpay_replacement_dispatches", force: :cascade do |t|
+    t.bigint "preparation_id", null: false
+    t.bigint "claimed_by_id", null: false
+    t.bigint "amount_minor", null: false
+    t.string "source_context_digest", limit: 64, null: false
+    t.string "fund_account_id", null: false
+    t.string "payload_digest", limit: 64, null: false
+    t.datetime "claimed_at", null: false
+    t.string "status", default: "submission_unknown", null: false
+    t.string "provider_payout_id"
+    t.bigint "original_payout_id", null: false
+    t.boolean "wire_admission_enabled", default: false, null: false
+    t.index ["claimed_by_id"], name: "index_payroll_razorpay_replacement_dispatches_on_claimed_by_id"
+    t.index ["original_payout_id"], name: "one_razorpay_dispatch_per_original", unique: true
+    t.index ["preparation_id"], name: "one_razorpay_dispatch_per_preparation", unique: true
+    t.index ["provider_payout_id"], name: "index_razorpay_replacement_dispatches_on_provider_payout", unique: true, where: "(provider_payout_id IS NOT NULL)"
+    t.check_constraint "amount_minor >= 100 AND source_context_digest::text ~ '^[a-f0-9]{64}$'::text AND payload_digest::text ~ '^[a-f0-9]{64}$'::text AND fund_account_id::text ~ '^fa_[A-Za-z0-9]+$'::text", name: "razorpay_replacement_dispatch_claim"
+    t.check_constraint "status::text = 'submission_unknown'::text AND provider_payout_id IS NULL OR (status::text = ANY (ARRAY['queued'::character varying::text, 'pending'::character varying::text, 'processing'::character varying::text, 'processed'::character varying::text, 'failed'::character varying::text, 'rejected'::character varying::text, 'reversed'::character varying::text, 'cancelled'::character varying::text])) AND provider_payout_id IS NOT NULL AND provider_payout_id::text ~ '^pout_[A-Za-z0-9]+$'::text", name: "razorpay_replacement_dispatch_outcome"
+  end
+
+  create_table "payroll_razorpay_replacement_preparations", force: :cascade do |t|
+    t.bigint "replacement_approval_id", null: false
+    t.bigint "original_payout_id", null: false
+    t.bigint "prepared_by_id", null: false
+    t.uuid "reference", null: false
+    t.datetime "created_at", null: false
+    t.index ["original_payout_id"], name: "index_razorpay_preparations_on_original"
+    t.index ["prepared_by_id"], name: "idx_on_prepared_by_id_c2c54a20c0"
+    t.index ["reference"], name: "index_razorpay_replacement_preparations_on_reference", unique: true
+    t.index ["replacement_approval_id"], name: "one_razorpay_preparation_per_approval", unique: true
+    t.check_constraint "reference::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'::text", name: "razorpay_replacement_preparation_reference"
+  end
+
   create_table "payroll_razorpay_return_reviews", force: :cascade do |t|
     t.bigint "company_id", null: false
     t.bigint "payroll_razorpay_payout_id", null: false
@@ -2157,6 +2190,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_203000) do
     t.index ["payroll_razorpay_payout_id"], name: "one_review_per_razorpay_return", unique: true
     t.index ["review_revision_id"], name: "index_payroll_razorpay_return_reviews_on_review_revision_id"
     t.check_constraint "amount_minor > 0", name: "razorpay_return_review_amount_positive"
+  end
+
+  create_table "payroll_razorpay_wire_admissions", force: :cascade do |t|
+    t.bigint "dispatch_id", null: false
+    t.bigint "approval_id", null: false
+    t.datetime "admitted_at", null: false
+    t.datetime "stopped_before_wire_at"
+    t.index ["approval_id"], name: "index_payroll_razorpay_wire_admissions_on_approval_id"
+    t.index ["dispatch_id"], name: "one_active_razorpay_wire_admission_per_dispatch", unique: true, where: "(stopped_before_wire_at IS NULL)"
   end
 
   create_table "payroll_remittance_documents", force: :cascade do |t|
@@ -3293,10 +3335,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_203000) do
   add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_approvals", column: "final_approval_id"
   add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_razorpay_return_reviews", column: "return_review_id"
   add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_revisions"
+  add_foreign_key "payroll_razorpay_replacement_dispatches", "payroll_razorpay_payouts", column: "original_payout_id"
+  add_foreign_key "payroll_razorpay_replacement_dispatches", "payroll_razorpay_replacement_preparations", column: "preparation_id"
+  add_foreign_key "payroll_razorpay_replacement_dispatches", "users", column: "claimed_by_id"
+  add_foreign_key "payroll_razorpay_replacement_preparations", "payroll_razorpay_payouts", column: "original_payout_id"
+  add_foreign_key "payroll_razorpay_replacement_preparations", "payroll_razorpay_replacement_approvals", column: "replacement_approval_id"
+  add_foreign_key "payroll_razorpay_replacement_preparations", "users", column: "prepared_by_id"
   add_foreign_key "payroll_razorpay_return_reviews", "companies"
   add_foreign_key "payroll_razorpay_return_reviews", "payroll_razorpay_payouts"
   add_foreign_key "payroll_razorpay_return_reviews", "payroll_revisions", column: "review_revision_id"
   add_foreign_key "payroll_razorpay_return_reviews", "users", column: "actor_id"
+  add_foreign_key "payroll_razorpay_wire_admissions", "payroll_razorpay_replacement_approvals", column: "approval_id"
+  add_foreign_key "payroll_razorpay_wire_admissions", "payroll_razorpay_replacement_dispatches", column: "dispatch_id"
   add_foreign_key "payroll_remittance_documents", "active_storage_blobs", column: "blob_id"
   add_foreign_key "payroll_remittance_documents", "companies"
   add_foreign_key "payroll_remittance_documents", "payroll_payment_instructions"
@@ -4038,6 +4088,274 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_203000) do
   execute <<~SQL
     CREATE TRIGGER razorpay_replacement_approval_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_approvals
     FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_approval();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_preparation()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      target_run_id bigint;
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay replacement preparations are immutable';
+      END IF;
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay replacement preparations in a read committed transaction';
+      END IF;
+
+      SELECT run.id INTO target_run_id
+      FROM public.payroll_razorpay_replacement_approvals approval
+      JOIN public.payroll_razorpay_return_reviews review ON review.id = approval.return_review_id
+      JOIN public.payroll_razorpay_payouts original ON original.id = review.payroll_razorpay_payout_id
+      JOIN public.payroll_runs run ON run.id = original.payroll_run_id AND run.company_id = original.company_id
+      WHERE approval.id = NEW.replacement_approval_id AND original.id = NEW.original_payout_id
+        AND approval.company_id = run.company_id AND review.company_id = run.company_id
+      FOR UPDATE OF run;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement preparation requires the current approval for its original payout';
+      END IF;
+
+      PERFORM original.id
+      FROM public.payroll_razorpay_replacement_approvals approval
+      JOIN public.payroll_razorpay_return_reviews review ON review.id = approval.return_review_id
+      JOIN public.payroll_razorpay_payouts original ON original.id = review.payroll_razorpay_payout_id
+      JOIN public.payroll_runs run ON run.id = original.payroll_run_id AND run.company_id = original.company_id
+      JOIN public.payroll_revisions revision ON revision.id = approval.payroll_revision_id AND revision.payroll_run_id = run.id
+      JOIN public.payroll_approvals accounts ON accounts.id = approval.accounts_approval_id AND accounts.payroll_revision_id = revision.id
+      JOIN public.payroll_approvals final ON final.id = approval.final_approval_id AND final.payroll_revision_id = revision.id
+      WHERE approval.id = NEW.replacement_approval_id AND original.id = NEW.original_payout_id
+        AND run.id = target_run_id AND approval.company_id = run.company_id AND review.company_id = run.company_id
+        AND run.currency = 'INR' AND original.released_at IS NULL AND original.payout_status = 'reversed'
+        AND original.amount_minor = review.amount_minor AND original.submitted_at IS NOT NULL
+        AND original.razorpay_payout_id ~ '^pout_[A-Za-z0-9]+$' AND original.validated_fund_account_id ~ '^fa_[A-Za-z0-9]+$'
+        AND original.source_context_digest ~ '^[a-f0-9]{64}$'
+        AND revision.id = (SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1)
+        AND accounts.stage = 'accounts' AND accounts.actor_id = run.accounts_reviewer_id
+        AND final.stage = 'final' AND final.actor_id = run.final_reviewer_id AND final.actor_id = NEW.prepared_by_id
+        AND final.actor_id <> accounts.actor_id
+      FOR UPDATE OF original;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement preparation requires the current approval for its original payout';
+      END IF;
+
+      UPDATE public.payroll_razorpay_payouts SET released_at = released_at WHERE id = NEW.original_payout_id;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_preparation_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_preparations
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_preparation();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.hold_prepared_razorpay_original_payout()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF OLD.released_at IS NULL AND NEW.released_at IS NOT NULL AND EXISTS (
+        SELECT 1 FROM public.payroll_razorpay_replacement_preparations WHERE original_payout_id = OLD.id
+      ) THEN
+        RAISE EXCEPTION 'The original Razorpay payout remains held while its replacement is prepared';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_original_hold_guard BEFORE UPDATE OF released_at ON payroll_razorpay_payouts
+    FOR EACH ROW EXECUTE FUNCTION public.hold_prepared_razorpay_original_payout();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_dispatch()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF TG_OP = 'INSERT' THEN
+        IF NEW.status <> 'submission_unknown' OR NOT EXISTS (
+          SELECT 1 FROM public.payroll_razorpay_replacement_preparations preparation
+          JOIN public.payroll_razorpay_payouts original ON original.id = preparation.original_payout_id
+          WHERE preparation.id = NEW.preparation_id AND preparation.prepared_by_id = NEW.claimed_by_id
+            AND original.released_at IS NULL AND original.payout_status = 'reversed'
+            AND original.amount_minor = NEW.amount_minor AND original.source_context_digest = NEW.source_context_digest
+            AND original.validated_fund_account_id = NEW.fund_account_id
+        ) THEN
+          RAISE EXCEPTION 'Razorpay replacement dispatch must claim its prepared payout';
+        END IF;
+        RETURN NEW;
+      END IF;
+      IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch claims are retained';
+      END IF;
+      IF OLD.status <> 'submission_unknown' OR NEW.status = 'submission_unknown' OR
+        to_jsonb(NEW) - ARRAY['status', 'provider_payout_id'] <> to_jsonb(OLD) - ARRAY['status', 'provider_payout_id'] THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch claims cannot be changed';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_dispatch_guard BEFORE INSERT OR DELETE ON payroll_razorpay_replacement_dispatches
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_dispatch();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_dispatch_status()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF to_jsonb(NEW) - ARRAY['status', 'provider_payout_id'] <> to_jsonb(OLD) - ARRAY['status', 'provider_payout_id']
+        OR (OLD.provider_payout_id IS NOT NULL AND NEW.provider_payout_id IS DISTINCT FROM OLD.provider_payout_id)
+      THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch claims cannot be changed';
+      END IF;
+      IF NOT (CASE OLD.status
+        WHEN 'submission_unknown' THEN NEW.status IN ('pending', 'queued', 'processing', 'processed', 'failed', 'rejected', 'reversed', 'cancelled')
+        WHEN 'pending' THEN NEW.status IN ('queued', 'processing', 'processed', 'failed', 'rejected', 'reversed', 'cancelled')
+        WHEN 'queued' THEN NEW.status IN ('processing', 'processed', 'failed', 'rejected', 'reversed', 'cancelled')
+        WHEN 'processing' THEN NEW.status IN ('processed', 'failed', 'reversed')
+        WHEN 'processed' THEN NEW.status = 'reversed'
+        WHEN 'failed' THEN NEW.status = 'reversed'
+        ELSE FALSE
+      END) THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch status cannot move backwards or contradict a terminal outcome';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_dispatch_status_guard BEFORE UPDATE ON payroll_razorpay_replacement_dispatches
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_dispatch_status();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.admit_razorpay_replacement_dispatch()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      target_original_id bigint;
+      target_run_id bigint;
+    BEGIN
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay replacement dispatches in a read committed transaction';
+      END IF;
+
+      SELECT original.id, original.payroll_run_id INTO target_original_id, target_run_id
+      FROM public.payroll_razorpay_replacement_preparations preparation
+      JOIN public.payroll_razorpay_payouts original ON original.id = preparation.original_payout_id
+      WHERE preparation.id = NEW.preparation_id;
+      IF NOT FOUND OR (NEW.original_payout_id IS NOT NULL AND NEW.original_payout_id <> target_original_id) THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch must claim its prepared original payout';
+      END IF;
+
+      PERFORM run.id FROM public.payroll_runs run
+      WHERE run.id = target_run_id AND run.final_reviewer_id = NEW.claimed_by_id
+      FOR UPDATE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch requires the assigned Owner';
+      END IF;
+
+      PERFORM original.id
+      FROM public.payroll_razorpay_payouts original
+      JOIN public.payroll_razorpay_replacement_preparations preparation ON preparation.original_payout_id = original.id
+      JOIN public.payroll_razorpay_replacement_approvals approval ON approval.id = preparation.replacement_approval_id
+      WHERE original.id = target_original_id AND preparation.id = NEW.preparation_id
+        AND approval.payroll_revision_id = (
+          SELECT id FROM public.payroll_revisions WHERE payroll_run_id = target_run_id ORDER BY number DESC LIMIT 1
+        )
+      FOR UPDATE OF original;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch requires a preparation for the current payroll revision';
+      END IF;
+
+      NEW.original_payout_id := target_original_id;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.require_unclaimed_razorpay_replacement()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM public.payroll_razorpay_replacement_dispatches WHERE original_payout_id = NEW.original_payout_id
+      ) THEN
+        RAISE EXCEPTION 'A Razorpay replacement dispatch is already recorded for this payout';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_dispatch_admission_guard BEFORE INSERT ON payroll_razorpay_replacement_dispatches
+    FOR EACH ROW EXECUTE FUNCTION public.admit_razorpay_replacement_dispatch();
+    CREATE TRIGGER razorpay_replacement_preparation_unclaimed_guard BEFORE INSERT ON payroll_razorpay_replacement_preparations
+    FOR EACH ROW EXECUTE FUNCTION public.require_unclaimed_razorpay_replacement();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_wire_admission()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      run_id bigint;
+    BEGIN
+      IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'Razorpay wire admission records cannot be changed';
+      END IF;
+      IF TG_OP = 'UPDATE' AND (
+        OLD.stopped_before_wire_at IS NOT NULL OR NEW.stopped_before_wire_at IS NULL
+        OR NEW.stopped_before_wire_at < OLD.admitted_at
+        OR to_jsonb(NEW) - 'stopped_before_wire_at' <> to_jsonb(OLD) - 'stopped_before_wire_at'
+      ) THEN
+        RAISE EXCEPTION 'Razorpay wire admission records cannot be changed';
+      END IF;
+      IF TG_OP = 'INSERT' AND NEW.stopped_before_wire_at IS NOT NULL THEN
+        RAISE EXCEPTION 'Razorpay wire admission must start active';
+      END IF;
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay wire admission in a read committed transaction';
+      END IF;
+      SELECT payout.payroll_run_id INTO run_id
+      FROM public.payroll_razorpay_replacement_dispatches dispatch
+      JOIN public.payroll_razorpay_payouts payout ON payout.id = dispatch.original_payout_id
+      WHERE dispatch.id = NEW.dispatch_id;
+      PERFORM id FROM public.payroll_runs WHERE id = run_id FOR UPDATE;
+
+      PERFORM dispatch.id
+      FROM public.payroll_razorpay_replacement_dispatches dispatch
+      JOIN public.payroll_razorpay_replacement_preparations preparation ON preparation.id = dispatch.preparation_id
+      JOIN public.payroll_razorpay_replacement_approvals original_approval ON original_approval.id = preparation.replacement_approval_id
+      JOIN public.payroll_razorpay_replacement_approvals latest_approval ON latest_approval.id = NEW.approval_id
+      JOIN public.payroll_runs run ON run.id = run_id
+      WHERE dispatch.id = NEW.dispatch_id AND dispatch.wire_admission_enabled AND dispatch.status = 'submission_unknown'
+        AND dispatch.provider_payout_id IS NULL
+        AND (
+          TG_OP = 'UPDATE' OR (
+            run.final_reviewer_id = dispatch.claimed_by_id AND latest_approval.company_id = run.company_id
+            AND latest_approval.return_review_id = original_approval.return_review_id AND NEW.admitted_at >= dispatch.claimed_at
+            AND latest_approval.payroll_revision_id = (
+              SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run_id ORDER BY number DESC LIMIT 1
+            )
+          )
+        )
+      FOR UPDATE OF dispatch;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay wire admission requires an unsent claim and current approval';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_wire_admission_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_wire_admissions
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_wire_admission();
   SQL
   execute <<~SQL
     CREATE OR REPLACE FUNCTION public.validate_payroll_remittance_document()

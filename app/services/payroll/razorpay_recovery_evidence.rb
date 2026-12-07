@@ -90,19 +90,57 @@ class Payroll::RazorpayRecoveryEvidence
   end
 
   def bind_replacement_revision!(actor:, payout_id:, expected_digest:)
-    authorize!(actor, stage: "final")
-    payout = find_payout(payout_id)
-    statements = locked(actor, payout, stage: "final") do
-      _, _, statements = verified_replacement_context!(payout, expected_digest)
-      statements
-    end
-    statements.each { |statement| Payroll::BillingEvidence.read_file!(statement.blob, statement.details.fetch("file")) }
-
-    locked(actor, payout, stage: "final") do
-      review, revision, = verified_replacement_context!(payout, expected_digest)
+    with_verified_replacement(actor, payout_id, expected_digest) do |_, review, revision|
       approvals = revision.payroll_approvals.index_by(&:stage)
       PayrollRazorpayReplacementApproval.find_or_create_by!(company_id: @run.company_id, return_review: review,
         payroll_revision: revision, accounts_approval: approvals.fetch("accounts"), final_approval: approvals.fetch("final"))
+    end
+  end
+
+  def prepare_replacement!(actor:, payout_id:, approval_id:, expected_digest:)
+    with_verified_replacement(actor, payout_id, expected_digest) do |payout, review, revision|
+      approval = approved_replacement!(approval_id, review, revision)
+      employment = payout.employment
+      employment.with_lock do
+        verify_replacement_bank_context!(payout, employment)
+        existing = PayrollRazorpayReplacementPreparation.find_by(original_payout: payout, replacement_approval: approval)
+        next existing if existing
+
+        if claimed_dispatch(payout)
+          raise Payroll::Workflow::Conflict, "A replacement dispatch is already recorded for this payout"
+        end
+
+        PayrollRazorpayReplacementPreparation.create!(original_payout: payout, replacement_approval: approval,
+          prepared_by: actor, reference: SecureRandom.uuid)
+      end
+    end
+  end
+
+  def with_approved_preparation(actor:, payout_id:, preparation_reference:, expected_digest:)
+    with_verified_replacement(actor, payout_id, expected_digest) do |payout, review, revision|
+      preparation = retained_preparation!(payout, preparation_reference)
+      raise Payroll::Workflow::Conflict, "Select the prepared Razorpay replacement" unless preparation.prepared_by_id == actor.id
+
+      approval = dispatch_approval!(preparation, review, revision)
+      employment = payout.employment
+      employment.with_lock do
+        source = verify_replacement_bank_context!(payout, employment)
+        yield preparation, payout, source, approval
+      end
+    end
+  end
+
+  def with_retained_preparation(actor:, payout_id:, preparation_reference:)
+    authorize!(actor, stage: "final")
+    payout = find_payout(payout_id)
+    locked(actor, payout, stage: "final") do
+      unless payout.payout_status == "reversed" && recordable?(payout)
+        raise Payroll::Workflow::Conflict, "Readback requires the retained original Razorpay payout"
+      end
+
+      result = yield retained_preparation!(payout, preparation_reference), payout
+      User.uncached { authorize!(actor, stage: "final") }
+      result
     end
   end
 
@@ -116,10 +154,17 @@ class Payroll::RazorpayRecoveryEvidence
         next { status: "awaiting_full_return" }
       end
 
+      if (dispatch = claimed_dispatch(payout))
+        next claimed_replacement_status(dispatch, payout, actor:, review:, revision:)
+      end
+
       next { status: "awaiting_payroll_approvals" } unless replacement_revision_approved?(review, revision)
 
-      recorded = PayrollRazorpayReplacementApproval.exists?(company_id: @run.company_id, return_review: review, payroll_revision: revision)
-      { status: recorded ? "recorded" : "ready", revision_number: revision.number }
+      approval = PayrollRazorpayReplacementApproval.find_by(company_id: @run.company_id, return_review: review, payroll_revision: revision)
+      next { status: "ready", revision_number: revision.number } unless approval
+
+      preparation = PayrollRazorpayReplacementPreparation.find_by(replacement_approval: approval)
+      { id: approval.id.to_s, status: "recorded", revision_number: revision.number, preparation_id: preparation&.reference }.compact
     end
   end
 
@@ -143,6 +188,54 @@ class Payroll::RazorpayRecoveryEvidence
   end
 
   private
+
+    def claimed_dispatch(payout)
+      preparations = PayrollRazorpayReplacementPreparation.where(original_payout: payout).select(:id)
+      PayrollRazorpayReplacementDispatch.find_by(preparation_id: preparations)
+    end
+
+    def claimed_replacement_status(dispatch, payout, actor:, review:, revision:)
+      preparation = dispatch.preparation
+      admission = PayrollRazorpayWireAdmission.active.find_by(dispatch:)
+      approval = admission&.approval || preparation.replacement_approval
+      held = { id: approval.id.to_s, status: "recorded", revision_number: approval.payroll_revision.number,
+               preparation_id: preparation.reference }
+      return held unless dispatch.wire_admission_enabled? && preparation.prepared_by_id == actor.id && retained_test_source?(payout)
+
+      approved = replacement_revision_approved?(review, revision)
+      unless dispatch.wire_admission_pending?
+        return held.merge(dispatch_status: dispatch.status, can_readback: approved)
+      end
+
+      return { status: "awaiting_payroll_approvals" } unless approved
+      return held unless resumable_revision?(payout, revision)
+
+      current_approval = PayrollRazorpayReplacementApproval.find_by(company_id: @run.company_id, return_review: review, payroll_revision: revision)
+      status = { status: "ready", revision_number: revision.number, preparation_id: preparation.reference }
+      return status unless current_approval
+
+      status.merge(id: current_approval.id.to_s, status: "recorded", can_resume: Payroll::RazorpayWrites.enabled?(@run.company_id, "test"))
+    end
+
+    def retained_test_source?(payout)
+      source = PaymentsProvider.find_by(company_id: @run.company_id, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true)
+      source&.razorpay_configured? && Payroll::RazorpayWrites.environment_for(source.key_id) == "test" && payout.source_matches?(source)
+    end
+
+    def resumable_revision?(payout, revision)
+      verified_replacement_context!(payout, revision.digest)
+      verify_replacement_bank_context!(payout, payout.employment)
+      true
+    rescue Payroll::Workflow::Conflict
+      false
+    end
+
+    def retained_preparation!(payout, reference)
+      if reference.is_a?(String) && reference.match?(/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/)
+        preparation = PayrollRazorpayReplacementPreparation.find_by(original_payout: payout, reference:)
+      end
+      preparation || raise(Payroll::Workflow::Conflict, "Select the prepared Razorpay replacement")
+    end
 
     def authorize!(actor, stage: "accounts")
       Payroll::Entitlement.require!(@run.company_id)
@@ -213,6 +306,52 @@ class Payroll::RazorpayRecoveryEvidence
         "statements" => statements.map { |statement| { "id" => statement.id, "blob_id" => statement.blob_id, "file" => statement.details.fetch("file") } }
       )
       [details, statements]
+    end
+
+    def with_verified_replacement(actor, payout_id, expected_digest)
+      authorize!(actor, stage: "final")
+      payout = find_payout(payout_id)
+      statements = locked(actor, payout, stage: "final") { verified_replacement_context!(payout, expected_digest).last }
+      statements.each { |statement| Payroll::BillingEvidence.read_file!(statement.blob, statement.details.fetch("file")) }
+
+      locked(actor, payout, stage: "final") do
+        review, revision, = verified_replacement_context!(payout, expected_digest)
+        yield payout, review, revision
+      end
+    end
+
+    def approved_replacement!(id, review, revision)
+      approvals = revision.payroll_approvals.index_by(&:stage)
+      approval = PayrollRazorpayReplacementApproval.find_by(id:, company_id: @run.company_id, return_review: review,
+        payroll_revision: revision, accounts_approval: approvals.fetch("accounts"), final_approval: approvals.fetch("final")) if id.to_s.match?(/\A[1-9]\d*\z/)
+      return approval if approval
+
+      raise Payroll::Workflow::Conflict, "Record replacement approval for this payout and current payroll revision"
+    end
+
+    def dispatch_approval!(preparation, review, revision)
+      dispatch = PayrollRazorpayReplacementDispatch.find_by(preparation:)
+      admission = PayrollRazorpayWireAdmission.active.find_by(dispatch:) if dispatch
+      approval_id = admission&.approval_id || preparation.replacement_approval_id
+      if dispatch&.wire_admission_pending? &&
+          preparation.replacement_approval.payroll_revision_id != revision.id
+        approval_id = PayrollRazorpayReplacementApproval.find_by(company_id: @run.company_id, return_review: review,
+          payroll_revision: revision)&.id
+      end
+      approved_replacement!(approval_id, review, revision)
+    end
+
+    def verify_replacement_bank_context!(payout, employment)
+      source = PaymentsProvider.lock.find_by(company_id: @run.company_id, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true)
+      unless source&.razorpay_configured? && payout.source_matches?(source)
+        raise Payroll::Workflow::Conflict, "Replacement requires the original RazorpayX funding source"
+      end
+
+      details = Payroll::IndiaReport.bank_details(employment)
+      unless Payroll::IndiaReport.bank_complete?(details) && Payroll::MercurySetup.digest(details.sort.to_h) == payout.bank_details_digest
+        raise Payroll::Workflow::Conflict, "Replacement requires the original verified bank details"
+      end
+      source
     end
 
     def verified_replacement_context!(payout, expected_digest)

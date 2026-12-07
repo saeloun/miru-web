@@ -467,7 +467,16 @@ export interface RazorpayRecoveryEvidence {
 
 export type RazorpayReplacementApproval =
   | { status: "awaiting_full_return" | "awaiting_payroll_approvals" }
-  | { status: "ready" | "recorded"; revision_number: number };
+  | { status: "ready"; revision_number: number; preparation_id?: string }
+  | {
+      status: "recorded";
+      revision_number: number;
+      id?: string;
+      preparation_id?: string;
+      can_resume?: boolean;
+      can_readback?: boolean;
+      dispatch_status?: string;
+    };
 
 type RequestSignal = InstanceType<typeof window.AbortController>["signal"];
 
@@ -703,6 +712,49 @@ export const payrollApi = {
         replacement_approval: { expected_digest: expectedDigest },
       },
       { skipErrorToast: true, signal }
+    ),
+  prepareRazorpayReplacement: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    approvalId: string,
+    expectedDigest: string,
+    signal: RequestSignal
+  ) =>
+    http.post<{ replacement_preparation: { id: string; status: "prepared" } }>(
+      `/payroll_runs/${encodeURIComponent(
+        id
+      )}/razorpay_payouts/${payoutId}/prepare_replacement`,
+      {
+        company_id: companyId,
+        replacement_approval: {
+          approval_id: approvalId,
+          expected_digest: expectedDigest,
+        },
+      },
+      { skipErrorToast: true, signal }
+    ),
+  razorpayReplacementDispatch: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    action: "submit_replacement" | "readback_replacement",
+    preparationId: string,
+    revisionDigest: string,
+    signal: RequestSignal
+  ) =>
+    post(
+      `${razorpayPayoutPath(id, payoutId)}/${action}`,
+      companyId,
+      {
+        payload: {
+          preparation_id: preparationId,
+          ...(action === "submit_replacement"
+            ? { expected_digest: revisionDigest }
+            : {}),
+        },
+      },
+      signal
     ),
   razorpayRecoveryDownloadPath: (
     id: string,

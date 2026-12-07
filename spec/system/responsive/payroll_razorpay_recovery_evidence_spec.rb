@@ -236,17 +236,13 @@ RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
     expect(a_request(:any, /razorpay\.com|mercury\.com/)).not_to have_been_made
   end
 
-  it "lets the assigned Owner record a replacement approval without opening the payout hold" do
+  it "lets the assigned Owner prepare one approved replacement while keeping the payout held" do
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_test_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    PayrollRazorpayPayout.where(id: payout.id).update_all(source_context_digest: PayrollRazorpayPayout.source_digest(provider))
     payout.update!(payout_status: "reversed", settled_at: 30.minutes.ago)
     held = payout.reload.attributes
-    service = Payroll::RazorpayRecoveryEvidence.new(run)
-    upload = Rack::Test::UploadedFile.new(fixture, "application/pdf")
-    statement = service.record!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, kind: "bank_statement",
-      reference:, idempotency_key: "browser-replacement-statement",
-      file: ActionDispatch::Http::UploadedFile.new(tempfile: upload.tempfile, filename: "synthetic.pdf", type: "application/pdf"))
-    service.record_bank_return!(actor: accounts, payout_id: payout.id, document_id: statement.id, expected_digest: revision.digest,
-      amount: format("%.2f", payout.amount_minor.to_d / 100), returned_on: Date.current.iso8601, reference: "Synthetic replacement return")
-    service.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Synthetic return verified")
+    statement = verify_replacement_return
     successor = workflow.revise!(actor: accounts, payload: revision.payroll_payload,
       expected_digest: revision.digest, idempotency_key: "replacement-browser")
     workflow.approve!(actor: accounts, stage: "accounts", expected_digest: successor.digest)
@@ -259,6 +255,7 @@ RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
       within("[aria-label='Payout recovery evidence']") do
         expect(page).to have_text("A newer payroll revision needs Accounts and Owner approval.")
         expect(page).to have_no_button("Record replacement approval")
+        expect(page).to have_no_button("Prepare replacement payout")
         expect(page).to have_no_link("Download bank statement ##{statement.id}")
       end
 
@@ -277,6 +274,15 @@ RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
       visit "/payroll/#{run.id}"
       open_recovery_evidence("reversed")
       expect(page).to have_css("[role='status']", text: message)
+      within("[aria-label='Payout recovery evidence']") do
+        click_button "Prepare replacement payout"
+        expect(page).to have_css("[role='status']", text: "Replacement prepared. The original payout remains on hold.")
+        expect(page).to have_no_button("Prepare replacement payout")
+      end
+      capture("razorpay-replacement-prepared-mobile")
+      visit "/payroll/#{run.id}"
+      open_recovery_evidence("reversed")
+      expect(page).to have_css("[role='status']", text: "Replacement prepared. The original payout remains on hold.")
 
       sign_in accounts
       visit "/payroll/#{run.id}"
@@ -284,13 +290,94 @@ RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
       within("[aria-label='Payout recovery evidence']") do
         expect(page).to have_link("Download bank statement ##{statement.id}")
         expect(page).to have_no_button("Record replacement approval")
+        expect(page).to have_no_button("Prepare replacement payout")
       end
     end
 
-    expect(PayrollRazorpayReplacementApproval.sole.payroll_revision).to eq(successor)
-    expect(PayrollRazorpayPayout.where(payroll_run: run).sole.attributes).to eq(held)
+    approval = PayrollRazorpayReplacementApproval.sole
+    expect(approval.payroll_revision).to eq(successor)
+    expect(PayrollRazorpayReplacementPreparation.find_by!(replacement_approval: approval)).to have_attributes(original_payout: payout)
+    expect(PayrollRazorpayPayout.where(payroll_run: run, released_at: nil).sole.attributes).to eq(held)
     expect(PayrollIndiaHandoff.where(payroll_run: run)).to be_empty
     expect(a_request(:any, /razorpay\.com|mercury\.com/)).not_to have_been_made
+  end
+
+  it "lets the Owner resume the same unsent test replacement after a new approval" do
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_test_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    PayrollRazorpayPayout.where(id: payout.id).update_all(source_context_digest: PayrollRazorpayPayout.source_digest(provider))
+    payout.reload.update!(payout_status: "reversed", settled_at: 30.minutes.ago, name_match: "matched")
+    held = payout.attributes
+    verify_replacement_return
+    evidence = Payroll::RazorpayRecoveryEvidence.new(run)
+    previous = approve_revision(payload: revision.payroll_payload, parent: revision.digest)
+    approval = evidence.bind_replacement_revision!(actor: owner, payout_id: payout.id, expected_digest: previous.digest)
+    prepared = evidence.prepare_replacement!(actor: owner, payout_id: payout.id, approval_id: approval.id, expected_digest: previous.digest)
+    allow(ENV).to receive(:[]).with(Payroll::RazorpayWrites::SWITCH).and_return("test")
+
+    claim = nil
+    successor = nil
+    PayrollRazorpayReplacementDispatch.transaction do
+      claim = Payroll::RazorpayReplacementDispatch.new(run).submit!(actor: owner, payout_id: payout.id,
+        preparation_reference: prepared.reference, expected_digest: previous.digest)
+      successor = workflow.revise!(actor: accounts, payload: previous.payroll_payload, expected_digest: previous.digest,
+        idempotency_key: "browser-resume-test-replacement")
+    end
+    expect(claim.reload).to be_wire_admission_pending
+    expect(a_request(:post, %r{razorpay\.com})).not_to have_been_made
+
+    payload = { id: "pout_replacement", entity: "payout", status: "processing", currency: "INR", mode: "NEFT", purpose: "salary",
+                amount: payout.amount_minor, fund_account_id: payout.validated_fund_account_id, reference_id: "rep-#{prepared.reference}" }
+    headers = { "Content-Type" => "application/json" }
+    sent = stub_request(:post, "https://api.razorpay.com/v1/payouts")
+      .with(headers: { "X-Payout-Idempotency" => prepared.reference }).to_return(body: payload.to_json, headers:)
+    readback = stub_request(:get, "https://api.razorpay.com/v1/payouts/pout_replacement")
+      .with(basic_auth: [provider.key_id, provider.key_secret])
+      .to_return(body: payload.merge(status: "processed", debit_account_number: provider.payout_account_number).to_json, headers:)
+
+    with_forgery_protection do
+      sign_in owner
+      visit "/payroll/#{run.id}"
+      open_recovery_evidence("reversed")
+      within("[aria-label='Payout recovery evidence']") do
+        expect(page).to have_text("A newer payroll revision needs Accounts and Owner approval.")
+        expect(page).to have_no_button("Resume test replacement")
+      end
+
+      workflow.approve!(actor: accounts, stage: "accounts", expected_digest: successor.digest)
+      workflow.approve!(actor: owner, stage: "final", expected_digest: successor.digest)
+      visit "/payroll/#{run.id}"
+      open_recovery_evidence("reversed")
+      within("[aria-label='Payout recovery evidence']") do
+        click_button "Record replacement approval"
+        expect(page).to have_button("Resume test replacement")
+        expect(page).to have_no_button("Prepare replacement payout")
+        click_button "Resume test replacement"
+        expect(page).to have_button("Read test replacement status")
+        expect(page).to have_no_button("Resume test replacement")
+        click_button "Read test replacement status"
+        expect(page).to have_text("Test replacement status: processed")
+      end
+    end
+
+    expect(PayrollRazorpayReplacementPreparation.sole).to eq(prepared)
+    expect(PayrollRazorpayReplacementDispatch.sole).to eq(claim)
+    expect(claim.reload.status).to eq("processed")
+    expect(payout.reload.attributes).to eq(held)
+    expect(sent).to have_been_requested.once
+    expect(readback).to have_been_requested.once
+  end
+
+  def verify_replacement_return
+    service = Payroll::RazorpayRecoveryEvidence.new(run)
+    upload = Rack::Test::UploadedFile.new(fixture, "application/pdf")
+    statement = service.record!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, kind: "bank_statement",
+      reference:, idempotency_key: "browser-replacement-statement",
+      file: ActionDispatch::Http::UploadedFile.new(tempfile: upload.tempfile, filename: "synthetic.pdf", type: "application/pdf"))
+    service.record_bank_return!(actor: accounts, payout_id: payout.id, document_id: statement.id, expected_digest: revision.digest,
+      amount: format("%.2f", payout.amount_minor.to_d / 100), returned_on: Date.current.iso8601, reference: "Synthetic replacement return")
+    service.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Synthetic return verified")
+    statement
   end
 
   def open_recovery_evidence(status = "failed")

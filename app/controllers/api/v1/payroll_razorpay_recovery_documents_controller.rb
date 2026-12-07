@@ -7,8 +7,10 @@ class Api::V1::PayrollRazorpayRecoveryDocumentsController < Api::V1::PayrollBase
     render json: { errors: "Recovery evidence not found" }, status: 404
   end
   rescue_from ActionController::ParameterMissing do
-    message = if action_name.in?(%w[replacement_approval authorize_replacement])
+    message = if action_name.in?(%w[replacement_approval authorize_replacement prepare_replacement])
       "Provide the replacement_approval field"
+    elsif action_name.in?(%w[submit_replacement readback_replacement])
+      "Provide the payload field"
     else
       "Provide recovery evidence in the review_evidence field"
     end
@@ -66,14 +68,42 @@ class Api::V1::PayrollRazorpayRecoveryDocumentsController < Api::V1::PayrollBase
   def authorize_replacement
     authorize @payroll_run, :authorize_razorpay_replacement?
     input = params.expect(replacement_approval: [:expected_digest])
-    approval = evidence.bind_replacement_revision!(actor: current_user, payout_id: params[:razorpay_payout_id],
-      expected_digest: input[:expected_digest])
-    render json: { replacement_approval: { status: "recorded", revision_number: approval.payroll_revision.number } }
+    command = { actor: current_user, payout_id: params[:razorpay_payout_id], expected_digest: input[:expected_digest] }
+    evidence.bind_replacement_revision!(**command)
+    render json: { replacement_approval: evidence.replacement_approval_status(**command) }
+  end
+
+  def prepare_replacement
+    authorize @payroll_run, :authorize_razorpay_replacement?
+    input = params.expect(replacement_approval: [:approval_id, :expected_digest])
+    preparation = evidence.prepare_replacement!(actor: current_user, payout_id: params[:razorpay_payout_id],
+      approval_id: input[:approval_id], expected_digest: input[:expected_digest])
+    render json: { replacement_preparation: { id: preparation.reference, status: "prepared" } }
+  end
+
+  def submit_replacement
+    authorize @payroll_run, :authorize_razorpay_replacement?
+    input = params.expect(payload: [:preparation_id, :expected_digest])
+    dispatch = replacement_dispatch.submit!(actor: current_user, payout_id: params[:razorpay_payout_id],
+      preparation_reference: input[:preparation_id], expected_digest: input[:expected_digest])
+    render json: { replacement_dispatch: { status: dispatch.status } }
+  end
+
+  def readback_replacement
+    authorize @payroll_run, :authorize_razorpay_replacement?
+    input = params.expect(payload: [:preparation_id])
+    dispatch = replacement_dispatch.readback!(actor: current_user, payout_id: params[:razorpay_payout_id],
+      preparation_reference: input[:preparation_id])
+    render json: { replacement_dispatch: { status: dispatch.status } }
   end
 
   private
 
     def evidence
       Payroll::RazorpayRecoveryEvidence.new(@payroll_run)
+    end
+
+    def replacement_dispatch
+      Payroll::RazorpayReplacementDispatch.new(@payroll_run)
     end
 end

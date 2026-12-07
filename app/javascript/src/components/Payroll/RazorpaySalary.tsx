@@ -538,21 +538,72 @@ const ReplacementApproval = ({
     return () => request.abort();
   }, [companyId, runId, payoutId, revisionDigest]);
 
-  const recordApproval = async () => {
+  const changeReplacement = async (
+    action?: "submit_replacement" | "readback_replacement"
+  ) => {
     const request = active.current;
-    if (!request || request.signal.aborted || saving) return;
+    if (!request || request.signal.aborted || saving || !approval) return;
 
     setSaving(true);
     setError("");
     try {
-      const { data } = await payrollApi.recordRazorpayReplacementApproval(
-        runId,
-        payoutId,
-        companyId,
-        revisionDigest,
-        request.signal
-      );
-      if (!request.signal.aborted) setApproval(data.replacement_approval);
+      if (action) {
+        if (approval.status !== "recorded" || !approval.preparation_id) return;
+
+        if (
+          action === "submit_replacement"
+            ? !approval.can_resume
+            : !approval.can_readback
+        ) {
+          return;
+        }
+
+        await payrollApi.razorpayReplacementDispatch(
+          runId,
+          payoutId,
+          companyId,
+          action,
+          approval.preparation_id,
+          revisionDigest,
+          request.signal
+        );
+
+        const { data } = await payrollApi.razorpayReplacementApproval(
+          runId,
+          payoutId,
+          companyId,
+          revisionDigest,
+          request.signal
+        );
+
+        if (!request.signal.aborted) setApproval(data.replacement_approval);
+      } else if (approval.status === "ready") {
+        const { data } = await payrollApi.recordRazorpayReplacementApproval(
+          runId,
+          payoutId,
+          companyId,
+          revisionDigest,
+          request.signal
+        );
+
+        if (!request.signal.aborted) setApproval(data.replacement_approval);
+      } else if (approval.status === "recorded" && approval.id) {
+        const { data } = await payrollApi.prepareRazorpayReplacement(
+          runId,
+          payoutId,
+          companyId,
+          approval.id,
+          revisionDigest,
+          request.signal
+        );
+
+        if (!request.signal.aborted) {
+          setApproval({
+            ...approval,
+            preparation_id: data.replacement_preparation.id,
+          });
+        }
+      }
     } catch (reason) {
       if (!request.signal.aborted) setError(errorMessage(reason, issueLabel));
     } finally {
@@ -589,17 +640,53 @@ const ReplacementApproval = ({
           <Button
             type="button"
             disabled={saving}
-            onClick={() => void recordApproval()}
+            onClick={() => void changeReplacement()}
           >
             {saving ? "Recording approval…" : "Record replacement approval"}
           </Button>
         </>
       )}
       {approval?.status === "recorded" && (
-        <p role="status">
-          Replacement approval recorded for payroll revision{" "}
-          {approval.revision_number}. The payout remains on hold.
-        </p>
+        <>
+          <p role="status">
+            {approval.preparation_id
+              ? "Replacement prepared. The original payout remains on hold."
+              : `Replacement approval recorded for payroll revision ${approval.revision_number}. The payout remains on hold.`}
+          </p>
+          {approval.id && !approval.preparation_id && (
+            <Button
+              type="button"
+              disabled={saving}
+              onClick={() => void changeReplacement()}
+            >
+              {saving ? "Preparing replacement…" : "Prepare replacement payout"}
+            </Button>
+          )}
+          {approval.dispatch_status && (
+            <p role="status">
+              Test replacement status: {paymentLabel(approval.dispatch_status)}
+            </p>
+          )}
+          {approval.can_resume && (
+            <Button
+              type="button"
+              disabled={saving}
+              onClick={() => void changeReplacement("submit_replacement")}
+            >
+              Resume test replacement
+            </Button>
+          )}
+          {approval.can_readback && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => void changeReplacement("readback_replacement")}
+            >
+              Read test replacement status
+            </Button>
+          )}
+        </>
       )}
     </section>
   );

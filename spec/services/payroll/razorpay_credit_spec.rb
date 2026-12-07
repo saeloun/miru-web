@@ -160,6 +160,35 @@ RSpec.describe Payroll::RazorpayCredit do
       expect(PayrollPtoRecovery.heads.where(payroll_run: run).sole).to eq(pto)
       expect(payout.reload.attributes).to eq(original)
       expect(payout.bank_credit).to eq(saved_credit)
+
+      command = { actor: owner, payout_id: payout.id, approval_id: replacement.id, expected_digest: successor.digest }
+      expect { recovery.prepare_replacement!(**command) }.to raise_error(Payroll::Workflow::Conflict, /funding source/)
+      provider.update!(settings: provider.settings.merge("payout_account_number" => "2323230003049615"))
+      expect { recovery.prepare_replacement!(**command.merge(actor: accounts)) }.to raise_error(Payroll::Workflow::NotAuthorized)
+      expect { recovery.prepare_replacement!(**command.merge(approval_id: replacement.id + 1)) }
+        .to raise_error(Payroll::Workflow::Conflict, /replacement approval/)
+
+      expect(PaymentProviders::RazorpayClient).not_to receive(:new)
+      prepared = recovery.prepare_replacement!(**command)
+      expect(prepared).to have_attributes(original_payout: payout, replacement_approval: replacement, prepared_by: owner)
+      expect(prepared.reference).not_to eq(payout.provider_reference)
+      expect(recovery.prepare_replacement!(**command)).to eq(prepared)
+      expect(PayrollRazorpayPayout.where(payroll_run: run, released_at: nil)).to contain_exactly(payout)
+      expect { Payroll::RazorpaySalary.new(run).submit!(actor: owner, payout_id: prepared.reference, expected_digest: successor.digest) }
+        .to raise_error(Payroll::MercuryPayment::Blocked, /payout_id_invalid/)
+      expect do
+        PayrollRazorpayReplacementPreparation.transaction(requires_new: true) do
+          PayrollRazorpayReplacementPreparation.where(id: prepared.id).update_all(reference: SecureRandom.uuid)
+        end
+      end.to raise_error(ActiveRecord::StatementInvalid, /preparations are immutable/)
+      expect do
+        PayrollRazorpayPayout.transaction(requires_new: true) do
+          PayrollRazorpayPayout.where(id: payout.id).update_all(released_at: Time.current)
+        end
+      end.to raise_error(ActiveRecord::StatementInvalid, /original Razorpay payout remains held/)
+      expect(payout.reload.attributes).to eq(original)
+      expect(claim.reload.attributes).to eq(paid_expense)
+      expect(PayrollPtoRecovery.heads.where(payroll_run: run).sole).to eq(pto)
     end
   end
 end

@@ -37,6 +37,10 @@ module PayrollSchemaDumper
       dump_razorpay_bank_return_guard(stream)
       dump_razorpay_return_review_guard(stream)
       dump_razorpay_replacement_approval_guard(stream)
+      dump_razorpay_replacement_preparation_guards(stream)
+      dump_razorpay_replacement_dispatch_guard(stream)
+      dump_razorpay_replacement_admission_guards(stream)
+      dump_razorpay_wire_admission_guard(stream)
       if @connection.table_exists?("payroll_remittance_documents")
         sql = @connection.select_value("SELECT pg_get_functiondef('validate_payroll_remittance_document()'::regprocedure)")
         stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
@@ -126,6 +130,82 @@ module PayrollSchemaDumper
         execute <<~SQL
           CREATE TRIGGER razorpay_replacement_approval_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_approvals
           FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_approval();
+        SQL
+      RUBY
+    end
+
+    def dump_razorpay_replacement_preparation_guards(stream)
+      return unless @connection.table_exists?("payroll_razorpay_replacement_preparations")
+
+      sql = @connection.select_value("SELECT pg_get_functiondef('public.protect_razorpay_replacement_preparation()'::regprocedure)")
+      stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_replacement_preparation_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_preparations
+          FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_preparation();
+        SQL
+      RUBY
+
+      sql = @connection.select_value("SELECT pg_get_functiondef('public.hold_prepared_razorpay_original_payout()'::regprocedure)")
+      stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_replacement_original_hold_guard BEFORE UPDATE OF released_at ON payroll_razorpay_payouts
+          FOR EACH ROW EXECUTE FUNCTION public.hold_prepared_razorpay_original_payout();
+        SQL
+      RUBY
+    end
+
+    def dump_razorpay_replacement_dispatch_guard(stream)
+      return unless @connection.table_exists?("payroll_razorpay_replacement_dispatches")
+
+      sql = @connection.select_value("SELECT pg_get_functiondef('public.protect_razorpay_replacement_dispatch()'::regprocedure)")
+      status_sql = @connection.select_value("SELECT pg_get_functiondef(to_regprocedure('public.protect_razorpay_replacement_dispatch_status()'))")
+      events = status_sql ? "INSERT OR DELETE" : "INSERT OR UPDATE OR DELETE"
+      stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_replacement_dispatch_guard BEFORE #{events} ON payroll_razorpay_replacement_dispatches
+          FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_dispatch();
+        SQL
+      RUBY
+      return unless status_sql
+
+      stream.puts "  execute <<~SQL\n#{status_sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_replacement_dispatch_status_guard BEFORE UPDATE ON payroll_razorpay_replacement_dispatches
+          FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_dispatch_status();
+        SQL
+      RUBY
+    end
+
+    def dump_razorpay_replacement_admission_guards(stream)
+      dispatch_sql = @connection.select_value("SELECT pg_get_functiondef(to_regprocedure('public.admit_razorpay_replacement_dispatch()'))")
+      return unless dispatch_sql
+
+      preparation_sql = @connection.select_value("SELECT pg_get_functiondef('public.require_unclaimed_razorpay_replacement()'::regprocedure)")
+      stream.puts "  execute <<~SQL\n#{dispatch_sql.indent(4)}  SQL"
+      stream.puts "  execute <<~SQL\n#{preparation_sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_replacement_dispatch_admission_guard BEFORE INSERT ON payroll_razorpay_replacement_dispatches
+          FOR EACH ROW EXECUTE FUNCTION public.admit_razorpay_replacement_dispatch();
+          CREATE TRIGGER razorpay_replacement_preparation_unclaimed_guard BEFORE INSERT ON payroll_razorpay_replacement_preparations
+          FOR EACH ROW EXECUTE FUNCTION public.require_unclaimed_razorpay_replacement();
+        SQL
+      RUBY
+    end
+
+    def dump_razorpay_wire_admission_guard(stream)
+      return unless @connection.table_exists?("payroll_razorpay_wire_admissions")
+
+      sql = @connection.select_value("SELECT pg_get_functiondef('public.protect_razorpay_wire_admission()'::regprocedure)")
+      stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_wire_admission_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_wire_admissions
+          FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_wire_admission();
         SQL
       RUBY
     end
