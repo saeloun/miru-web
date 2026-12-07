@@ -35,7 +35,8 @@ module PayrollProviders
       requests = hash["requests"]
       malformed! unless requests.is_a?(Array)
       page = object(hash["page"])
-      [requests.map { |entry| send_money_request(entry) }, page["nextPage"] && uuid(page["nextPage"])]
+      next_page = page.fetch("nextPage") { malformed! }
+      [requests.map { |entry| send_money_request(entry) }, next_page.nil? ? nil : uuid(next_page)]
     end
 
     def request_id(value)

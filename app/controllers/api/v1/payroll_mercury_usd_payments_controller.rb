@@ -34,7 +34,8 @@ class Api::V1::PayrollMercuryUsdPaymentsController < Api::V1::PayrollBaseControl
 
   def reconcile
     authorize @payroll_run, :manage_mercury?
-    payment.reconcile!(actor: current_user, payout_id: params[:id], request_id: params[:request_id])
+    payment.reconcile!(actor: current_user, payout_id: params[:id], request_id: params[:request_id],
+      discover: [true, "true"].include?(params[:discover]))
     render json: { mercury_usd_payments: payment.review(actor: current_user) }
   end
 

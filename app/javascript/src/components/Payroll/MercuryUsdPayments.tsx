@@ -50,10 +50,16 @@ const providerStatusLabel = (status: string) =>
     ? "Pending approval"
     : status.charAt(0).toUpperCase() + status.slice(1);
 
-const achLabel = (code: string) =>
-  code === "bank_profile_incomplete"
-    ? "In Employee records, enter the account holder and account number, a 9-digit routing number, and checking or savings. Set the bank country to US and the account currency to USD."
-    : label(code);
+const achLabels: Record<string, string> = {
+  bank_profile_incomplete:
+    "In Employee records, enter the account holder and account number, a 9-digit routing number, and checking or savings. Set the bank country to US and the account currency to USD.",
+  mercury_recovery_no_unique_match:
+    "Mercury did not return one matching approval request. This payout stays on hold.",
+  mercury_recovery_incomplete:
+    "Mercury's request list could not be checked in full. This payout stays on hold.",
+};
+
+const achLabel = (code: string) => achLabels[code] || label(code);
 
 const MercuryUsdPaymentsReview = ({
   companyId,
@@ -334,6 +340,24 @@ const MercuryUsdPaymentsReview = ({
                     type="submit"
                   >
                     Link original Mercury request
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={controlsDisabled}
+                    onClick={() =>
+                      run(() =>
+                        payrollApi.mercuryUsdAction(
+                          runId,
+                          String(payout.id),
+                          "reconcile",
+                          companyId,
+                          { discover: true }
+                        )
+                      )
+                    }
+                  >
+                    Find matching Mercury request
                   </Button>
                 </form>
               )}

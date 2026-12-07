@@ -680,6 +680,94 @@ RSpec.describe Payroll::MercuryUsdPayment do
     expect(post).to have_been_requested.once
   end
 
+  it "finds the original marked approval through all scoped pages and rechecks it by ID" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    payout.update!(submitted_by: owner, submitted_at: Time.current)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000, "memo" => payout.idempotency_key)
+    cursor = SecureRandom.uuid
+    query = { "accountId" => account_id, "limit" => PayrollProviders::MercuryClient::REQUESTS_PAGE_LIMIT.to_s }
+    path = "#{mercury_base}/request-send-money"
+    first = stub_request(:get, path).with(query:).to_return(mercury_json({
+      "requests" => [request.merge("requestId" => cursor, "memo" => nil)], "page" => { "nextPage" => cursor } }))
+    second = stub_request(:get, path).with(query: query.merge("start_after" => cursor)).to_return(mercury_json({
+      "requests" => [request], "page" => { "nextPage" => nil } }))
+    detail = stub_request(:get, "#{path}/#{request_id}").to_return(mercury_json(request.merge("status" => "approved")))
+
+    expect { service.reconcile!(actor: accounts, payout_id: payout.id, request_id: nil, discover: true) }
+      .to raise_error(Payroll::Workflow::NotAuthorized)
+    expect(first).not_to have_been_requested
+    expect(service.reconcile!(actor: owner, payout_id: payout.id, request_id: nil, discover: true)).to have_attributes(
+      provider_request_id: request_id, request_status: "approved", payout_status: "approved", released_at: nil)
+    expect(first).to have_been_requested.once
+    expect(second).to have_been_requested.once
+    expect(detail).to have_been_requested.once
+    expect(a_request(:post, "#{mercury_base}/account/#{account_id}/request-send-money")).not_to have_been_made
+  end
+
+  it "keeps the ACH claim held when discovery is empty, ambiguous or incomplete" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    payout.update!(submitted_by: owner, submitted_at: Time.current)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000, "memo" => payout.idempotency_key)
+    cursor = SecureRandom.uuid
+    query = { "accountId" => account_id, "limit" => PayrollProviders::MercuryClient::REQUESTS_PAGE_LIMIT.to_s }
+    path = "#{mercury_base}/request-send-money"
+
+    [[], [request, request.merge("requestId" => cursor)]].each do |matches|
+      stub_request(:get, path).with(query:).to_return(mercury_json({ "requests" => matches, "page" => { "nextPage" => nil } }))
+      expect { service.reconcile!(actor: owner, payout_id: payout.id, request_id: nil, discover: true) }
+        .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["mercury_recovery_no_unique_match"]) }
+    end
+    stub_request(:get, path).with(query:).to_return(mercury_json({ "requests" => [request], "page" => { "nextPage" => cursor } }))
+    stub_request(:get, path).with(query: query.merge("start_after" => cursor)).to_return(mercury_json({
+      "requests" => [], "page" => { "nextPage" => cursor } }))
+    expect { service.reconcile!(actor: owner, payout_id: payout.id, request_id: nil, discover: true) }
+      .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["mercury_recovery_incomplete"]) }
+
+    cursors = Array.new(described_class::MAX_RECOVERY_REQUEST_PAGES) { SecureRandom.uuid }
+    scanned_pages = [nil, *cursors].each_cons(2).map do |previous, following|
+      page_query = previous ? query.merge("start_after" => previous) : query
+      stub_request(:get, path).with(query: page_query).to_return(mercury_json({
+        "requests" => previous ? [] : [request], "page" => { "nextPage" => following } }))
+    end
+    overflow_page = stub_request(:get, path).with(query: query.merge("start_after" => cursors.last))
+      .to_return(mercury_json({ "requests" => [], "page" => { "nextPage" => nil } }))
+
+    expect { service.reconcile!(actor: owner, payout_id: payout.id, request_id: nil, discover: true) }
+      .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["mercury_recovery_incomplete"]) }
+    expect(scanned_pages.last).to have_been_requested.once
+    expect(overflow_page).not_to have_been_requested
+    expect(payout.reload).to be_submission_unconfirmed
+    expect(payout.released_at).to be_nil
+    expect(a_request(:get, "#{path}/#{request_id}")).not_to have_been_made
+    expect(a_request(:post, "#{mercury_base}/account/#{account_id}/request-send-money")).not_to have_been_made
+  end
+
+  it "keeps the ACH claim held when the provider omits or corrupts the pagination marker" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = service.link!(actor: owner, employment_id: employment.id, recipient_id:)
+    payout.update!(submitted_by: owner, submitted_at: Time.current)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000, "memo" => payout.idempotency_key)
+    query = { "accountId" => account_id, "limit" => PayrollProviders::MercuryClient::REQUESTS_PAGE_LIMIT.to_s }
+    path = "#{mercury_base}/request-send-money"
+    detail = stub_request(:get, "#{path}/#{request_id}").to_return(mercury_json(request))
+
+    [{}, { "nextPage" => false }, { "nextPage" => "" }, { "nextPage" => "unknown-page" }].each do |pagination|
+      stub_request(:get, path).with(query:).to_return(mercury_json({ "requests" => [request], "page" => pagination }))
+
+      expect { service.reconcile!(actor: owner, payout_id: payout.id, request_id: nil, discover: true) }
+        .to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["provider_status_unavailable"]) }
+    end
+    expect(payout.reload).to be_submission_unconfirmed
+    expect(payout.released_at).to be_nil
+    expect(detail).not_to have_been_requested
+    expect(a_request(:post, "#{mercury_base}/account/#{account_id}/request-send-money")).not_to have_been_made
+  end
+
   it "keeps the hold when the Mercury lookup lacks the exact marker, identity, or open status" do
     approve_usd_revision
     stub_ach_recipient

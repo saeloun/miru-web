@@ -251,4 +251,29 @@ RSpec.describe "Mercury USD ACH submission", type: :system, js: true do
     expect(payout.reload).to be_submission_unconfirmed
     expect(request).to have_been_requested.once
   end
+
+  it "searches a held ACH approval without replaying the submission" do
+    approve_usd_revision
+    stub_ach_recipient
+    payout = Payroll::MercuryUsdPayment.new(run).link!(actor: owner, employment_id: employment.id, recipient_id:)
+    payout.update!(submitted_by: owner, submitted_at: Time.current)
+    request = mercury_request("paymentMethod" => "ach", "amount" => 5_000, "memo" => payout.idempotency_key)
+    path = "#{mercury_base}/request-send-money"
+    query = { "accountId" => account_id, "limit" => PayrollProviders::MercuryClient::REQUESTS_PAGE_LIMIT.to_s }
+    sign_in(owner)
+    visit "/payroll/#{run.id}"
+
+    stub_request(:get, path).with(query:).to_return(mercury_json({ "requests" => [], "page" => { "nextPage" => nil } }))
+    find_button("Find matching Mercury request", wait: 45).click
+    expect(page).to have_text("Mercury did not return one matching approval request. This payout stays on hold.", wait: 45)
+    expect(payout.reload).to be_submission_unconfirmed
+
+    stub_request(:get, path).with(query:).to_return(mercury_json({ "requests" => [request], "page" => { "nextPage" => nil } }))
+    stub_request(:get, "#{path}/#{request_id}").to_return(mercury_json(request))
+    click_button "Find matching Mercury request"
+    expect(page).to have_button("Refresh Mercury status", wait: 45)
+    expect(page).to have_no_button("Send ACH for approval")
+    expect(payout.reload).to have_attributes(provider_request_id: request_id, payout_status: "pending_approval", released_at: nil)
+    expect(a_request(:post, "#{mercury_base}/account/#{account_id}/request-send-money")).not_to have_been_made
+  end
 end

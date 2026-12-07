@@ -10,6 +10,7 @@ module Payroll
     Contract = PayrollProviders::MercuryContract
     LIVE_WRITES_SWITCH = "MIRU_PAYROLL_MERCURY_USD_LIVE_WRITES"
     RECONCILABLE_REQUEST_STATUSES = %w[pendingApproval approved].freeze
+    MAX_RECOVERY_REQUEST_PAGES = 10
     RECOVERY_MARKER = /\A#{PayrollMercuryUsdPayout::RECOVERY_KEY_PATTERN}\z/
     REFRESH_STATUS_ATTRIBUTES = %w[request_status payout_status transaction_status provider_transaction_id failure_reason settled_at
       pto_reconciliation_required updated_at].freeze
@@ -75,13 +76,19 @@ module Payroll
       payout
     end
 
-    def reconcile!(actor:, payout_id:, request_id:)
+    def reconcile!(actor:, payout_id:, request_id:, discover: false)
       authorize_owner!(actor)
       payout = find_payout(payout_id)
-      blocked!("request_id_invalid") unless request_id.is_a?(String) && request_id.match?(PayrollMercuryConnection::UUID)
+      if discover
+        blocked!("request_id_invalid") unless request_id.nil?
+      else
+        blocked!("request_id_invalid") unless request_id.is_a?(String) && request_id.match?(PayrollMercuryConnection::UUID)
+      end
       with_dispatch_lock(payout) do
         blocked!("mercury_recovery_unavailable") unless reconcilable?(payout.reload)
-        request = Contract.send_money_request(verified_connection!(payout).client.send_money_request(request_id))
+        client = verified_connection!(payout).client
+        request_id = discover_request_id!(client, payout) if discover
+        request = Contract.send_money_request(client.send_money_request(request_id))
         blocked!("request_mismatch") unless request.request_id == request_id
         bind_recovered_request!(payout, request, actor)
       end
@@ -339,6 +346,23 @@ module Payroll
 
       def reconcilable?(payout)
         payout.released_at.nil? && payout.submission_unconfirmed? && payout.submitted_at.present? && payout.idempotency_key.match?(RECOVERY_MARKER)
+      end
+
+      def discover_request_id!(client, payout)
+        matches = []
+        cursors = []
+        MAX_RECOVERY_REQUEST_PAGES.times do
+          requests, cursor = Contract.send_money_requests(
+            client.send_money_requests(account_id: payout.source_account_id, start_after: cursors.last))
+          matches.concat(requests.select { |request| recovery_matches?(request, payout) })
+          unless cursor
+            blocked!("mercury_recovery_no_unique_match") unless matches.one?
+            return matches.first.request_id
+          end
+          blocked!("mercury_recovery_incomplete") if cursors.include?(cursor)
+          cursors << cursor
+        end
+        blocked!("mercury_recovery_incomplete")
       end
 
       def bind_recovered_request!(payout, request, actor)
