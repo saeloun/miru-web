@@ -9,6 +9,7 @@ module Payroll
     MAX_REQUEST_PAGES = 10
     MONEY_FORMAT = /\A\d{1,12}(\.\d{1,2})?\z/
     REFERENCE_FORMAT = %r{\A[\w .,:/#-]{1,100}\z}
+    CREDIT_REFERENCE_MATCH = "translate(data->>'reference', 'abcdefghijklmnopqrstuvwxyz ', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') = ?"
     TERMINAL_REQUEST_STATUSES = %w[rejected cancelled].freeze
     RECOVERABLE_HOLDS = %w[transaction_list_incomplete multiple_transactions transaction_mismatch].freeze
 
@@ -115,15 +116,15 @@ module Payroll
       instruction = find_instruction(instruction_id)
       minor = credit_minor(amount)
       date = credit_date(credited_on)
-      raise MercuryPayment::Blocked.new("credit_reference_invalid") unless reference.is_a?(String) && reference.match?(REFERENCE_FORMAT)
+      reference = credit_reference(reference)
 
       instruction.payroll_payment_group.with_lock do
         instruction.with_lock do
-          next if duplicate_credit?(instruction, minor, date, reference)
-          raise MercuryPayment::Blocked.new("credit_not_recordable") unless instruction.credit_recordable?
+          recorded = duplicate_credit?(instruction, minor, date, reference)
+          raise MercuryPayment::Blocked.new("credit_not_recordable") unless recorded || instruction.credit_recordable?
 
           ensure_credit_reference_available!(instruction, reference)
-          apply_credit!(instruction, actor:, minor:, date:, reference:)
+          apply_credit!(instruction, actor:, minor:, date:, reference:) unless recorded
         end
       end
       sync_group(instruction, actor)
@@ -456,9 +457,18 @@ module Payroll
         raise MercuryPayment::Blocked.new("credit_date_invalid"), cause: nil
       end
 
+      def credit_reference(value)
+        if value.is_a?(String) && value.match?(REFERENCE_FORMAT)
+          normalized = value.delete(" ").upcase
+          return normalized if normalized.present?
+        end
+
+        raise MercuryPayment::Blocked.new("credit_reference_invalid")
+      end
+
       def duplicate_credit?(instruction, minor, date, reference)
         credits = instruction.payroll_payment_events.where(kind: "credit_recorded")
-          .where("data->>'reference' = ?", reference).pluck(:data)
+          .where(CREDIT_REFERENCE_MATCH, reference).pluck(:data)
         if credits.any? { |data| data["amount_minor"] != minor || data["credited_on"] != date.iso8601 }
           raise Workflow::Conflict, "Credit reference conflicts with the recorded transfer"
         end
@@ -469,7 +479,7 @@ module Payroll
       def ensure_credit_reference_available!(instruction, reference)
         sibling_ids = instruction.payroll_payment_group.payroll_payment_instructions.where.not(id: instruction.id).select(:id)
         matching_credits = PayrollPaymentEvent.where(payroll_payment_instruction_id: sibling_ids, kind: "credit_recorded")
-        if matching_credits.where("data->>'reference' = ?", reference).exists?
+        if matching_credits.where(CREDIT_REFERENCE_MATCH, reference).exists?
           raise Workflow::Conflict, "This bank credit reference is already recorded on another transfer"
         end
       end
