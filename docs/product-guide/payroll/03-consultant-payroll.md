@@ -229,10 +229,13 @@ Before you start, a server administrator needs to:
 6. **Record the credit (owner or accounts reviewer).** Enter the actual INR credited,
    the date and the bank reference. A lower credit stays **Partially credited** until
    accounts records a resolution, and it never changes what the consultant was owed.
-   On the selected transfer, repeating the exact reference is safe only when every
-   recorded entry with that reference has the same amount and date. This check
-   does not compare references across transfers. A different amount or date on
-   the selected transfer is rejected before balances or reimbursement settlement change.
+   Miru ignores spaces and letter case when comparing bank references. On the
+   selected transfer, repeating a reference is safe only when every recorded
+   entry with that reference has the same amount and date. Use a distinct bank
+   reference for each transfer in a split payment, including a replacement.
+   Miru rejects a reference already recorded on another transfer in the same payment,
+   or a different amount or date on the selected transfer, before balances or
+   reimbursement settlement change.
    An unchanged retry adds no credit and can recover interrupted settlement.
    When every transfer is credited, the reserved claims are marked paid.
 

@@ -231,6 +231,28 @@ RSpec.describe "Mercury spouse split payments" do
       expect(blocked_codes { submit(leg) }).to include("split_changed")
     end
 
+    it "holds interrupted settlement when historical sibling credits share a normalized reference" do
+      legs = prepared_legs(revision: base_revision)
+      group = legs.first.payroll_payment_group
+      credited_on = company.resolved_time_zone.today.iso8601
+      events = legs.zip(["UTR-123", " utr -123 "]).map do |leg, reference|
+        leg.update!(submission_state: "accepted", request_status: "approved", provider_request_created_at: Time.current,
+          provider_request_id: SecureRandom.uuid, transaction_status: "sent", transaction_link_state: "linked",
+          credited_minor: leg.entitlement_minor, credit_state: "credited")
+        leg.payroll_payment_events.create!(actor: accounts, kind: "credit_recorded", data: {
+          "amount_minor" => leg.entitlement_minor, "credited_on" => credited_on, "currency" => "INR", "reference" => reference
+        })
+      end
+
+      expect(group.reload.fully_credited_at).to be_nil
+      expect do
+        Payroll::MercuryReconciliation.new(run).record_credit!(actor: accounts, instruction_id: legs.first.id,
+          amount: "46875.00", credited_on:, reference: "UTR-123")
+      end.to raise_error(Payroll::Workflow::Conflict, /another transfer/)
+      expect(group.reload.fully_credited_at).to be_nil
+      expect(events.map { |event| event.reload.data.fetch("reference") }).to eq(["UTR-123", " utr -123 "])
+    end
+
     it "blocks when the spouse bank details differ from the Mercury recipient" do
       verified_connection
       changed = spouse_recipient
@@ -297,6 +319,15 @@ RSpec.describe "Mercury spouse split payments" do
       service.record_credit!(**credits.first)
       expect(legs.first.reload).to have_attributes(credit_state: "credited", credited_minor: 5_187_500, entitlement_currency: "INR")
       expect(legs.last.reload).to have_attributes(credit_state: "none", credited_minor: 0)
+      expect(group.reload.fully_credited_at).to be_nil
+      expect(reservation.reload.settled_at).to be_nil
+      expect(claim.reload).to have_attributes(status: "approved", paid_at: nil)
+
+      expect do
+        service.record_credit!(**credits.last.merge(reference: " #{credits.first.fetch(:reference).downcase} "))
+      end.to raise_error(Payroll::Workflow::Conflict)
+      expect(legs.last.reload).to have_attributes(credit_state: "none", credited_minor: 0)
+      expect(legs.last.payroll_payment_events.where(kind: "credit_recorded")).to be_empty
       expect(group.reload.fully_credited_at).to be_nil
       expect(reservation.reload.settled_at).to be_nil
       expect(claim.reload).to have_attributes(status: "approved", paid_at: nil)
