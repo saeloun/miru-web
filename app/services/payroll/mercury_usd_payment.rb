@@ -519,8 +519,10 @@ module Payroll
         end
         blocked!("mercury_writes_disabled")
       rescue PayrollProviders::MercuryClient::Rejected
+        raise Workflow::Conflict, "The ACH submission is on hold. Confirm the request in Mercury before starting another payout." if payout.dispatch_phase
+
         payout.with_lock do
-          payout.update!(submitted_by: nil, submitted_at: nil) if payout.dispatch_phase.nil? && payout.submission_unconfirmed?
+          payout.update!(submitted_by: nil, submitted_at: nil) if payout.submission_unconfirmed?
         end
         blocked!("mercury_rejected")
       rescue PayrollProviders::Error
