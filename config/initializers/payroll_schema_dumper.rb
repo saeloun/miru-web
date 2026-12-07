@@ -41,6 +41,7 @@ module PayrollSchemaDumper
       dump_razorpay_replacement_dispatch_guard(stream)
       dump_razorpay_replacement_admission_guards(stream)
       dump_razorpay_wire_admission_guard(stream)
+      dump_razorpay_replacement_credit_evidence_guard(stream)
       if @connection.table_exists?("payroll_remittance_documents")
         sql = @connection.select_value("SELECT pg_get_functiondef('validate_payroll_remittance_document()'::regprocedure)")
         stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
@@ -206,6 +207,20 @@ module PayrollSchemaDumper
         execute <<~SQL
           CREATE TRIGGER razorpay_wire_admission_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_wire_admissions
           FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_wire_admission();
+        SQL
+      RUBY
+    end
+
+    def dump_razorpay_replacement_credit_evidence_guard(stream)
+      return unless @connection.table_exists?("payroll_razorpay_replacement_credit_evidence")
+
+      sql = @connection.select_value("SELECT pg_get_functiondef('public.protect_razorpay_replacement_credit_evidence()'::regprocedure)")
+      stream.puts "  execute <<~SQL\n#{sql.indent(4)}  SQL"
+      stream.puts <<~RUBY.indent(2)
+        execute <<~SQL
+          CREATE TRIGGER razorpay_replacement_credit_evidence_guard
+            BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_credit_evidence
+            FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_credit_evidence();
         SQL
       RUBY
     end

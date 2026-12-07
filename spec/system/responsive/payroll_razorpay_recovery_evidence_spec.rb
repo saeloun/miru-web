@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "tempfile"
 require "tmpdir"
 
 RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
@@ -366,6 +367,99 @@ RSpec.describe "Razorpay payroll recovery evidence", type: :system, js: true do
     expect(payout.reload.attributes).to eq(held)
     expect(sent).to have_been_requested.once
     expect(readback).to have_been_requested.once
+  end
+
+  it "lets assigned Accounts record verified test replacement credit and keeps payroll on hold" do
+    provider = create(:payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+      settings: { key_id: "rzp_test_synthetic", key_secret: "synthetic", payout_account_number: "123456789" })
+    PayrollRazorpayPayout.where(id: payout.id).update_all(source_context_digest: PayrollRazorpayPayout.source_digest(provider))
+    payout.reload.update!(payout_status: "reversed", settled_at: 30.minutes.ago, name_match: "matched")
+    amount = format("%.2f", payout.amount_minor.to_d / 100)
+    date = Date.current.iso8601
+    original_credit = payout.create_bank_credit!(**Payroll::IndiaCredit.attributes(run, amount:, credited_on: date,
+      reference: "Synthetic original credit"), company:, actor: accounts)
+    payout.update_columns(credit_settled_at: Time.current)
+    verify_replacement_return
+
+    recovery = Payroll::RazorpayRecoveryEvidence.new(run)
+    successor = approve_revision(payload: revision.payroll_payload, parent: revision.digest)
+    approval = recovery.bind_replacement_revision!(actor: owner, payout_id: payout.id, expected_digest: successor.digest)
+    preparation = recovery.prepare_replacement!(actor: owner, payout_id: payout.id, approval_id: approval.id,
+      expected_digest: successor.digest)
+    dispatch = PayrollRazorpayReplacementDispatch.create!(preparation:, claimed_by: owner, amount_minor: payout.amount_minor,
+      source_context_digest: payout.source_context_digest, fund_account_id: payout.validated_fund_account_id,
+      payload_digest: "a" * 64, wire_admission_enabled: true, claimed_at: Time.current)
+    admission = PayrollRazorpayWireAdmission.create!(dispatch:, approval:, admitted_at: Time.current)
+    dispatch.observe_provider_status!("pout_replacement", "processed")
+    detail = stub_request(:get, "https://api.razorpay.com/v1/payouts/pout_replacement")
+      .with(basic_auth: [provider.key_id, provider.key_secret])
+      .to_return(headers: { "Content-Type" => "application/json" }, body: {
+        id: "pout_replacement", entity: "payout", status: "processed", mode: "NEFT", purpose: "salary",
+        amount: payout.amount_minor, currency: "INR", fund_account_id: payout.validated_fund_account_id,
+        reference_id: "rep-#{preparation.reference}", debit_account_number: provider.payout_account_number
+      }.to_json)
+    original_state = payout.reload.attributes
+    pto_state = PayrollPtoRecovery.where(payroll_run: run).order(:id).map(&:attributes)
+    credit_reference = "Synthetic beneficiary replacement credit"
+    receipt = fixture.binread + "\n% Synthetic beneficiary replacement credit\n"
+    errors = []
+    page.driver.browser.page.on("Runtime.exceptionThrown") { |event| errors << event.dig("exceptionDetails", "text") }
+
+    Tempfile.create(["replacement-credit", ".pdf"]) do |file|
+      file.binmode
+      file.write(receipt)
+      file.flush
+      with_forgery_protection do
+        sign_in_through_ui accounts
+        expect(page).to have_current_path("/payments", ignore_query: true, wait: 45)
+        page.current_window.resize_to(390, 844)
+        visit "/payroll/#{run.id}"
+        open_recovery_evidence("reversed")
+        within("[aria-label='Payout recovery evidence']") do
+          within("form[aria-label='Record test replacement credit']") do
+            fill_in "Credited amount (INR)", with: "1.00"
+            fill_in "Beneficiary credit date", with: date
+            fill_in "Beneficiary credit reference", with: credit_reference
+            attach_file "Beneficiary credit receipt", file.path
+            click_button "Record test replacement credit"
+          end
+          message = "Beneficiary credit must match the full approved INR amount"
+          expect(page).to have_css("[role='alert']", exact_text: message)
+          expect(page).to have_css("[role='alert']:focus", exact_text: message)
+          within("form[aria-label='Record test replacement credit']") do
+            expect(page).to have_button("Record test replacement credit", disabled: false)
+            expect(page).to have_field("Credited amount (INR)", with: "1.00")
+            expect(page).to have_field("Beneficiary credit date", with: date)
+            expect(page).to have_field("Beneficiary credit reference", with: credit_reference)
+            fill_in "Credited amount (INR)", with: amount
+            click_button "Record test replacement credit"
+          end
+          expect(page).to have_css("[role='status']:focus", text: "Test replacement credit recorded. The original payout remains on hold.")
+          expect(page).to have_no_text(credit_reference)
+          expect(page).to have_no_button("Record test replacement credit")
+          expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth + 1")).to be(true)
+        end
+        capture("razorpay-replacement-credit-mobile")
+
+        visit "/payroll/#{run.id}"
+        open_recovery_evidence("reversed")
+        within("[aria-label='Payout recovery evidence']") do
+          expect(page).to have_css("[role='status']", text: "Test replacement credit recorded. The original payout remains on hold.", wait: 45)
+          expect(page).to have_no_button("Record test replacement credit")
+        end
+      end
+    end
+
+    evidence = PayrollRazorpayReplacementCreditEvidence.sole
+    expect(evidence).to have_attributes(dispatch:, wire_admission: admission, original_credit:, actor: accounts)
+    expect(evidence.receipt_blob.download).to eq(receipt)
+    expect(payout.reload.attributes).to eq(original_state)
+    expect(PayrollRazorpayPayout.where(payroll_run: run).sole).to eq(payout)
+    expect(PayrollPtoRecovery.where(payroll_run: run).order(:id).map(&:attributes)).to eq(pto_state)
+    expect(PayrollIndiaCredit.sole).to eq(original_credit)
+    expect(detail).to have_been_requested.once
+    expect(a_request(:post, /razorpay\.com/)).not_to have_been_made
+    expect(errors).to be_empty
   end
 
   def verify_replacement_return

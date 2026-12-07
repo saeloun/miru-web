@@ -46,6 +46,24 @@ module Payroll
       claim.reload
     end
 
+    def replacement_credit_test_source(claim, original)
+      retained_test_source(claim, original)
+    end
+
+    def verify_processed_test_detail!(claim, original, source:)
+      if source&.razorpay_configured? && RazorpayWrites.environment_for(source.key_id) == "test" &&
+          claim.source_context_digest == original.source_context_digest && original.source_matches?(source) &&
+          claim.original_payout_id == original.id && original.payroll_run_id == @run.id &&
+          claim.status == "processed" && claim.provider_payout_id.present?
+        body = PaymentProviders::RazorpayClient.new(provider: source).fetch_bank_payout(claim.provider_payout_id)
+        return Time.current if observation_status(claim, claim.preparation, original, body, source) == "processed"
+      end
+
+      raise Workflow::Conflict, "The exact test replacement payout could not be verified as processed"
+    rescue PaymentProviders::RazorpayClient::Error
+      raise Workflow::Conflict, "The exact test replacement payout could not be verified as processed", cause: nil
+    end
+
     private
 
       def retained_test_source(claim, original)

@@ -9,7 +9,7 @@ class Api::V1::PayrollRazorpayRecoveryDocumentsController < Api::V1::PayrollBase
   rescue_from ActionController::ParameterMissing do
     message = if action_name.in?(%w[replacement_approval authorize_replacement prepare_replacement])
       "Provide the replacement_approval field"
-    elsif action_name.in?(%w[submit_replacement readback_replacement])
+    elsif action_name.in?(%w[submit_replacement readback_replacement record_replacement_credit])
       "Provide the payload field"
     else
       "Provide recovery evidence in the review_evidence field"
@@ -95,6 +95,15 @@ class Api::V1::PayrollRazorpayRecoveryDocumentsController < Api::V1::PayrollBase
     dispatch = replacement_dispatch.readback!(actor: current_user, payout_id: params[:razorpay_payout_id],
       preparation_reference: input[:preparation_id])
     render json: { replacement_dispatch: { status: dispatch.status } }
+  end
+
+  def record_replacement_credit
+    authorize @payroll_run, :record_razorpay_credit?
+    input = params.expect(payload: [:preparation_id, :expected_digest, :amount, :credited_on, :reference, :file])
+    Payroll::RazorpayReplacementCreditEvidence.new(@payroll_run).record!(actor: current_user, payout_id: params[:razorpay_payout_id],
+      preparation_reference: input[:preparation_id], expected_digest: input[:expected_digest], amount: input[:amount],
+      credited_on: input[:credited_on], reference: input[:reference], file: input[:file])
+    render json: { replacement_credit: { status: "recorded" } }
   end
 
   private

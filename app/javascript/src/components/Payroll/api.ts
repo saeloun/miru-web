@@ -458,6 +458,9 @@ export interface RazorpayRecoveryEvidence {
   recovery_documents: RazorpayRecoveryDocument[];
   can_confirm_full_return?: boolean;
   return_review?: { id: string };
+  replacement_credit?:
+    | { status: "ready"; preparation_id: string }
+    | { status: "recorded" | "under_review" | "held" };
   bank_return?: {
     recorded_minor: number;
     remaining_minor: number;
@@ -667,6 +670,21 @@ export const payrollApi = {
       { company_id: companyId, bank_return: bankReturn },
       { skipErrorToast: true, signal }
     ),
+  recordRazorpayReplacementCredit: (
+    id: string,
+    payoutId: number,
+    companyId: string,
+    body: FormData,
+    signal: RequestSignal
+  ) => {
+    body.set("company_id", companyId);
+
+    return http.post<{ replacement_credit: { status: "recorded" } }>(
+      `${razorpayPayoutPath(id, payoutId)}/replacement_credit`,
+      body,
+      { skipErrorToast: true, signal }
+    );
+  },
   confirmRazorpayFullReturn: (
     id: string,
     payoutId: number,

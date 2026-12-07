@@ -183,6 +183,8 @@ class Payroll::RazorpayRecoveryEvidence
                                statement_ids: bank_return_statement_ids(payout, records) }
       result[:can_confirm_full_return] = recordable?(payout) && recorded == payout.amount_minor && review.nil?
       result[:return_review] = { id: review.id.to_s } if review
+      credit = replacement_credit_status(payout) if payout.credit_settled_at && !payout.released_at
+      result[:replacement_credit] = credit if credit
     end
     result
   end
@@ -192,6 +194,23 @@ class Payroll::RazorpayRecoveryEvidence
     def claimed_dispatch(payout)
       preparations = PayrollRazorpayReplacementPreparation.where(original_payout: payout).select(:id)
       PayrollRazorpayReplacementDispatch.find_by(preparation_id: preparations)
+    end
+
+    def replacement_credit_status(payout)
+      dispatch = claimed_dispatch(payout)
+      return unless dispatch
+
+      if PayrollRazorpayReplacementCreditEvidence.exists?(company_id: @run.company_id, dispatch:)
+        return { status: dispatch.status == "processed" ? "recorded" : "under_review" }
+      end
+
+      return { status: "held" } unless dispatch.wire_admission_enabled? && dispatch.status == "processed" &&
+          dispatch.provider_payout_id.present? && dispatch.amount_minor == payout.amount_minor &&
+          dispatch.source_context_digest == payout.source_context_digest && dispatch.fund_account_id == payout.validated_fund_account_id &&
+          PayrollRazorpayWireAdmission.active.exists?(dispatch:) && payout.bank_credit&.amount_minor == payout.amount_minor &&
+          retained_test_source?(payout)
+
+      { status: "ready", preparation_id: dispatch.preparation.reference }
     end
 
     def claimed_replacement_status(dispatch, payout, actor:, review:, revision:)

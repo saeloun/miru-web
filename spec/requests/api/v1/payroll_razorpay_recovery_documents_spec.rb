@@ -578,6 +578,145 @@ RSpec.describe "Razorpay payroll recovery evidence API", type: :request do
       expect(a_request(:any, /razorpay\.com|mercury\.com/)).not_to have_been_made
     end
 
+    describe "successor credit", :replacement_credit_api do
+      let(:credit_path) { replacement_path.sub(/replacement_approval\z/, "replacement_credit") }
+      let(:credit_reference) { "Synthetic private successor receipt" }
+      let(:claim) do
+        dispatch = PayrollRazorpayReplacementDispatch.create!(preparation:, claimed_by: owner, amount_minor: payout.amount_minor,
+          source_context_digest: payout.source_context_digest, fund_account_id: payout.validated_fund_account_id,
+          payload_digest: "a" * 64, wire_admission_enabled: true, claimed_at: Time.current)
+        PayrollRazorpayWireAdmission.create!(dispatch:, approval: preparation.replacement_approval, admitted_at: Time.current)
+        dispatch.observe_provider_status!("pout_replacement", "processed")
+        dispatch
+      end
+
+      def record_replacement_credit(url: credit_path, workspace: company.id, **changes)
+        Tempfile.create(["receipt", ".pdf"]) do |receipt|
+          receipt.binmode
+          receipt.write(fixture.binread + "\n% Synthetic replacement credit receipt\n")
+          receipt.flush
+          upload = Rack::Test::UploadedFile.new(receipt.path, "application/pdf", original_filename: "private-beneficiary.pdf")
+          payload = { **dispatch_command.fetch(:payload), amount: format("%.2f", payout.amount_minor.to_d / 100),
+                      credited_on: Date.current.iso8601, reference: credit_reference, file: upload }.merge(changes)
+          post url, params: { company_id: workspace, payload: }
+        end
+      end
+
+      it "lists availability, records one private receipt over GET only, and shows a known reversal under review" do
+        sign_in accounts
+        get path, params: { company_id: company.id }
+        expect(response.parsed_body).not_to have_key("replacement_credit")
+        claim
+        original = [payout, payout.bank_credit, invoice].map(&:attributes)
+        read = stub_request(:get, "#{provider_url}/pout_replacement").with(basic_auth: [provider.key_id, provider.key_secret])
+          .to_return(provider_json(provider_payout.merge(status: "processed", debit_account_number: provider.payout_account_number)))
+
+        get path, params: { company_id: company.id }
+        expect(response.parsed_body.fetch("replacement_credit")).to eq("status" => "ready", "preparation_id" => preparation.reference)
+        expect(read).not_to have_been_requested
+
+        expect { record_replacement_credit }.to change(PayrollRazorpayReplacementCreditEvidence, :count).by(1)
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body).to eq("replacement_credit" => { "status" => "recorded" })
+        evidence = PayrollRazorpayReplacementCreditEvidence.sole
+        expect(response.headers["Cache-Control"]).to include("private", "no-store")
+        expect(response.headers["Location"]).to be_nil
+        expect(request.filtered_parameters["payload"]).to eq("[FILTERED]")
+        expect(response.body).not_to include(credit_reference, evidence.receipt_blob.key, "pout_replacement", "fa_synthetic", "private-beneficiary.pdf")
+
+        expect { record_replacement_credit }.not_to change(PayrollRazorpayReplacementCreditEvidence, :count)
+        expect(response.parsed_body).to eq("replacement_credit" => { "status" => "recorded" })
+        expect(read).to have_been_requested.once
+        expect(a_request(:post, /razorpay\.com/)).not_to have_been_made
+        expect([payout, payout.bank_credit, invoice].map { |record| record.reload.attributes }).to eq(original)
+
+        get path, params: { company_id: company.id }
+        expect(response.parsed_body.fetch("replacement_credit")).to eq("status" => "recorded")
+        claim.observe_provider_status!("pout_replacement", "reversed")
+        get path, params: { company_id: company.id }
+        expect(response.parsed_body.fetch("replacement_credit")).to eq("status" => "under_review")
+        record_replacement_credit
+        expect(response).to have_http_status(:conflict)
+        expect(read).to have_been_requested.once
+        expect(PayrollRazorpayReplacementCreditEvidence.sole).to eq(evidence)
+      end
+
+      it "discards the private receipt when the provider refuses the authenticated payout read" do
+        claim
+        sign_in accounts
+        retained = [payout, payout.bank_credit, invoice, claim]
+        before = retained.map { |entry| entry.reload.attributes }
+        blob_ids = ActiveStorage::Blob.ids
+        staged = nil
+        read = stub_request(:get, "#{provider_url}/pout_replacement").with(basic_auth: [provider.key_id, provider.key_secret])
+          .to_return do
+            staged = ActiveStorage::Blob.where.not(id: blob_ids).sole
+            expect(staged.service.exist?(staged.key)).to be(true)
+            provider_json(error: { description: "Synthetic private provider refusal" }).merge(status: 503)
+          end
+
+        expect { record_replacement_credit }.not_to change(ActiveStorage::Blob, :count)
+        expect(response).to have_http_status(:conflict)
+        expect(response.parsed_body).to eq("errors" => "The exact test replacement payout could not be verified as processed")
+        expect(read).to have_been_requested.once
+        expect(staged.service.exist?(staged.key)).to be(false)
+        expect(retained.map { |entry| entry.reload.attributes }).to eq(before)
+        expect(PayrollRazorpayReplacementCreditEvidence.count).to be_zero
+        expect(a_request(:post, /razorpay\.com/)).not_to have_been_made
+      end
+
+      it "rejects unauthorized, stale, cross-run, malformed and live-source commands without a provider read" do
+        claim
+        sign_in owner
+        get path, params: { company_id: company.id }
+        expect(response).to have_http_status(:forbidden)
+        record_replacement_credit
+        expect(response).to have_http_status(:forbidden)
+
+        sign_in accounts
+        record_replacement_credit(workspace: company.id + 1)
+        expect(response).to have_http_status(:conflict)
+        other_run = PayrollRun.create!(company:, period: run.period.next_month, currency: run.currency,
+          accounts_reviewer: accounts, final_reviewer: owner)
+        create(:timesheet_entry, user: worker, project: work_entry.project, work_date: other_run.period + 1.day, duration: 480)
+        record_synthetic_pto_treatment(period: other_run.period)
+        other_revision = Payroll::ConsultantRevision.new(other_run, actor: accounts).create!(
+          consultants: [{ employment_id: employment.id, acknowledged: true }], cutoff: Date.current.iso8601,
+          expected_digest: nil, idempotency_key: "other-run-credit-boundary")
+        other_run_path = "payroll_runs/#{other_run.id}/"
+        get path.sub("payroll_runs/#{run.id}/", other_run_path), params: { company_id: company.id }
+        expect(response).to have_http_status(:not_found)
+        storage = ActiveStorage::Blob.service
+        allow(storage).to receive(:upload).and_call_original
+        expect do
+          record_replacement_credit(url: credit_path.sub("payroll_runs/#{run.id}/", other_run_path), expected_digest: other_revision.digest)
+        end.not_to change(ActiveStorage::Blob, :count)
+        expect(response).to have_http_status(:not_found)
+        expect(storage).not_to have_received(:upload)
+        record_replacement_credit(expected_digest: revision.digest)
+        expect(response).to have_http_status(:conflict)
+        record_replacement_credit(preparation_id: SecureRandom.uuid)
+        expect(response).to have_http_status(:not_found)
+        post credit_path, params: { company_id: company.id }
+        expect(response).to have_http_status(:bad_request)
+        record_replacement_credit(file: "not an upload")
+        expect(response).to have_http_status(:unprocessable_content)
+
+        provider.update!(key_id: "rzp_live_synthetic")
+        get path, params: { company_id: company.id }
+        expect(response.parsed_body.fetch("replacement_credit")).to eq("status" => "held")
+        record_replacement_credit
+        expect(response).to have_http_status(:conflict)
+        allow(ENV).to receive(:[]).with("MIRU_PAYROLL_ENABLED").and_return("false")
+        get path, params: { company_id: company.id }
+        expect(response).to have_http_status(:forbidden)
+        record_replacement_credit
+        expect(response).to have_http_status(:forbidden)
+        expect(PayrollRazorpayReplacementCreditEvidence.count).to be_zero
+        expect(a_request(:any, /razorpay\.com/)).not_to have_been_made
+      end
+    end
+
     it "blocks a changed funding source and leaves an existing claim held without a provider read" do
       sign_in owner
       allow(ENV).to receive(:[]).with(Payroll::RazorpayWrites::SWITCH).and_return(nil)

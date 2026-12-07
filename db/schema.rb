@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_211000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_214000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -45,6 +45,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_211000) do
     t.string "key", null: false
     t.text "metadata"
     t.string "service_name", null: false
+    t.index ["created_at", "id"], name: "index_active_storage_blobs_on_razorpay_receipt_recovery", where: "((key)::text ~~ 'payroll/razorpay-replacement-receipts/%'::text)"
     t.index ["key"], name: "index_active_storage_blobs_on_key", unique: true
   end
 
@@ -2143,6 +2144,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_211000) do
     t.index ["return_review_id", "payroll_revision_id"], name: "one_razorpay_replacement_approval_per_revision", unique: true
   end
 
+  create_table "payroll_razorpay_replacement_credit_evidence", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "dispatch_id", null: false
+    t.bigint "wire_admission_id", null: false
+    t.bigint "original_credit_id", null: false
+    t.bigint "capture_revision_id", null: false
+    t.bigint "actor_id", null: false
+    t.bigint "receipt_blob_id", null: false
+    t.string "environment", default: "test", null: false
+    t.string "provider_payout_id", null: false
+    t.bigint "amount_minor", null: false
+    t.date "credited_on", null: false
+    t.text "reference", null: false
+    t.string "reference_digest", limit: 64, null: false
+    t.jsonb "receipt_descriptor", null: false
+    t.datetime "observed_at", null: false
+    t.datetime "created_at", null: false
+    t.index ["actor_id"], name: "index_payroll_razorpay_replacement_credit_evidence_on_actor_id"
+    t.index ["capture_revision_id"], name: "idx_on_capture_revision_id_dcd4b91932"
+    t.index ["company_id", "reference_digest"], name: "razorpay_credit_evidence_reference", unique: true
+    t.index ["company_id"], name: "idx_on_company_id_eaa0fa191d"
+    t.index ["dispatch_id"], name: "one_razorpay_credit_evidence_per_dispatch", unique: true
+    t.index ["original_credit_id"], name: "idx_on_original_credit_id_307ba5acbe"
+    t.index ["receipt_blob_id"], name: "one_razorpay_credit_evidence_per_receipt", unique: true
+    t.index ["wire_admission_id"], name: "idx_on_wire_admission_id_cb7b8e5d64"
+    t.check_constraint "environment::text = 'test'::text AND amount_minor >= 100 AND reference_digest::text ~ '^[a-f0-9]{64}$'::text AND provider_payout_id::text ~ '^pout_[A-Za-z0-9]+$'::text", name: "razorpay_credit_evidence_test_values"
+  end
+
   create_table "payroll_razorpay_replacement_dispatches", force: :cascade do |t|
     t.bigint "preparation_id", null: false
     t.bigint "claimed_by_id", null: false
@@ -3335,6 +3364,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_211000) do
   add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_approvals", column: "final_approval_id"
   add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_razorpay_return_reviews", column: "return_review_id"
   add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_revisions"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "active_storage_blobs", column: "receipt_blob_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "companies"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "payroll_india_credits", column: "original_credit_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "payroll_razorpay_replacement_dispatches", column: "dispatch_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "payroll_razorpay_wire_admissions", column: "wire_admission_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "payroll_revisions", column: "capture_revision_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "users", column: "actor_id"
   add_foreign_key "payroll_razorpay_replacement_dispatches", "payroll_razorpay_payouts", column: "original_payout_id"
   add_foreign_key "payroll_razorpay_replacement_dispatches", "payroll_razorpay_replacement_preparations", column: "preparation_id"
   add_foreign_key "payroll_razorpay_replacement_dispatches", "users", column: "claimed_by_id"
@@ -4356,6 +4392,70 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_211000) do
   execute <<~SQL
     CREATE TRIGGER razorpay_wire_admission_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_wire_admissions
     FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_wire_admission();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_credit_evidence()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      target_run_id bigint;
+      target_original_id bigint;
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay replacement credit evidence is immutable';
+      END IF;
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay replacement credit evidence in a read committed transaction';
+      END IF;
+
+      SELECT original.payroll_run_id, original.id INTO target_run_id, target_original_id
+      FROM public.payroll_razorpay_replacement_dispatches dispatch
+      JOIN public.payroll_razorpay_payouts original ON original.id = dispatch.original_payout_id
+      WHERE dispatch.id = NEW.dispatch_id;
+
+      PERFORM id FROM public.payroll_runs WHERE id = target_run_id FOR UPDATE;
+      PERFORM id FROM public.payroll_razorpay_payouts WHERE id = target_original_id FOR UPDATE;
+
+      PERFORM dispatch.id
+      FROM public.payroll_razorpay_replacement_dispatches dispatch
+      JOIN public.payroll_razorpay_replacement_preparations preparation ON preparation.id = dispatch.preparation_id
+      JOIN public.payroll_razorpay_replacement_approvals prepared_approval ON prepared_approval.id = preparation.replacement_approval_id
+      JOIN public.payroll_razorpay_wire_admissions admission ON admission.id = NEW.wire_admission_id AND admission.dispatch_id = dispatch.id
+      JOIN public.payroll_razorpay_replacement_approvals approval ON approval.id = admission.approval_id
+      JOIN public.payroll_razorpay_return_reviews review ON review.id = approval.return_review_id
+      JOIN public.payroll_razorpay_payouts original ON original.id = dispatch.original_payout_id
+      JOIN public.payroll_india_credits credit ON credit.id = NEW.original_credit_id AND credit.payroll_razorpay_payout_id = original.id
+      JOIN public.payroll_runs run ON run.id = target_run_id
+      WHERE dispatch.id = NEW.dispatch_id AND dispatch.wire_admission_enabled AND dispatch.status = 'processed'
+        AND dispatch.provider_payout_id = NEW.provider_payout_id AND dispatch.amount_minor = NEW.amount_minor
+        AND dispatch.source_context_digest = original.source_context_digest
+        AND dispatch.fund_account_id = original.validated_fund_account_id
+        AND admission.stopped_before_wire_at IS NULL AND admission.admitted_at <= NEW.observed_at
+        AND preparation.original_payout_id = original.id AND original.id = target_original_id
+        AND original.payout_status = 'reversed' AND original.released_at IS NULL AND original.credit_settled_at IS NOT NULL
+        AND original.amount_minor = NEW.amount_minor AND credit.amount_minor = NEW.amount_minor AND credit.reference_digest <> NEW.reference_digest
+        AND review.payroll_razorpay_payout_id = original.id AND review.amount_minor = NEW.amount_minor
+        AND approval.return_review_id = prepared_approval.return_review_id
+        AND run.currency = 'INR' AND run.accounts_reviewer_id = NEW.actor_id
+        AND run.company_id = NEW.company_id AND original.company_id = NEW.company_id AND credit.company_id = NEW.company_id
+        AND approval.company_id = NEW.company_id AND review.company_id = NEW.company_id
+        AND NEW.capture_revision_id = (
+          SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1
+        )
+      FOR UPDATE OF dispatch, admission;
+
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement credit evidence requires the admitted payout and its retained original credit';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_credit_evidence_guard
+      BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_credit_evidence
+      FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_credit_evidence();
   SQL
   execute <<~SQL
     CREATE OR REPLACE FUNCTION public.validate_payroll_remittance_document()

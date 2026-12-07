@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { isAxiosError } from "axios";
 
 import {
   RazorpayRecoveryEvidence,
@@ -118,10 +119,17 @@ const RecoveryEvidence = ({
   const [data, setData] = useState<RazorpayRecoveryEvidence>();
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<"evidence" | "return">();
-  const [saving, setSaving] = useState<"evidence" | "return" | "review">();
+  const [saving, setSaving] = useState<
+    "evidence" | "return" | "review" | "credit" | "credit-refresh"
+  >();
   const active = useRef<InstanceType<typeof window.AbortController>>();
   const command = useRef<string>();
+  const errorAlert = useRef<HTMLParagraphElement>(null);
+  const focusCreditError = useRef(false);
+  const creditStatus = useRef<HTMLParagraphElement>(null);
+  const focusCreditStatus = useRef(false);
   const bankReturn = data?.bank_return;
+  const replacementCredit = data?.replacement_credit;
   const bankStatements = data?.recovery_documents.filter(document =>
     bankReturn?.statement_ids?.includes(document.id)
   );
@@ -148,6 +156,20 @@ const RecoveryEvidence = ({
 
     return () => request.abort();
   }, [loadEvidence]);
+
+  useEffect(() => {
+    if (focusCreditError.current && errorAlert.current) {
+      focusCreditError.current = false;
+      errorAlert.current.focus();
+    }
+  }, [error]);
+
+  useEffect(() => {
+    if (focusCreditStatus.current && creditStatus.current) {
+      focusCreditStatus.current = false;
+      creditStatus.current.focus();
+    }
+  }, [replacementCredit]);
 
   const submit = async (form: React.ElementRef<"form">) => {
     const request = active.current;
@@ -276,6 +298,61 @@ const RecoveryEvidence = ({
     }
   };
 
+  const recordReplacementCredit = async (form: React.ElementRef<"form">) => {
+    const request = active.current;
+
+    if (
+      !request ||
+      request.signal.aborted ||
+      saving ||
+      replacementCredit?.status !== "ready"
+    ) {
+      return;
+    }
+
+    const body = new FormData(form);
+
+    body.set("payload[expected_digest]", revisionDigest);
+    body.set("payload[preparation_id]", replacementCredit.preparation_id);
+    setSaving("credit");
+    setError("");
+    setSaved(undefined);
+
+    try {
+      const response = await payrollApi.recordRazorpayReplacementCredit(
+        runId,
+        payoutId,
+        companyId,
+        body,
+        request.signal
+      );
+
+      if (request.signal.aborted) return;
+
+      form.reset();
+      focusCreditStatus.current = true;
+      setData(
+        current =>
+          current && {
+            ...current,
+            replacement_credit: response.data.replacement_credit,
+          }
+      );
+    } catch (reason) {
+      if (request.signal.aborted) return;
+
+      focusCreditError.current = true;
+      setError(errorMessage(reason, issueLabel));
+
+      if (isAxiosError(reason) && reason.response?.status === 409) {
+        setSaving("credit-refresh");
+        await loadEvidence(request.signal).catch(() => undefined);
+      }
+    } finally {
+      if (!request.signal.aborted) setSaving(undefined);
+    }
+  };
+
   return (
     <section
       aria-label="Payout recovery evidence"
@@ -283,7 +360,12 @@ const RecoveryEvidence = ({
     >
       {!data && !error && <p role="status">Loading recovery evidence…</p>}
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p
+          ref={errorAlert}
+          role="alert"
+          tabIndex={-1}
+          className="text-sm text-destructive"
+        >
           {error}
         </p>
       )}
@@ -499,6 +581,83 @@ const RecoveryEvidence = ({
             <p role="status" className="text-sm">
               Full bank return confirmed. The payout remains on hold.
             </p>
+          )}
+        </div>
+      )}
+      {replacementCredit && (
+        <div className="space-y-2 border-t pt-3">
+          <h3 className="font-medium">Test replacement credit</h3>
+          <p ref={creditStatus} role="status" tabIndex={-1} className="text-sm">
+            {replacementCredit.status === "recorded" &&
+              "Test replacement credit recorded. The original payout remains on hold."}
+            {replacementCredit.status === "under_review" &&
+              "Replacement credit is under review."}
+            {replacementCredit.status === "held" &&
+              "Replacement credit is on hold."}
+          </p>
+          {data?.can_record && replacementCredit.status === "ready" && (
+            <form
+              aria-label="Record test replacement credit"
+              onSubmit={event => {
+                event.preventDefault();
+                void recordReplacementCredit(event.currentTarget);
+              }}
+            >
+              <fieldset disabled={Boolean(saving)} className="space-y-2">
+                <div>
+                  <Label htmlFor={`${fieldId}-credit-amount`}>
+                    Credited amount (INR)
+                  </Label>
+                  <Input
+                    id={`${fieldId}-credit-amount`}
+                    name="payload[amount]"
+                    inputMode="decimal"
+                    pattern="[0-9]+(\.[0-9]{1,2})?"
+                    required
+                  />
+                </div>
+                <div>
+                  <Label htmlFor={`${fieldId}-credit-date`}>
+                    Beneficiary credit date
+                  </Label>
+                  <Input
+                    id={`${fieldId}-credit-date`}
+                    name="payload[credited_on]"
+                    type="date"
+                    required
+                  />
+                </div>
+                <div>
+                  <Label htmlFor={`${fieldId}-credit-reference`}>
+                    Beneficiary credit reference
+                  </Label>
+                  <Input
+                    id={`${fieldId}-credit-reference`}
+                    name="payload[reference]"
+                    autoComplete="off"
+                    maxLength={200}
+                    required
+                  />
+                </div>
+                <div>
+                  <Label htmlFor={`${fieldId}-credit-file`}>
+                    Beneficiary credit receipt
+                  </Label>
+                  <Input
+                    id={`${fieldId}-credit-file`}
+                    name="payload[file]"
+                    type="file"
+                    accept="application/pdf,image/png,image/jpeg"
+                    required
+                  />
+                </div>
+                <Button type="submit">
+                  {saving === "credit"
+                    ? "Recording credit…"
+                    : "Record test replacement credit"}
+                </Button>
+              </fieldset>
+            </form>
           )}
         </div>
       )}
