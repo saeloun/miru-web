@@ -258,7 +258,11 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
   end
 
   def razorpay_submit_requests(payout)
-    path = "/api/v1/payroll_runs/#{run.id}/razorpay_payouts/#{payout.id}/submit"
+    razorpay_post_requests("#{payout.id}/submit")
+  end
+
+  def razorpay_post_requests(action)
+    path = "/api/v1/payroll_runs/#{run.id}/razorpay_payouts/#{action}"
     page.driver.network_traffic(:all).select do |exchange|
       request = exchange.request
       request&.method == "POST" && URI.parse(request.url).path == path
@@ -329,7 +333,7 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
         end
         expect(page).to have_text("Existing transfer retained")
         click_button "Reload payroll review"
-        within("[data-testid='preparation-consultant-#{employment.id}']") do
+        within(find("[data-testid='preparation-consultant-#{employment.id}']", wait: 60)) do
           expect(page).to have_text("Can be included")
           expect(page).to have_no_text("Existing transfer retained")
         end
@@ -358,17 +362,24 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
         sign_out accounts
         sign_in owner
         visit "/payroll/#{run.id}"
-        within("[aria-label='RazorpayX salary']") do
-          expect(page).to have_text("active · rejected", wait: 60)
+        razorpay_panel = "[aria-label='RazorpayX salary']"
+        within(find(razorpay_panel, text: "active · rejected", wait: 60)) do
           expect(page).to have_button("Check account", disabled: true)
           expect(page).to have_button("Pay with RazorpayX", disabled: true)
         end
         click_button "Approve as owner and reserve claims"
         expect(page).to have_text("Owner approved", wait: 60)
-        within("[aria-label='RazorpayX salary']") do
-          expect(page).to have_button("Check account", disabled: false)
-          click_button "Check account"
-          expect(page).to have_text("active · unsent")
+        within(find(razorpay_panel, wait: 60)) do
+          control = find_button("Check account", exact: true, disabled: false, wait: 60)
+          page.scroll_to(control, align: :center)
+          find_button("Check account", exact: true, disabled: false, obscured: false, wait: 60).click
+          validation_statuses = -> { razorpay_post_requests("validate_account").map { |exchange| exchange.response&.status || :pending } }
+          expect(page).to have_text("active · unsent"), -> {
+            "Expected an active, unsent payout after Check account; validation POST responses: #{validation_statuses.call.inspect}"
+          }
+          expect(validation_statuses.call).to eq([200])
+          expect(client).to have_received(:validate_bank_account).once
+          expect(client).not_to have_received(:create_bank_payout)
           accept_confirm(/Send .* via RazorpayX/) { click_button "Pay with RazorpayX" }
           expect(page).to have_text("active · processing")
         end

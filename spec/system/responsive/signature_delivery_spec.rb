@@ -75,7 +75,7 @@ RSpec.describe "Signature delivery controls", type: :system, js: true do
     click_button "Change signing connection"
     fill_in "Signing API key", with: "api_synthetic_replacement_key"
     click_button "Replace signing connection"
-    expect(page).to have_no_field("Signing API key")
+    expect(page).to have_no_field("Signing API key", disabled: :all)
     expect(page).to have_content("Company signing connected")
     expect(previous.reload.api_key).to eq(key)
     expect(previous.disabled_at).to be_present
