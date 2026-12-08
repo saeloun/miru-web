@@ -444,6 +444,34 @@ export interface RazorpaySalary {
   lines: RazorpaySalaryLine[];
 }
 
+export interface ContractorPaymentConsultant {
+  id: number;
+  name: string;
+  email: string;
+}
+
+export interface ContractorPaymentRecord {
+  id: number;
+  employment_id: number;
+  name: string;
+  email: string;
+  amount_minor: number;
+  tax_minor: number;
+  purpose: string;
+  execute_on: string;
+  remarks: string | null;
+  status: string;
+  provider_payment_id: number | null;
+  failure_message: string | null;
+}
+
+export interface ContractorPayments {
+  writes_enabled: boolean;
+  credentials_configured: boolean;
+  consultants: ContractorPaymentConsultant[];
+  payments: ContractorPaymentRecord[];
+}
+
 type RequestSignal = InstanceType<typeof window.AbortController>["signal"];
 
 type Payload = Record<string, unknown>;
@@ -542,6 +570,19 @@ export const payrollApi = {
       companyId,
       signal
     ),
+  contractorPayments: (companyId: string, signal: RequestSignal) =>
+    get("/payroll_contractor_payments", companyId, signal),
+  createContractorPayment: (companyId: string, payload: Payload) =>
+    post("/payroll_contractor_payments", companyId, {
+      contractor_payment: payload,
+    }),
+  deleteContractorPayment: (companyId: string, id: number) =>
+    http.delete(`/payroll_contractor_payments/${encodeURIComponent(id)}`, {
+      data: { company_id: companyId },
+      skipErrorToast: true,
+    }),
+  syncContractorPayments: (companyId: string) =>
+    post("/payroll_contractor_payments/sync", companyId),
   razorpaySalary: (id: string, companyId: string, signal: RequestSignal) =>
     get(
       `/payroll_runs/${encodeURIComponent(id)}/razorpay_payouts`,
