@@ -445,6 +445,10 @@ namespace :api, defaults: { format: "json" } do
       post :recipients
     end
 
+    resources :payroll_contractor_payments, only: [:index, :create, :destroy] do
+      post :sync, on: :collection
+    end
+
     resources :payroll_runs, only: [:index, :show, :create] do
       resources :consultant_invoices, only: [:index], controller: "payroll_consultant_invoices" do
         collection do

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -1633,6 +1633,38 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
     t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_razorpay_payout_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_payment_source"
   end
 
+  create_table "payroll_contractor_payments", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "employment_id", null: false
+    t.bigint "created_by_id", null: false
+    t.bigint "provider_payment_id"
+    t.bigint "amount_minor", null: false
+    t.bigint "tax_minor", default: 0, null: false
+    t.string "purpose", null: false
+    t.date "execute_on", null: false
+    t.string "remarks"
+    t.string "reference_token", null: false
+    t.string "status", default: "unknown", null: false
+    t.string "failure_message"
+    t.datetime "paid_at"
+    t.datetime "deleted_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["company_id"], name: "index_payroll_contractor_payments_on_company_id"
+    t.index ["created_by_id"], name: "index_payroll_contractor_payments_on_created_by_id"
+    t.index ["employment_id"], name: "index_payroll_contractor_payments_on_employment_id"
+    t.index ["employment_id"], name: "index_payroll_contractor_payments_one_unknown", unique: true, where: "((status)::text = 'unknown'::text)"
+    t.index ["provider_payment_id"], name: "index_payroll_contractor_payments_on_provider_payment", unique: true, where: "(provider_payment_id IS NOT NULL)"
+    t.index ["reference_token"], name: "index_payroll_contractor_payments_on_reference_token", unique: true
+    t.check_constraint "amount_minor > 0", name: "payroll_contractor_payment_amount"
+    t.check_constraint "char_length(reference_token::text) >= 1 AND char_length(reference_token::text) <= 64", name: "payroll_contractor_payment_reference"
+    t.check_constraint "failure_message IS NULL OR char_length(failure_message::text) <= 300", name: "payroll_contractor_payment_failure"
+    t.check_constraint "purpose::text = ANY (ARRAY['professional-services'::character varying, 'technical-services'::character varying, 'commission'::character varying, 'interest'::character varying, 'contractor-ind'::character varying, 'contractor-other'::character varying, 'rent-land'::character varying, 'rent-plan'::character varying, 'reimb-no-tds'::character varying]::text[])", name: "payroll_contractor_payment_purpose"
+    t.check_constraint "remarks IS NULL OR char_length(remarks::text) <= 500", name: "payroll_contractor_payment_remarks"
+    t.check_constraint "status::text = ANY (ARRAY['unknown'::character varying, 'rejected'::character varying, 'pending'::character varying, 'paid'::character varying, 'deleted'::character varying]::text[])", name: "payroll_contractor_payment_status"
+    t.check_constraint "tax_minor >= 0", name: "payroll_contractor_payment_tax"
+  end
+
   create_table "payroll_expense_reservations", force: :cascade do |t|
     t.bigint "company_id", null: false
     t.bigint "expense_id", null: false
@@ -3126,6 +3158,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_132000) do
   add_foreign_key "payroll_consultant_invoices", "payroll_revisions"
   add_foreign_key "payroll_consultant_invoices", "payroll_runs"
   add_foreign_key "payroll_consultant_invoices", "users", column: "issuer_id"
+  add_foreign_key "payroll_contractor_payments", "companies"
+  add_foreign_key "payroll_contractor_payments", "employments"
+  add_foreign_key "payroll_contractor_payments", "users", column: "created_by_id"
   add_foreign_key "payroll_expense_reservations", "companies"
   add_foreign_key "payroll_expense_reservations", "employments"
   add_foreign_key "payroll_expense_reservations", "expenses"
