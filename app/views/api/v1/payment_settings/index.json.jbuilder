@@ -41,6 +41,8 @@ json.providers do
     json.sms_notifications_enabled razorpay_provider&.sms_notifications_enabled? || false
     json.payouts_enabled razorpay_provider&.payouts_enabled? || false
     json.payout_account_number razorpay_provider&.payout_account_number
+    json.payroll_api_id razorpay_provider&.payroll_api_id
+    json.payroll_api_key_configured razorpay_provider&.payroll_api_key.present? || false
     json.payout_upi_id razorpay_provider&.payout_upi_id
     json.payout_purpose razorpay_provider&.payout_purpose || "payout"
     json.payout_queue_if_low_balance razorpay_provider&.payout_queue_if_low_balance? || false
