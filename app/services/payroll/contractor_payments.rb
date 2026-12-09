@@ -114,34 +114,32 @@ module Payroll
         provider_id = provider_payment_id(body["payment-id"])
         raise PaymentProviders::RazorpayPayrollClient::Error unless body.is_a?(Hash) && body["status"] == "ok" && provider_id
 
-        payment.with_lock do
-          return payment unless payment.status == "unknown"
-
-          payment.update!(status: "pending", provider_payment_id: provider_id, failure_message: nil)
-        end
-        payment
+        mark_pending_if_unknown!(payment, provider_id)
       rescue PaymentProviders::RazorpayPayrollClient::Rejected => error
-        payment.with_lock do
-          payment.update!(status: "rejected", failure_message: safe_failure(error.message)) if payment.status == "unknown"
-        end
-        blocked!(error.message)
+        reject_if_unknown!(payment, safe_failure(error.message), error.message)
       rescue PaymentProviders::RazorpayPayrollClient::CredentialsMissing
-        payment.with_lock do
-          if payment.status == "unknown"
-            payment.update!(status: "rejected", failure_message: "RazorpayX Payroll API credentials were missing")
-          end
-        end
-        blocked!("razorpay_payroll_not_configured")
+        reject_if_unknown!(payment, "RazorpayX Payroll API credentials were missing", "razorpay_payroll_not_configured")
       rescue PaymentProviders::RazorpayPayrollClient::NotSent => error
-        payment.with_lock do
-          payment.update!(status: "rejected", failure_message: safe_failure(error.message)) if payment.status == "unknown"
-        end
-        blocked!("razorpay_payroll_not_sent")
+        reject_if_unknown!(payment, safe_failure(error.message), "razorpay_payroll_not_sent")
       rescue PaymentProviders::RazorpayPayrollClient::Error
         adopt_after_unknown!(payment)
         raise OutcomeUnknown unless payment.reload.status == "pending"
 
         payment
+      end
+
+      def mark_pending_if_unknown!(payment, provider_id)
+        payment.with_lock do
+          payment.update!(status: "pending", provider_payment_id: provider_id, failure_message: nil) if payment.status == "unknown"
+        end
+        payment
+      end
+
+      def reject_if_unknown!(payment, message, code)
+        payment.with_lock do
+          payment.update!(status: "rejected", failure_message: message) if payment.status == "unknown"
+        end
+        blocked!(code)
       end
 
       def adopt_after_unknown!(payment)

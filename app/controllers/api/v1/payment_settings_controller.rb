@@ -205,28 +205,36 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
     end
 
     def razorpay_provider_attributes
-      key_id = razorpay_params.key?(:key_id) ? razorpay_params[:key_id].to_s.strip : razorpay_provider.key_id.to_s.strip
+      key_id = razorpay_string(:key_id)
       secret = razorpay_params[:key_secret].to_s.strip
 
       attrs = {
         connected: key_id.present? && (secret.present? || razorpay_provider.key_secret.present?),
-        enabled: razorpay_params.key?(:enabled) ? boolean_type.cast(razorpay_params[:enabled]) : razorpay_provider.enabled?,
+        enabled: razorpay_flag(:enabled),
         accepted_payment_methods: ["razorpay"],
-        enabled_on_invoices: razorpay_params.key?(:enabled_on_invoices) ? boolean_type.cast(razorpay_params[:enabled_on_invoices]) : razorpay_provider.enabled_on_invoices?,
+        enabled_on_invoices: razorpay_flag(:enabled_on_invoices),
         key_id:,
-        linked_account_id: razorpay_params.key?(:linked_account_id) ? razorpay_params[:linked_account_id].to_s.strip : razorpay_provider.linked_account_id.to_s.strip,
-        platform_fee_percent: razorpay_params.key?(:platform_fee_percent) ? razorpay_params[:platform_fee_percent].to_s.strip : razorpay_provider.platform_fee_percent.to_s.strip,
-        route_transfers_enabled: razorpay_params.key?(:route_transfers_enabled) ? boolean_type.cast(razorpay_params[:route_transfers_enabled]) : razorpay_provider.route_transfers_enabled?,
-        sms_notifications_enabled: razorpay_params.key?(:sms_notifications_enabled) ? (razorpay_sms_notifications_allowed? && boolean_type.cast(razorpay_params[:sms_notifications_enabled])) : razorpay_provider.sms_notifications_enabled?,
-        payouts_enabled: razorpay_params.key?(:payouts_enabled) ? boolean_type.cast(razorpay_params[:payouts_enabled]) : razorpay_provider.payouts_enabled?,
-        payout_account_number: razorpay_params.key?(:payout_account_number) ? razorpay_params[:payout_account_number].to_s.strip : razorpay_provider.payout_account_number.to_s.strip,
-        payout_upi_id: razorpay_params.key?(:payout_upi_id) ? razorpay_params[:payout_upi_id].to_s.strip : razorpay_provider.payout_upi_id.to_s.strip,
-        payout_purpose: razorpay_params.key?(:payout_purpose) ? razorpay_params[:payout_purpose].to_s.strip : razorpay_provider.payout_purpose.to_s.strip,
-        payout_queue_if_low_balance: razorpay_params.key?(:payout_queue_if_low_balance) ? boolean_type.cast(razorpay_params[:payout_queue_if_low_balance]) : razorpay_provider.payout_queue_if_low_balance?
+        linked_account_id: razorpay_string(:linked_account_id),
+        platform_fee_percent: razorpay_string(:platform_fee_percent),
+        route_transfers_enabled: razorpay_flag(:route_transfers_enabled),
+        sms_notifications_enabled: razorpay_sms_notifications_allowed? && razorpay_flag(:sms_notifications_enabled),
+        payouts_enabled: razorpay_flag(:payouts_enabled),
+        payout_account_number: razorpay_string(:payout_account_number),
+        payout_upi_id: razorpay_string(:payout_upi_id),
+        payout_purpose: razorpay_string(:payout_purpose),
+        payout_queue_if_low_balance: razorpay_flag(:payout_queue_if_low_balance)
       }
       attrs[:payroll_api_id] = razorpay_params[:payroll_api_id].to_s.strip.presence if razorpay_params.key?(:payroll_api_id)
 
       attrs
+    end
+
+    def razorpay_string(key)
+      razorpay_params.key?(key) ? razorpay_params[key].to_s.strip : razorpay_provider.public_send(key).to_s.strip
+    end
+
+    def razorpay_flag(key)
+      razorpay_params.key?(key) ? boolean_type.cast(razorpay_params[key]) : razorpay_provider.public_send("#{key}?")
     end
 
     def paypal_webhook_url
