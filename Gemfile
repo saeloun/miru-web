@@ -147,7 +147,7 @@ gem "ruby_audit", require: false
 
 # For reporting messages, exceptions, and tracing events.
 gem "sentry-rails"
-gem "sentry-ruby", "~> 5.17"
+gem "sentry-ruby", "~> 7.3"
 
 gem "rubyzip", "~> 3.4"
 
