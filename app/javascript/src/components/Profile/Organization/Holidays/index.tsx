@@ -11,7 +11,11 @@ import { sendGAPageView } from "utils/googleAnalytics";
 import { i18n } from "../../../../i18n";
 
 import OrganizationHolidaysEditor from "./Editor";
-import { companyDateFormat, makePayload } from "./utils";
+import {
+  companyDateFormat,
+  holidayDisplayFormat,
+  normalizeHoliday,
+} from "./utils";
 
 const Holidays = () => {
   const [holidayList, setHolidayList] = useState([]);
@@ -53,52 +57,14 @@ const Holidays = () => {
     Record<number, Record<string, string[]>>
   >({});
 
-  const { isDesktop, company, companyRole } = useUserContext();
-  const dateFormat = companyDateFormat(company?.date_format);
+  const { isDesktop, company, companyRole, locale } = useUserContext();
+  const apiDateFormat = companyDateFormat(
+    company?.dateFormat ?? company?.date_format
+  );
+  const dateFormat = holidayDisplayFormat(locale, apiDateFormat);
   const canManageHolidays = companyRole === "admin" || companyRole === "owner";
 
   const navigate = useNavigate();
-
-  const sortHolidaysByDate = useCallback(
-    holidays => {
-      const toSortableTime = (value: string) => {
-        if (!value) return Number.MAX_SAFE_INTEGER;
-
-        const parts = value.split(".");
-        if (parts.length !== 3) return Number.MAX_SAFE_INTEGER;
-
-        const [first, second, third] = parts;
-        let year = "";
-        let month = "";
-        let day = "";
-
-        switch (dateFormat) {
-          case "YYYY.MM.DD":
-            [year, month, day] = [first, second, third];
-            break;
-          case "MM.DD.YYYY":
-            [month, day, year] = [first, second, third];
-            break;
-          default:
-            [day, month, year] = [first, second, third];
-            break;
-        }
-
-        const normalizedDate = `${year}-${month.padStart(
-          2,
-          "0"
-        )}-${day.padStart(2, "0")}`;
-        const timestamp = Date.parse(normalizedDate);
-
-        return Number.isNaN(timestamp) ? Number.MAX_SAFE_INTEGER : timestamp;
-      };
-
-      return [...holidays].sort(
-        (left, right) => toSortableTime(left.date) - toSortableTime(right.date)
-      );
-    },
-    [dateFormat]
-  );
 
   useOutsideClick(wrapperRef, () => {
     setShowDatePicker({
@@ -138,17 +104,17 @@ const Holidays = () => {
         time_period_optional_holidays &&
           setOptionalRepetitionType(time_period_optional_holidays);
 
-        const newNationalHolidays = sortHolidaysByDate(
-          national_holidays.map(holiday => ({
-            ...holiday,
-          }))
-        );
+        const sortedHolidays = items =>
+          items
+            .map(holiday => normalizeHoliday(holiday, apiDateFormat))
+            .sort((left, right) =>
+              (left.date || "9999-99-99").localeCompare(
+                right.date || "9999-99-99"
+              )
+            );
 
-        const newOptionalHolidays = sortHolidaysByDate(
-          optional_holidays.map(holiday => ({
-            ...holiday,
-          }))
-        );
+        const newNationalHolidays = sortedHolidays(national_holidays);
+        const newOptionalHolidays = sortedHolidays(optional_holidays);
 
         const cloneHolidays = holidayItems =>
           holidayItems.map(holiday => ({ ...holiday }));
@@ -172,7 +138,7 @@ const Holidays = () => {
         setCurrentYearOptionalHolidays([]);
       }
     },
-    [currentYear, sortHolidaysByDate]
+    [currentYear, apiDateFormat]
   );
 
   const fetchHolidays = useCallback(async () => {
@@ -403,10 +369,7 @@ const Holidays = () => {
       return;
     }
 
-    const totalHolidayList = makePayload(
-      [...holidayList, ...optionalHolidaysList],
-      dateFormat
-    );
+    const totalHolidayList = [...holidayList, ...optionalHolidaysList];
 
     const payload = {
       holiday: {

@@ -11,6 +11,7 @@ json.holidays holidays do |holiday|
   json.national_holidays holiday.holiday_infos.kept.national.each do |holiday_info|
     json.id holiday_info.id
     json.date CompanyDateFormattingService.new(holiday_info.date, company: current_company).process
+    json.iso_date holiday_info.date&.iso8601
     json.name holiday_info.name
     json.category holiday_info.category
   end
@@ -18,6 +19,7 @@ json.holidays holidays do |holiday|
   json.optional_holidays holiday.holiday_infos.kept.optional.each do |holiday_info|
     json.id holiday_info.id
     json.date CompanyDateFormattingService.new(holiday_info.date, company: current_company).process
+    json.iso_date holiday_info.date&.iso8601
     json.name holiday_info.name
     json.category holiday_info.category
   end

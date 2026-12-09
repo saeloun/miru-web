@@ -17,7 +17,12 @@ import { i18n } from "../../../../i18n";
 import CustomReactSelect from "common/CustomReactSelect";
 import SingleYearDatePicker from "common/CustomYearPicker/SingleYearDatePicker";
 import { allocationFrequency } from "constants/leaveType";
-import { customStyles } from "./utils";
+import {
+  customStyles,
+  formatHolidayDate,
+  holidayDateValueFormat,
+  parseHolidayDate,
+} from "./utils";
 
 const monthLabels = [
   i18n.t("monthJan"),
@@ -43,24 +48,6 @@ const weekdayLabels = [
   i18n.t("holidaysSettings.weekdays.fri"),
   i18n.t("holidaysSettings.weekdays.sat"),
 ];
-
-const buildHolidayDate = (date, dateFormat) => {
-  if (!date) return null;
-
-  const parsedDate = dayjs(
-    date,
-    [dateFormat, "DD.MM.YYYY", "YYYY-MM-DD"],
-    true
-  );
-
-  if (parsedDate.isValid()) {
-    return parsedDate;
-  }
-
-  const fallbackDate = dayjs(date);
-
-  return fallbackDate.isValid() ? fallbackDate : null;
-};
 
 const buildMonthGrid = (year, month) => {
   const firstDay = dayjs(new Date(year, month, 1));
@@ -120,9 +107,9 @@ const OrganizationHolidaysEditor = ({
   const categorySortOrder = { public: 0, optional: 1 };
   const allHolidays = [...holidayList, ...optionalHolidaysList]
     .map(holiday => {
-      const holidayDate = buildHolidayDate(holiday.date, dateFormat);
+      const holidayDate = parseHolidayDate(holiday.date);
 
-      if (!holidayDate) return null;
+      if (!holidayDate.isValid()) return null;
 
       return {
         ...holiday,
@@ -362,7 +349,10 @@ const OrganizationHolidaysEditor = ({
                               placeholder={i18n.t(
                                 "holidaysSettings.selectDate"
                               )}
-                              value={holiday.date}
+                              value={formatHolidayDate(
+                                holiday.date,
+                                dateFormat
+                              )}
                             />
                             <Calendar
                               className="absolute right-3 top-1/2 -translate-y-1/2 text-primary"
@@ -374,7 +364,7 @@ const OrganizationHolidaysEditor = ({
                             showDatePicker.visibility && (
                               <div className="absolute z-10 mt-1">
                                 <SingleYearDatePicker
-                                  dateFormat={dateFormat}
+                                  dateFormat={holidayDateValueFormat}
                                   selectedYear={currentYear}
                                   setVisibility={showDatePicker.visibility}
                                   wrapperRef={wrapperRef}
@@ -460,7 +450,7 @@ const OrganizationHolidaysEditor = ({
                           className="border-b border-border last:border-0 hover:bg-muted/20 transition-colors"
                         >
                           <td className="px-4 py-3 text-sm font-geist-regular text-foreground">
-                            {holiday.date}
+                            {formatHolidayDate(holiday.date, dateFormat)}
                           </td>
                           <td className="px-4 py-3 text-sm font-geist-regular text-foreground">
                             {holiday.name}
@@ -635,7 +625,10 @@ const OrganizationHolidaysEditor = ({
                                   placeholder={i18n.t(
                                     "holidaysSettings.selectDate"
                                   )}
-                                  value={optionalHoliday.date}
+                                  value={formatHolidayDate(
+                                    optionalHoliday.date,
+                                    dateFormat
+                                  )}
                                 />
                                 <Calendar
                                   className="absolute right-3 top-1/2 -translate-y-1/2 text-primary"
@@ -647,7 +640,7 @@ const OrganizationHolidaysEditor = ({
                                 showOptionalDatePicker.visibility && (
                                   <div className="absolute z-10 mt-1">
                                     <SingleYearDatePicker
-                                      dateFormat={dateFormat}
+                                      dateFormat={holidayDateValueFormat}
                                       selectedYear={currentYear}
                                       wrapperRef={optionalWrapperRef}
                                       date={
@@ -736,7 +729,7 @@ const OrganizationHolidaysEditor = ({
                               className="border-b border-border last:border-0 hover:bg-muted/20 transition-colors"
                             >
                               <td className="px-4 py-3 text-sm font-geist-regular text-foreground">
-                                {holiday.date}
+                                {formatHolidayDate(holiday.date, dateFormat)}
                               </td>
                               <td className="px-4 py-3 text-sm font-geist-regular text-foreground">
                                 {holiday.name}
