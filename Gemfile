@@ -101,7 +101,7 @@ gem "omniauth-github", "~> 2.0"
 gem "omniauth-rails_csrf_protection", "~> 1.0", require: false
 
 # Pundit gem for user authorization
-gem "pundit", "~> 2.2"
+gem "pundit", "~> 2.5"
 
 # Auditing for tracking changes
 gem "audited", "~> 5.0"
