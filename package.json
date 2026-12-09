@@ -26,7 +26,7 @@
     "@radix-ui/react-slider": "^1.6.1",
     "@radix-ui/react-switch": "^1.4.1",
     "@radix-ui/react-tabs": "^1.2.1",
-    "@radix-ui/react-toggle": "^1.2.1",
+    "@radix-ui/react-toggle": "^1.2.2",
     "@radix-ui/react-tooltip": "^1.4.1",
     "@rails/actioncable": "^7.2.400",
     "@rails/activestorage": "^7.2.400",
