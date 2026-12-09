@@ -30,6 +30,52 @@ RSpec.describe "Consultant payroll source warnings", type: :system, js: true do
 
   after { travel_back }
 
+  it "keeps USD fees and INR reimbursements separate from terms entry through preview" do
+    claim = create(:expense, company:, user: consultant, currency: "INR", amount: "123.45",
+      date: "2026-09-10", description: "Synthetic INR claim")
+    claim.approve!
+    sign_in(admin)
+    with_forgery_protection do
+      visit "/consultant-payroll"
+      expect(page).to have_button("Review #{consultant.full_name}", wait: 60)
+      click_button "Add consultant terms"
+      find("#consultant-employment").click
+      find("[role='option']", text: consultant.full_name, exact_text: true).click
+      fill_in "Monthly fee (INR)", with: "100000"
+      find("#consultant-source").click
+      find("[role='option']", text: "US bank (ACH)", exact_text: true).click
+      expect(page).to have_field("Monthly fee (USD)", with: "")
+      fill_in "Monthly fee (USD)", with: "5000"
+      fill_in "Contracting legal entity", with: "Synthetic US entity"
+      fill_in "Reason for these terms", with: "Reviewed USD terms"
+      click_button "Save terms"
+
+      expect(page).to have_no_css("[role='dialog']")
+      expect(page).to have_css("tbody td", text: /\$5,000\.00/, count: 2)
+      click_button "Terms history"
+      within("[role='dialog']") do
+        expect(page).to have_text(/\$5,000\.00/)
+        expect(page).to have_text(/₹\s*(?:1,00,000|100,000)\.00/)
+        click_button "Close"
+      end
+      click_button "Review #{consultant.full_name}"
+      within("[role='dialog']") do
+        expect(page).to have_text("Monthly fee (USD)")
+        expect(page).to have_text("Fee estimate (USD)")
+        candidate = find("label", text: claim.description)
+        expect(candidate).to have_text(/₹\s*123\.45/)
+        candidate.find("input[type='checkbox']").set(true)
+        click_button "Recalculate preview"
+        expect(page).to have_text("USD fees and INR reimbursements are shown separately.")
+        { "Fee estimate (USD)" => /\$5,000\.00/, "Selected reimbursements (INR)" => /₹\s*123\.45/,
+          "Estimate before withholding (USD)" => "—" }.each do |label, expected|
+          value = find("dt", text: label, exact_text: true).find(:xpath, "following-sibling::dd[1]")
+          expect(value).to have_text(expected)
+        end
+      end
+    end
+  end
+
   it "retains exact cents in large reimbursement candidates and recalculated totals" do
     claim = create(:expense, company:, user: consultant, currency: "INR", amount: "900719925474099.99",
       date: "2026-09-10", description: "Synthetic precise reimbursement")

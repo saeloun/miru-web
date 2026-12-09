@@ -4,12 +4,15 @@ module Signatures
   class Upload
     class Unavailable < StandardError; end
 
+    MAX_FILES = 10
+    MAX_TOTAL_BYTES = 25.megabytes
+
     attr_reader :documents
 
     def initialize(files)
       @files, @blobs = files, []
-      unless files.is_a?(Array) && files.size.between?(1, 10) && files.all? { |file| file.is_a?(ActionDispatch::Http::UploadedFile) } &&
-          files.sum(&:size) <= 25.megabytes
+      unless files.is_a?(Array) && files.size.between?(1, MAX_FILES) && files.all? { |file| file.is_a?(ActionDispatch::Http::UploadedFile) } &&
+          files.sum(&:size) <= MAX_TOTAL_BYTES
         raise PdfInfo::InvalidDocument, "Upload 1–10 PDFs, at most 5 MiB each and 25 MiB combined."
       end
       @documents = files.map do |file|

@@ -90,7 +90,8 @@ class Payroll::ServiceFeeReview
 
     def review_details(row, facts)
       { id: row.id.to_s, amount: (row.amount_minor.to_d / 100).to_s("F"), reason: row.reason, source_digest: row.source_digest,
-        current: facts.current_review&.id == row.id, previous_review_id: row.previous_review_id&.to_s }
+        current: facts.current_review&.id == row.id, previous_review_id: row.previous_review_id&.to_s,
+        payment_source: row.context["payment_source"] }
     end
 
     def parse_period(value)
@@ -123,6 +124,7 @@ class Payroll::ServiceFeeReview
 
     def protected_activity?(run)
       PayrollRazorpayPayout.bank_activity.exists?(payroll_run: run, employment: @employment) ||
+        PayrollMercuryUsdPayout.open.exists?(company: @company, payroll_run: run, employment: @employment) ||
         PayrollIndiaHandoff.active.exists?(payroll_run: run, employment: @employment) ||
         PayrollPaymentGroup.where(payroll_run: run, employment: @employment).any? { |group| group.in_flight_legs.exists? }
     end

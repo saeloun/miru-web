@@ -51,7 +51,7 @@ export default function Editor({
   const [reviewDirty, setReviewDirty] = useState(false);
   const [reviewKey, setReviewKey] = useState(0);
   const [confirm, setConfirm] = useState<
-    "reload" | "replace" | "version" | "save" | null
+    "reload" | "replace" | "remove-supplements" | "version" | "save" | null
   >(null);
   const [version, setVersion] = useState("");
   const mounted = useRef(true);
@@ -94,6 +94,7 @@ export default function Editor({
     setSaved(JSON.stringify(next));
     setConflict(false);
     setError("");
+    if (value.agreement_backed) setFiles([]);
     setSelected(value.revision.fields[0]?.id || "");
     setPreview({ document: value.revision.documents[0].key, page: 1 });
   };
@@ -178,26 +179,49 @@ export default function Editor({
     }
   };
 
-  const replace = async () => {
-    if (!record || !files.length || busy) return;
+  const replace = async (remove = false) => {
+    if (!record || busy || dirty || conflict) return;
+
+    if (
+      remove &&
+      (!record.agreement_backed || record.revision.documents.length < 2)
+    ) {
+      return;
+    }
+
+    if (!remove && !files.length) return;
+
     setConfirm(null);
     setBusy(true);
     setError("");
     try {
       const value = await uploadDocuments(
-        files,
-        { company_id: companyId, lock_version: record.lock_version },
+        remove ? [] : files,
+        {
+          company_id: companyId,
+          lock_version: record.lock_version,
+          ...(record.agreement_backed && {
+            source_mode: remove ? "remove_supplements" : "supplements",
+          }),
+        },
         record.id
       );
       if (mounted.current) {
         reset(value);
         setFiles([]);
         setNotice(
-          "Place fields again on the new source. Earlier versions remain in history."
+          record.agreement_backed
+            ? "Supporting documents updated. Review and approve this new version before sending."
+            : "Place fields again on the new source. Earlier versions remain in history."
         );
       }
-    } catch (failure) {
-      if (mounted.current) setError(failureMessage(failure));
+    } catch (failure: any) {
+      if (mounted.current) {
+        setError(failureMessage(failure));
+        if (record.agreement_backed) {
+          setConflict(failure?.response?.status === 409);
+        }
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -260,6 +284,18 @@ export default function Editor({
       "cancelled",
     ].includes(record.revision.status);
   const documents = record.revision.documents;
+  const agreementBacked = record.agreement_backed;
+  const sourceSection = agreementBacked
+    ? "Supporting documents"
+    : "Replace sources";
+
+  const confirmSourceChange =
+    confirm === "replace" || confirm === "remove-supplements";
+
+  const confirmSourceLabel =
+    confirm === "remove-supplements"
+      ? "Remove supporting documents"
+      : "Update supporting documents";
 
   return (
     <div className="signature-workspace space-y-5 p-4 lg:p-6">
@@ -378,6 +414,7 @@ export default function Editor({
               fields={draft.fields}
               editable={editable}
               clientSignatory={record.client_signatory}
+              consultantSignatory={record.consultant_signatory}
               change={recipients =>
                 setDraft(value => ({ ...value, recipients }))
               }
@@ -482,16 +519,24 @@ export default function Editor({
       </section>
       {editable && (
         <section
-          aria-label="Replace sources"
+          aria-label={sourceSection}
           className="space-y-2 rounded-lg border border-border p-4"
         >
-          <h2 className="font-semibold">Upload a revised source</h2>
+          <h2 className="font-semibold">
+            {agreementBacked ? sourceSection : "Upload a revised source"}
+          </h2>
           <p className="text-sm text-muted-foreground">
-            Export updated documents as flat, unlocked PDFs. Replacing sources
-            clears field placement and approval; earlier versions are retained.
+            {agreementBacked
+              ? "Select the complete set of supporting PDFs for this agreement. Saving them replaces any current supporting PDFs."
+              : "Export updated documents as flat, unlocked PDFs. Replacing sources clears field placement and approval. Earlier versions are retained."}
           </p>
-          <Label htmlFor="replacement-pdfs">Replacement PDFs</Label>
+          <Label htmlFor="replacement-pdfs">
+            {agreementBacked ? "Supporting PDFs" : "Replacement PDFs"}
+          </Label>
           <Input
+            key={
+              agreementBacked ? `${record.revision.id}:${reviewKey}` : undefined
+            }
             id="replacement-pdfs"
             type="file"
             multiple
@@ -502,14 +547,26 @@ export default function Editor({
           <Button
             type="button"
             variant="outline"
-            disabled={busy || dirty || !files.length}
+            disabled={busy || dirty || conflict || !files.length}
             onClick={() => setConfirm("replace")}
           >
-            Replace sources
+            {agreementBacked ? "Save supporting PDFs" : "Replace sources"}
           </Button>
+          {agreementBacked && documents.length > 1 && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || dirty || conflict}
+              onClick={() => setConfirm("remove-supplements")}
+            >
+              Remove supporting PDFs
+            </Button>
+          )}
           {dirty && (
             <p className="text-sm text-muted-foreground">
-              Save your edits before replacing the source.
+              {agreementBacked
+                ? "Save your edits before changing supporting PDFs."
+                : "Save your edits before replacing the source."}
             </p>
           )}
         </section>
@@ -526,15 +583,19 @@ export default function Editor({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {confirm === "replace"
-                ? "Replace source documents?"
+              {confirmSourceChange
+                ? agreementBacked
+                  ? `${confirmSourceLabel}?`
+                  : "Replace source documents?"
                 : confirm === "save"
                 ? "Save a new version?"
                 : "Unsaved changes"}
             </DialogTitle>
             <DialogDescription>
-              {confirm === "replace"
-                ? "This creates a new version and clears field placements, approval and any unsent review text. Your previous version remains available."
+              {confirmSourceChange
+                ? agreementBacked
+                  ? "This creates a new version that requires fresh approval. The original agreement and its fields stay in place. Fields on replaced or removed PDFs and any unsent review text are cleared. Your previous version remains available."
+                  : "This creates a new version and clears field placements, approval and any unsent review text. Your previous version remains available."
                 : confirm === "save"
                 ? "Saving creates a new version and discards your unsent review comment or approval evidence. Keep editing to preserve that text."
                 : "Reloading or leaving discards your unsaved edits. Keep editing to preserve them."}
@@ -556,8 +617,8 @@ export default function Editor({
               type="button"
               disabled={busy}
               onClick={() => {
-                if (confirm === "replace") {
-                  void replace();
+                if (confirmSourceChange) {
+                  void replace(confirm === "remove-supplements");
 
                   return;
                 }
@@ -576,8 +637,10 @@ export default function Editor({
                 } else if (blocker.state === "blocked") blocker.proceed();
               }}
             >
-              {confirm === "replace"
-                ? "Replace and clear fields"
+              {confirmSourceChange
+                ? agreementBacked
+                  ? confirmSourceLabel
+                  : "Replace and clear fields"
                 : confirm === "save"
                 ? "Discard review text and save"
                 : confirm

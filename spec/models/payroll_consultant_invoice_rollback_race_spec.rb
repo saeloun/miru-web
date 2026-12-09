@@ -4,6 +4,9 @@ require "rails_helper"
 require "timeout"
 require Rails.root.join("db/migrate/20261111100000_create_payroll_consultant_invoices")
 require Rails.root.join("db/migrate/20261111110000_preserve_consultant_invoice_delivery_reviews")
+require Rails.root.join("db/migrate/20261203121000_link_consultant_invoices_to_mercury_usd_payouts")
+require Rails.root.join("db/migrate/20261203122000_require_one_consultant_invoice_settlement_with_ach")
+require Rails.root.join("db/migrate/20261209120000_unify_consultant_invoice_settlement_sources")
 
 RSpec.describe "Consultant invoice rollback versus committed evidence" do
   self.use_transactional_tests = false
@@ -27,21 +30,35 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
     end
   end
 
-  after do
-    connection = ActiveRecord::Base.connection
-    CreatePayrollConsultantInvoices.new.up unless connection.table_exists?(:payroll_invoice_preparations)
-    PreserveConsultantInvoiceDeliveryReviews.new.up unless connection.column_exists?(:payroll_consultant_invoice_deliveries, :reconciled_by_id)
-    [CREATION_VERSION, REVIEW_VERSION].each do |version|
-      @migration_context.schema_migration.create_version(version.to_s) unless @migration_context.get_all_versions.include?(version)
-    end
-    Array(@rewound_invoice_versions).reverse_each { |version| run_migration(:up, version) }
-    connection.schema_cache.clear!
-    [PayrollInvoicePreparation, PayrollConsultantInvoice, PayrollConsultantInvoiceDelivery].each(&:reset_column_information)
-  end
+  after { restore_invoice_schema }
 
   after(:context) do
     @rewound_remittance_versions.reverse_each { |version| @migration_context.run(:up, version) }
     PayrollRemittanceDocument.reset_column_information
+  end
+
+  def restore_invoice_schema
+    connection = ActiveRecord::Base.connection
+    CreatePayrollConsultantInvoices.new.up unless connection.table_exists?(:payroll_invoice_preparations)
+    PreserveConsultantInvoiceDeliveryReviews.new.up unless connection.column_exists?(:payroll_consultant_invoice_deliveries, :reconciled_by_id)
+    unless connection.column_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payout_id)
+      LinkConsultantInvoicesToMercuryUsdPayouts.new.migrate(:up)
+      RequireOneConsultantInvoiceSettlementWithAch.new.migrate(:up)
+    end
+    [CREATION_VERSION, REVIEW_VERSION].each do |version|
+      @migration_context.schema_migration.create_version(version.to_s) unless @migration_context.get_all_versions.include?(version)
+    end
+    Array(@rewound_invoice_versions).reverse_each { |version| run_migration(:up, version) }
+    unify_invoice_settlement_check(connection)
+    connection.schema_cache.clear!
+    [PayrollInvoicePreparation, PayrollConsultantInvoice, PayrollConsultantInvoiceDelivery].each(&:reset_column_information)
+  end
+
+  def unify_invoice_settlement_check(connection)
+    source_check = connection.check_constraints(:payroll_consultant_invoices).find { |check| check.name == "consultant_invoice_source" }
+    return if source_check&.expression&.include?("payroll_razorpay_payout_id") && source_check.expression.include?("payroll_mercury_usd_payout_id")
+
+    UnifyConsultantInvoiceSettlementSources.new.migrate(:up)
   end
 
   def run_migration(direction, version)
@@ -154,11 +171,19 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
       end
       migrate_down(:review, mode)
       migrate_down(:preparation, mode)
-      expect(ActiveRecord::Base.connection.table_exists?(:payroll_invoice_preparations)).to be(false)
-      CreatePayrollConsultantInvoices.new.up
-      PreserveConsultantInvoiceDeliveryReviews.new.up
-      columns = ActiveRecord::Base.connection.columns(:payroll_consultant_invoice_deliveries).map(&:name)
+      connection = ActiveRecord::Base.connection
+      expect(connection.table_exists?(:payroll_invoice_preparations)).to be(false)
+
+      restore_invoice_schema
+
+      columns = connection.columns(:payroll_consultant_invoice_deliveries).map(&:name)
       expect(columns).to include("reconciled_by_id", "reconciled_at", "reconciliation_evidence")
+      expect(connection.column_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payout_id)).to be(true)
+      expect(connection.index_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payout_id)).to be(true)
+      expect(connection.foreign_key_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payouts)).to be(true)
+      source_check = connection.check_constraints(:payroll_consultant_invoices).find { |check| check.name == "consultant_invoice_source" }
+      expect(source_check).to be_validate
+      expect(source_check.expression).to include("num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_mercury_usd_payout_id, payroll_razorpay_payout_id) = 1")
     end
   end
 end

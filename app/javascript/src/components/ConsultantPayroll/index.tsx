@@ -10,6 +10,7 @@ import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { Badge } from "../ui/badge";
 import { PtoFacts, PtoPanel, PtoReviewQueue } from "../Payroll/PtoPanel";
+import { consultantFeeCurrency } from "../Payroll/amount";
 import ServiceFeePanel from "../Payroll/ServiceFeePanel";
 import InvoiceRunSelector from "../Payroll/InvoiceRunSelector";
 import { label as payrollLabel } from "../Payroll/paymentLabels";
@@ -103,8 +104,8 @@ type History = {
   page: number;
   pages: number;
 };
-const amount = (value: string | null) =>
-  value === null ? "—" : currencyFormat("INR", value);
+const amount = (value: string | null, currency: string) =>
+  value === null ? "—" : currencyFormat(currency, value);
 
 const PayrollWorkspace = ({
   companyId,
@@ -265,6 +266,13 @@ const PayrollWorkspace = ({
     }
   };
 
+  const previewCurrency = consultantFeeCurrency(
+    selected?.payment_source ?? null
+  );
+
+  const mixedCurrencies =
+    previewCurrency === "USD" && Boolean(selected?.selected_expense_ids.length);
+
   return (
     <section className="mx-auto max-w-7xl space-y-6 p-4 md:p-8">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -355,11 +363,11 @@ const PayrollWorkspace = ({
               <tr>
                 {[
                   "consultant",
-                  "monthlyFee",
+                  "monthlyFeeColumn",
                   "expected",
                   "recorded",
                   "days",
-                  "feeEstimate",
+                  "feeEstimateColumn",
                   "source",
                   "actions",
                 ].map(key => (
@@ -381,7 +389,10 @@ const PayrollWorkspace = ({
                     </div>
                   </td>
                   <td className="p-3 tabular-nums">
-                    {amount(row.monthly_fee)}
+                    {amount(
+                      row.monthly_fee,
+                      consultantFeeCurrency(row.payment_source)
+                    )}
                   </td>
                   <td className="p-3 tabular-nums">
                     {row.expected_hours ?? "—"}
@@ -393,7 +404,10 @@ const PayrollWorkspace = ({
                     {row.working_days ?? "—"}
                   </td>
                   <td className="p-3 tabular-nums">
-                    {amount(row.fee_estimate)}
+                    {amount(
+                      row.fee_estimate,
+                      consultantFeeCurrency(row.payment_source)
+                    )}
                   </td>
                   <td className="p-3">
                     {row.payment_source
@@ -570,7 +584,11 @@ const PayrollWorkspace = ({
               </div>
               <div className="space-y-2">
                 <Label htmlFor="consultant-fee">
-                  {t("consultantPayroll.monthlyFee")}
+                  {t("consultantPayroll.monthlyFee", {
+                    currency: consultantFeeCurrency(
+                      configuration.payment_source
+                    ),
+                  })}
                 </Label>
                 <Input
                   disabled={busy}
@@ -614,14 +632,22 @@ const PayrollWorkspace = ({
                   disabled={busy}
                   value={configuration.payment_source}
                   onValueChange={payment_source =>
-                    setConfiguration({ ...configuration, payment_source })
+                    setConfiguration({
+                      ...configuration,
+                      payment_source,
+                      monthly_fee:
+                        consultantFeeCurrency(payment_source) ===
+                        consultantFeeCurrency(configuration.payment_source)
+                          ? configuration.monthly_fee
+                          : "",
+                    })
                   }
                 >
                   <SelectTrigger id="consultant-source">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {["india", "mercury_us"].map(source => (
+                    {["india", "mercury_us", "us_mercury"].map(source => (
                       <SelectItem key={source} value={source}>
                         {t(`consultantPayroll.sources.${source}`)}
                       </SelectItem>
@@ -740,7 +766,11 @@ const PayrollWorkspace = ({
               key={record.id}
             >
               <p className="font-medium">
-                {record.effective_on} · {amount(record.monthly_fee)}
+                {record.effective_on} ·{" "}
+                {amount(
+                  record.monthly_fee,
+                  consultantFeeCurrency(record.payment_source)
+                )}
               </p>
               <p>
                 {record.legal_entity_name} ·{" "}
@@ -815,12 +845,15 @@ const PayrollWorkspace = ({
               </p>
               <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 text-sm">
                 {[
-                  ["monthlyFee", amount(selected.monthly_fee)],
+                  ["monthlyFee", amount(selected.monthly_fee, previewCurrency)],
                   ...(selected.service_fee_review
                     ? [
                         [
                           "periodBaseFee",
-                          amount(selected.period_base_fee ?? null),
+                          amount(
+                            selected.period_base_fee ?? null,
+                            previewCurrency
+                          ),
                         ],
                       ]
                     : []),
@@ -846,7 +879,11 @@ const PayrollWorkspace = ({
                   ],
                 ].map(([key, value]) => (
                   <React.Fragment key={key}>
-                    <dt>{t(`consultantPayroll.${key}`)}</dt>
+                    <dt>
+                      {t(`consultantPayroll.${key}`, {
+                        currency: previewCurrency,
+                      })}
+                    </dt>
                     <dd className="tabular-nums">{value ?? "—"}</dd>
                   </React.Fragment>
                 ))}
@@ -945,7 +982,7 @@ const PayrollWorkspace = ({
                       <span className="min-w-0">
                         <span className="block">
                           #{expense.id} · {expense.date} ·{" "}
-                          {amount(expense.amount)}
+                          {amount(expense.amount, expense.currency)}
                         </span>
                         <span className="block whitespace-pre-wrap break-words">
                           {expense.description}
@@ -977,21 +1014,34 @@ const PayrollWorkspace = ({
                 </p>
               )}
               <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-t pt-4 text-sm">
-                <dt>{t("consultantPayroll.feeEstimate")}</dt>
+                <dt>
+                  {t("consultantPayroll.feeEstimate", {
+                    currency: previewCurrency,
+                  })}
+                </dt>
                 <dd className="tabular-nums">
-                  {dirty ? "—" : amount(selected.fee_estimate)}
+                  {dirty ? "—" : amount(selected.fee_estimate, previewCurrency)}
                 </dd>
                 <dt>{t("consultantPayroll.selectedClaims")}</dt>
                 <dd className="tabular-nums">
-                  {dirty ? "—" : amount(selected.reimbursement_total)}
+                  {dirty ? "—" : amount(selected.reimbursement_total, "INR")}
                 </dd>
                 <dt>{t("consultantPayroll.withholding")}</dt>
                 <dd>{t("consultantPayroll.unavailable")}</dd>
-                <dt className="font-medium">{t("consultantPayroll.total")}</dt>
+                <dt className="font-medium">
+                  {t("consultantPayroll.total", { currency: previewCurrency })}
+                </dt>
                 <dd className="font-medium tabular-nums">
-                  {dirty ? "—" : amount(selected.total_estimate)}
+                  {dirty || mixedCurrencies
+                    ? "—"
+                    : amount(selected.total_estimate, previewCurrency)}
                 </dd>
               </dl>
+              {!dirty && mixedCurrencies && (
+                <p className="text-sm" role="status">
+                  {t("consultantPayroll.separateCurrencyEstimate")}
+                </p>
+              )}
               <p className="text-xs text-muted-foreground">
                 {t("consultantPayroll.previewHelp")}
               </p>

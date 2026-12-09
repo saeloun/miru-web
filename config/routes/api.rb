@@ -105,6 +105,7 @@ namespace :api, defaults: { format: "json" } do
       get "files/:key", on: :member, action: :download
     end
     resources :signature_requests, only: [:index, :show, :create, :update] do
+      post :from_agreement, on: :collection
       resources :operations, only: :create, controller: :signature_operations
       resource :review, only: :show, controller: :signature_request_reviews do
         post :invitations, action: :invite
@@ -468,6 +469,17 @@ namespace :api, defaults: { format: "json" } do
         get :preparation
         post :revisions
         post :approvals
+      end
+      resources :mercury_usd_payments, only: [:index, :create], controller: "payroll_mercury_usd_payments" do
+        member do
+          post :submit
+          post :release
+          post :release_rejected
+          post :verify_undispatched
+          post :resume_original
+          post :refresh
+          post :reconcile
+        end
       end
       resources :mercury_payments, only: [:index, :create], controller: "payroll_mercury_payments" do
         member do

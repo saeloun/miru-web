@@ -7,7 +7,7 @@ RSpec.describe Reports::CompensationProfitability do
   let(:admin) do
     create(:user, confirmed_at: Time.current, current_workspace: company).tap do |user|
       user.add_role(:admin, company)
-      create(:employment, company:, user:, joined_at: Date.current, resigned_at: nil)
+      create(:employment, company:, user:, joined_at: company.resolved_time_zone.today, resigned_at: nil)
     end
   end
   let(:person) { create(:user, current_workspace: company) }

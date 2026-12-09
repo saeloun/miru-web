@@ -41,6 +41,8 @@ RSpec.describe "Real consultant invoice PDF" do
     text = parsed_text(invoice)
     %w[Consultant invoice Paid SYN/1 2026-12-05 Synthetic].each { |value| expect(text).to include(value) }
     expect(text).to include("2026-11-01", "2026-11-30", legal_name, "62500.00", "USD", "INR", "Synthetic credit")
+    expect(text.squish).to include("Net INR entitlement INR 62500.00", "USD principal: USD",
+      "INR entitlement: INR 62500.00", "Actual INR credited: INR 62500.00", "Approved buffered rate:")
     expect(text).to include("1 Fictional Street\n<b>Suite & Co</b>\nSpringfield 01101")
     expect(text).not_to match(/OUR|company debit|bank fee/i)
   end
@@ -105,8 +107,9 @@ RSpec.describe "Real consultant invoice PDF" do
     expect(invoice).to be_a(PayrollConsultantInvoice)
     # Exercise the renderer's integer range without relaxing payment input limits.
     snapshot = invoice.snapshot.deep_dup
-    snapshot["extras"] = [{ "code" => "other_earning", "amount_minor" => 8_999_999_993_749_999 }]
-    snapshot["deductions"] = [{ "code" => "other_deduction", "amount_minor" => 8_999_999_993_749_999 }]
+    currency = snapshot.fetch("currency")
+    snapshot["extras"] = [{ "code" => "other_earning", "amount_minor" => 8_999_999_993_749_999, "currency" => currency }]
+    snapshot["deductions"] = [{ "code" => "other_deduction", "amount_minor" => 8_999_999_993_749_999, "currency" => currency }]
     snapshot["amounts"]["extras_minor"] = 8_999_999_993_749_999
     snapshot["amounts"]["deductions_minor"] = 8_999_999_993_749_999
     bytes = Payroll::ConsultantInvoicePdf.new(snapshot:, kind: "invoice").render
@@ -119,6 +122,26 @@ RSpec.describe "Real consultant invoice PDF" do
       expect(text.scan("89999999937499.99").size).to eq(2)
       expect(text).not_to include("89999999937499.98")
     end
+  end
+
+  it "renders frozen USD entitlement components and an ACH credit without a conversion" do
+    snapshot = invoice_facts.merge(
+      "issued_on" => "2026-12-05", "service_from" => "2026-11-01", "service_to" => "2026-11-30",
+      "consultant" => { "legal_name" => "Synthetic ACH consultant" }, "currency" => "USD",
+      "amounts" => { "base_minor" => 125_000, "net_minor" => 122_860 },
+      "extras" => [{ "code" => "other_earning", "amount_minor" => 2_350, "currency" => "USD" }],
+      "reimbursements" => [{ "code" => "travel", "amount_minor" => 4_510, "currency" => "USD" }],
+      "deductions" => [{ "code" => "withholding", "amount_minor" => 9_000, "currency" => "USD" }],
+      "settlements" => [{ "payment_method" => "ach", "currency" => "USD", "credited_minor" => 122_860,
+                          "credited_on" => "2026-12-05", "reference" => "Synthetic ACH credit" }])
+    actual_renderer
+    bytes = Payroll::ConsultantInvoicePdf.new(snapshot:, kind: "invoice").render
+    text, status = Open3.capture2("pdftotext", "-layout", "-", "-", stdin_data: bytes, binmode: true, unsetenv_others: true)
+    expect(status).to be_success
+    expect(text.force_encoding(Encoding::UTF_8).squish).to include("Consultancy fees USD 1250.00",
+      "Approved adjustment: Other earning USD 23.50", "Reimbursement: Travel USD 45.10", "Withholding −USD 90.00",
+      "Net USD entitlement USD 1228.60", "2026-12-05 · USD 1228.60 · Synthetic ACH credit")
+    expect(text).not_to include("INR", "USD principal", "Beneficiary allocation")
   end
 
   context "approved itemized financial amounts" do

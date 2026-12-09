@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -1608,6 +1608,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.bigint "authorization_id"
     t.bigint "payroll_payment_group_id"
     t.bigint "payroll_india_handoff_id"
+    t.bigint "payroll_mercury_usd_payout_id"
     t.bigint "pdf_blob_id", null: false
     t.bigint "original_blob_id"
     t.text "snapshot", null: false
@@ -1625,12 +1626,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["issuer_id"], name: "index_payroll_consultant_invoices_on_issuer_id"
     t.index ["original_blob_id"], name: "index_payroll_consultant_invoices_on_original_blob_id"
     t.index ["payroll_india_handoff_id"], name: "index_payroll_consultant_invoices_on_payroll_india_handoff_id"
+    t.index ["payroll_mercury_usd_payout_id"], name: "idx_on_payroll_mercury_usd_payout_id_3f60a9fb62"
     t.index ["payroll_payment_group_id"], name: "index_payroll_consultant_invoices_on_payroll_payment_group_id"
     t.index ["payroll_razorpay_payout_id"], name: "consultant_invoice_razorpay_payout", unique: true, where: "(payroll_razorpay_payout_id IS NOT NULL)"
     t.index ["payroll_revision_id"], name: "index_payroll_consultant_invoices_on_payroll_revision_id"
     t.index ["payroll_run_id"], name: "index_payroll_consultant_invoices_on_payroll_run_id"
     t.index ["pdf_blob_id"], name: "index_payroll_consultant_invoices_on_pdf_blob_id"
-    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_razorpay_payout_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_payment_source"
+    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_mercury_usd_payout_id, payroll_razorpay_payout_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_source"
   end
 
   create_table "payroll_contractor_payments", force: :cascade do |t|
@@ -1825,6 +1827,52 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["split_arrangement_id"], name: "index_payroll_mercury_recipient_links_on_split_arrangement_id"
     t.index ["verified_by_id"], name: "index_payroll_mercury_recipient_links_on_verified_by_id"
     t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])", name: "payroll_recipient_beneficiary"
+  end
+
+  create_table "payroll_mercury_usd_payouts", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_run_id", null: false
+    t.bigint "payroll_revision_id", null: false
+    t.bigint "employment_id", null: false
+    t.bigint "consultant_compensation_id", null: false
+    t.bigint "prepared_by_id", null: false
+    t.bigint "submitted_by_id"
+    t.integer "amount_minor", null: false
+    t.string "currency", default: "USD", null: false
+    t.string "environment", null: false
+    t.string "source_account_id", null: false
+    t.string "mercury_recipient_id", null: false
+    t.string "idempotency_key", null: false
+    t.string "account_mask", null: false
+    t.string "bank_details_digest", null: false
+    t.string "recipient_digest", null: false
+    t.string "line_digest", null: false
+    t.string "payment_method", default: "ach", null: false
+    t.string "payout_status", default: "unsent", null: false
+    t.string "request_status"
+    t.string "provider_request_id"
+    t.string "transaction_status"
+    t.string "provider_transaction_id"
+    t.string "failure_reason"
+    t.datetime "submitted_at"
+    t.datetime "settled_at"
+    t.datetime "released_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.boolean "pto_reconciliation_required", default: false, null: false
+    t.string "dispatch_phase"
+    t.string "dispatch_fingerprint"
+    t.index ["company_id", "environment", "provider_request_id"], name: "index_mercury_usd_payouts_on_unique_request", unique: true, where: "(provider_request_id IS NOT NULL)"
+    t.index ["company_id"], name: "index_payroll_mercury_usd_payouts_on_company_id"
+    t.index ["consultant_compensation_id"], name: "idx_on_consultant_compensation_id_f9b3c51dd0"
+    t.index ["employment_id"], name: "index_payroll_mercury_usd_payouts_on_employment_id"
+    t.index ["idempotency_key"], name: "index_payroll_mercury_usd_payouts_on_idempotency_key", unique: true
+    t.index ["payroll_revision_id"], name: "index_payroll_mercury_usd_payouts_on_payroll_revision_id"
+    t.index ["payroll_run_id", "employment_id"], name: "one_open_mercury_usd_payout", unique: true, where: "(released_at IS NULL)"
+    t.index ["payroll_run_id"], name: "index_payroll_mercury_usd_payouts_on_payroll_run_id"
+    t.index ["prepared_by_id"], name: "index_payroll_mercury_usd_payouts_on_prepared_by_id"
+    t.index ["submitted_by_id"], name: "index_payroll_mercury_usd_payouts_on_submitted_by_id"
+    t.check_constraint "currency::text = 'USD'::text AND payment_method::text = 'ach'::text AND amount_minor > 0 AND amount_minor <= 1000000000 AND (environment::text = ANY (ARRAY['live'::character varying, 'sandbox'::character varying]::text[])) AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128 AND (payout_status::text = ANY (ARRAY['unsent'::character varying, 'pending_approval'::character varying, 'approved'::character varying, 'rejected'::character varying, 'cancelled'::character varying, 'sent'::character varying, 'failed'::character varying, 'reversed'::character varying]::text[]))", name: "mercury_usd_payout_values"
   end
 
   create_table "payroll_payment_events", force: :cascade do |t|
@@ -3153,6 +3201,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
   add_foreign_key "payroll_consultant_invoices", "employments"
   add_foreign_key "payroll_consultant_invoices", "payroll_india_handoffs"
   add_foreign_key "payroll_consultant_invoices", "payroll_invoice_preparations", column: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "preparation_id"], primary_key: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "id"], name: "consultant_invoice_preparation_tenant"
+  add_foreign_key "payroll_consultant_invoices", "payroll_mercury_usd_payouts"
   add_foreign_key "payroll_consultant_invoices", "payroll_payment_groups"
   add_foreign_key "payroll_consultant_invoices", "payroll_razorpay_payouts"
   add_foreign_key "payroll_consultant_invoices", "payroll_revisions"
@@ -3192,6 +3241,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
   add_foreign_key "payroll_mercury_recipient_links", "employments"
   add_foreign_key "payroll_mercury_recipient_links", "payroll_split_arrangements", column: "split_arrangement_id"
   add_foreign_key "payroll_mercury_recipient_links", "users", column: "verified_by_id"
+  add_foreign_key "payroll_mercury_usd_payouts", "companies"
+  add_foreign_key "payroll_mercury_usd_payouts", "consultant_compensations"
+  add_foreign_key "payroll_mercury_usd_payouts", "employments"
+  add_foreign_key "payroll_mercury_usd_payouts", "payroll_revisions"
+  add_foreign_key "payroll_mercury_usd_payouts", "payroll_runs"
+  add_foreign_key "payroll_mercury_usd_payouts", "users", column: "prepared_by_id"
+  add_foreign_key "payroll_mercury_usd_payouts", "users", column: "submitted_by_id"
   add_foreign_key "payroll_payment_events", "payroll_payment_instructions"
   add_foreign_key "payroll_payment_events", "users", column: "actor_id"
   add_foreign_key "payroll_payment_groups", "companies"
@@ -3648,7 +3704,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
           RAISE EXCEPTION 'Service fee predecessor changed';
         END IF;
       END IF;
-      IF EXISTS(SELECT 1 FROM public.payroll_india_handoffs h JOIN public.payroll_runs r ON r.id=h.payroll_run_id
+      IF EXISTS(SELECT 1 FROM public.payroll_mercury_usd_payouts p JOIN public.payroll_runs r ON r.id=p.payroll_run_id
+          WHERE p.company_id=NEW.company_id AND r.company_id=NEW.company_id AND r.period>=NEW.period
+          AND p.employment_id=NEW.employment_id AND p.released_at IS NULL) OR
+          EXISTS(SELECT 1 FROM public.payroll_india_handoffs h JOIN public.payroll_runs r ON r.id=h.payroll_run_id
         WHERE r.company_id=NEW.company_id AND r.period>=NEW.period AND h.employment_id=NEW.employment_id AND h.released_at IS NULL) OR
         EXISTS(SELECT 1 FROM public.payroll_payment_instructions i JOIN public.payroll_payment_groups g ON g.id=i.payroll_payment_group_id
           JOIN public.payroll_runs r ON r.id=g.payroll_run_id WHERE r.company_id=NEW.company_id AND r.period>=NEW.period AND g.employment_id=NEW.employment_id

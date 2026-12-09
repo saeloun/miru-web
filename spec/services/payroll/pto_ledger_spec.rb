@@ -597,6 +597,7 @@ RSpec.describe Payroll::PtoLedger do
 
   it "posts an earned company-local credit when the UTC date is still the previous day" do
     company.update!(timezone: "Asia/Kolkata")
+    employment.reload
     policy(opening: "0", accrual: "16", accrual_day: "9")
     Time.use_zone("UTC") do
       travel_to(Time.utc(2026, 11, 8, 18, 45))

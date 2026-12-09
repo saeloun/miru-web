@@ -49,4 +49,18 @@ RSpec.describe "Hiring roles", type: :request do
     post "/api/v1/hiring/roles", params: { role: { company_id: company.id, title: "Unpermitted" } }, as: :json
     expect(response).to have_http_status(:forbidden)
   end
+
+  it "uses the application day for hiring access at the workspace date boundary" do
+    Time.use_zone("UTC") do
+      travel_to(Time.utc(2026, 11, 16, 2)) do
+        company.update!(timezone: "America/Los_Angeles")
+        membership.update_column(:resigned_at, Date.new(2026, 11, 15))
+
+        expect do
+          post "/api/v1/hiring/roles", params: { role: { company_id: company.id, title: "Engineering role" } }, as: :json
+        end.not_to change(HiringRole, :count)
+        expect(response).to have_http_status(:forbidden)
+      end
+    end
+  end
 end

@@ -26,6 +26,7 @@ export type Summary = {
 };
 export type Contract = Summary & {
   company_id: number;
+  agreement_template_id?: number | null;
   document: JSONContent;
   fields: Field[];
   field_values?: Values;

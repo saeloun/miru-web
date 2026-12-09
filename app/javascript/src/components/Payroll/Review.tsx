@@ -16,6 +16,7 @@ import {
 import { exactAmount } from "./amount";
 import { label as paymentLabel } from "./paymentLabels";
 import MercuryPaymentsPanel from "./MercuryPayments";
+import MercuryUsdPaymentsPanel from "./MercuryUsdPayments";
 import IndiaHandoffsPanel from "./IndiaHandoffs";
 import PayrollInvoices from "./Invoices";
 import RazorpaySalaryPanel from "./RazorpaySalary";
@@ -152,7 +153,7 @@ const Line = ({ line }: { line: ReviewLine }) => {
               {line.preparation.service_fee_review.context.service_to} ·{" "}
               {exactAmount(
                 line.preparation.service_fee_review.amount_minor,
-                "INR"
+                line.currency
               )}{" "}
               before approved unpaid time
             </p>
@@ -649,6 +650,7 @@ const Review = () => {
             companyId={companyId}
             runId={run.id}
             month={run.period.slice(0, 7)}
+            currency={run.currency}
             onChanged={() => setRefresh(value => value + 1)}
           />
           {run.revision && (
@@ -659,19 +661,25 @@ const Review = () => {
               onChanged={() => setRefresh(value => value + 1)}
             />
           )}
-          <MercuryPaymentsPanel companyId={companyId} runId={run.id} />
-          <RazorpaySalaryPanel
-            key={`${companyId}:${run.id}`}
-            companyId={companyId}
-            runId={run.id}
-            onChanged={() => setRefresh(value => value + 1)}
-          />
-          <IndiaHandoffsPanel
-            key={`${companyId}:${run.id}:${run.status}:${run.revision?.digest}`}
-            companyId={companyId}
-            runId={run.id}
-            onRefresh={() => setRefresh(value => value + 1)}
-          />
+          {run.currency === "USD" ? (
+            <MercuryUsdPaymentsPanel companyId={companyId} runId={run.id} />
+          ) : (
+            <>
+              <MercuryPaymentsPanel companyId={companyId} runId={run.id} />
+              <RazorpaySalaryPanel
+                key={`${companyId}:${run.id}`}
+                companyId={companyId}
+                runId={run.id}
+                onChanged={() => setRefresh(value => value + 1)}
+              />
+              <IndiaHandoffsPanel
+                key={`${companyId}:${run.id}:${run.status}:${run.revision?.digest}`}
+                companyId={companyId}
+                runId={run.id}
+                onRefresh={() => setRefresh(value => value + 1)}
+              />
+            </>
+          )}
           <PayrollInvoices
             key={`${companyId}:${run.id}`}
             companyId={companyId}

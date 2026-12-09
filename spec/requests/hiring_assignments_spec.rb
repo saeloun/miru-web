@@ -247,6 +247,9 @@ RSpec.describe "Hiring assessment HTTP boundaries", type: :request do
   end
 
   it "bounds actual request bytes before parsing, including format suffixes and false content lengths" do
+    ActiveStorage::Blob.create_after_unfurling!(io: StringIO.new("Existing attachment"), filename: "fixture.txt")
+    existing_blobs = ActiveStorage::Blob.order(:id).map(&:attributes)
+
     { "/hiring-assignment/submit.json" => 130.kilobytes,
       "/hiring-assignment/files.json" => 6.megabytes + 1,
       "/hiring-assignment/files/remove" => 130.kilobytes }.each do |path, length|
@@ -258,7 +261,7 @@ RSpec.describe "Hiring assessment HTTP boundaries", type: :request do
       body.close if body.respond_to?(:close)
     end
     expect(HiringAssignmentSubmission.count).to eq(0)
-    expect(ActiveStorage::Blob.count).to eq(0)
+    expect(ActiveStorage::Blob.order(:id).map(&:attributes)).to eq(existing_blobs)
   end
 
   it "redacts the actual portal and reviewer controller trace parameters" do

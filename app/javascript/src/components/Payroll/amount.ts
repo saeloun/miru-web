@@ -1,3 +1,6 @@
+export const consultantFeeCurrency = (paymentSource: string | null) =>
+  paymentSource === "us_mercury" ? "USD" : "INR";
+
 export const exactAmount = (
   value: unknown,
   currency: string,
