@@ -9,6 +9,10 @@ RSpec.describe "Mercury ACH correction API", type: :request do
     DatabaseCleaner.start
   end
 
+  after(:example, :committed_ach_phase_api) do
+    DatabaseCleaner.clean_with(:truncation, except: %w[ar_internal_metadata schema_migrations])
+  end
+
   include_context "approved mercury USD consultant payroll"
 
   it "lets only an owner release an unsubmitted recipient binding and link a different recipient without changing the bank profile", :ach_release do
@@ -117,6 +121,7 @@ RSpec.describe "Mercury ACH correction API", type: :request do
   end
 
   context "with the pre-network recovery API", :committed_ach_phase_api do
+    self.use_transactional_tests = false
     let(:pilot) { Payroll::MercuryUsdPayment::PRE_NETWORK_SWITCH }
     let(:payment) { Payroll::MercuryUsdPayment.new(run) }
     let(:payout) do

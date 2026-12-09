@@ -286,13 +286,17 @@ RSpec.describe "Payroll review reads", type: :request do
   end
 
   it "does not accept a raw payroll payload and exposes no edit or delete routes" do
-    post api_v1_payroll_runs_path, params: { company_id: company.id, payroll_payload: payload }, as: :json
+    expect {
+      post api_v1_payroll_runs_path, params: { company_id: company.id, payroll_payload: payload }, as: :json
+    }.not_to change(PayrollRun, :count)
     expect(response).to have_http_status(422)
-    expect(PayrollRun.count).to eq(1)
-    patch api_v1_payroll_run_path(run), params: { company_id: company.id }, as: :json
-    expect(response).to have_http_status(404)
-    delete api_v1_payroll_run_path(run), params: { company_id: company.id }, as: :json
-    expect(response).to have_http_status(404)
-    expect(PayrollRun.count).to eq(1)
+    expect(PayrollRun.where(company:).count).to eq(1)
+    expect {
+      patch api_v1_payroll_run_path(run), params: { company_id: company.id }, as: :json
+      expect(response).to have_http_status(404)
+      delete api_v1_payroll_run_path(run), params: { company_id: company.id }, as: :json
+      expect(response).to have_http_status(404)
+    }.not_to change(PayrollRun, :count)
+    expect(PayrollRun.where(company:).count).to eq(1)
   end
 end
