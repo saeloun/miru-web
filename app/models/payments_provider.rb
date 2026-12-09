@@ -26,6 +26,7 @@ class PaymentsProvider < ApplicationRecord
     :webhook_secret,
     :payouts_enabled,
     :payout_account_number,
+    :payroll_api_id,
     :payout_upi_id,
     :payout_purpose,
     :payout_queue_if_low_balance,
@@ -54,6 +55,8 @@ class PaymentsProvider < ApplicationRecord
   validates :platform_fee_percent, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 30 }, allow_blank: true, if: :razorpay?
   validates :webhook_secret, length: { maximum: 200 }, allow_blank: true, if: :razorpay?
   validates :payout_account_number, length: { maximum: 40 }, allow_blank: true, if: :razorpay?
+  validates :payroll_api_id, format: { with: /\A[1-9]\d{0,17}\z/ }, allow_blank: true, if: :razorpay?
+  validates :payroll_api_key, length: { maximum: 200 }, allow_blank: true, if: :razorpay?
   validates :payout_upi_id, format: { with: UPI_ID_REGEX }, allow_blank: true, if: :razorpay?
   validates :payout_purpose, length: { maximum: 40 }, allow_blank: true, if: :razorpay?
   validates :client_id, length: { maximum: 200 }, allow_blank: true, if: :paypal?
@@ -83,7 +86,7 @@ class PaymentsProvider < ApplicationRecord
     end
   end
 
-  encrypted_setting :key_secret, :webhook_secret, :client_secret, :razorpay_oauth_credentials
+  encrypted_setting :key_secret, :webhook_secret, :client_secret, :razorpay_oauth_credentials, :payroll_api_key
 
   def self.paypal_currency_supported?(currency)
     PAYPAL_CURRENCIES.include?(currency.to_s.upcase)
@@ -116,6 +119,12 @@ class PaymentsProvider < ApplicationRecord
 
   def razorpay_configured?
     razorpay? && key_id.present? && key_secret.present?
+  end
+
+  # RazorpayX Payroll (Opfin) uses a numeric API id and key from Payroll Settings.
+  # These credentials are separate from the RazorpayX payout key id and secret.
+  def payroll_api_configured?
+    razorpay? && payroll_api_id.present? && payroll_api_key.present?
   end
 
   def razorpay_oauth?

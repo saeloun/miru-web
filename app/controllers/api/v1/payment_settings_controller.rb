@@ -188,6 +188,8 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
         :sms_notifications_enabled,
         :payouts_enabled,
         :payout_account_number,
+        :payroll_api_id,
+        :payroll_api_key,
         :payout_upi_id,
         :payout_purpose,
         :payout_queue_if_low_balance
@@ -214,6 +216,7 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
         payout_purpose: razorpay_params[:payout_purpose].to_s.strip,
         payout_queue_if_low_balance: boolean_type.cast(razorpay_params[:payout_queue_if_low_balance])
       }
+      attrs[:payroll_api_id] = razorpay_params[:payroll_api_id].to_s.strip.presence if razorpay_params.key?(:payroll_api_id)
 
       attrs
     end
@@ -243,6 +246,8 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
 
       razorpay_provider.key_secret = key_secret if key_secret.present?
       razorpay_provider.webhook_secret = webhook_secret if webhook_secret.present?
+      payroll_api_key = razorpay_params[:payroll_api_key].to_s.strip
+      razorpay_provider.payroll_api_key = payroll_api_key if payroll_api_key.present?
     end
 
     def boolean_type

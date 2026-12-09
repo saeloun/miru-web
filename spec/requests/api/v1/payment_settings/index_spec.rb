@@ -248,6 +248,54 @@ RSpec.describe "Api::V1::PaymentSettings#index", type: :request do
       end
     end
 
+    it "stores the RazorpayX Payroll API id and key without returning the key" do
+      patch(
+        "/api/v1/payments/settings/razorpay",
+        params: {
+          provider: {
+            enabled: false,
+            payroll_api_id: "2631",
+            payroll_api_key: "synthetic-payroll-key"
+          }
+        },
+        headers: auth_headers(user)
+      )
+
+      expect(response).to have_http_status(:ok)
+      razorpay = json_response["providers"]["razorpay"]
+      expect(razorpay["payrollApiId"]).to eq("2631")
+      expect(razorpay["payrollApiKeyConfigured"]).to be(true)
+      expect(razorpay).not_to have_key("payrollApiKey")
+      expect(response.body).not_to include("synthetic-payroll-key")
+
+      provider = company.payments_providers.find_by!(name: PaymentsProvider::RAZORPAY_PROVIDER)
+      expect(provider.payroll_api_id).to eq("2631")
+      expect(provider.payroll_api_key).to eq("synthetic-payroll-key")
+      expect(provider.payroll_api_configured?).to be(true)
+      expect(provider.settings).not_to have_key("payroll_api_key")
+      expect(provider.settings["payroll_api_key_ciphertext"]).to be_present
+
+      patch(
+        "/api/v1/payments/settings/razorpay",
+        params: { provider: { enabled: false, payroll_api_id: "2631", payroll_api_key: "" } },
+        headers: auth_headers(user)
+      )
+
+      expect(response).to have_http_status(:ok)
+      expect(provider.reload.payroll_api_key).to eq("synthetic-payroll-key")
+    end
+
+    it "rejects a RazorpayX Payroll API id that is not a positive integer" do
+      patch(
+        "/api/v1/payments/settings/razorpay",
+        params: { provider: { enabled: false, payroll_api_id: "rxp-2631", payroll_api_key: "synthetic-payroll-key" } },
+        headers: auth_headers(user)
+      )
+
+      expect(response).to have_http_status(422)
+      expect(company.payments_providers.find_by(name: PaymentsProvider::RAZORPAY_PROVIDER)&.payroll_api_key).not_to eq("synthetic-payroll-key")
+    end
+
     context "when the workspace has Indian pro access" do
       let(:company) { create(:india_company, plan_tier: "paid") }
 

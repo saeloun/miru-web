@@ -19,6 +19,7 @@ import MercuryPaymentsPanel from "./MercuryPayments";
 import IndiaHandoffsPanel from "./IndiaHandoffs";
 import PayrollInvoices from "./Invoices";
 import RazorpaySalaryPanel from "./RazorpaySalary";
+import ContractorPaymentsPanel from "./ContractorPayments";
 import PreflightSummary from "./PreflightSummary";
 import { PtoSummary } from "./PtoPanel";
 import {
@@ -547,6 +548,9 @@ const Review = () => {
       )}
       {current && !current.loading && !current.error && !runId && (
         <>
+          {companyRole === "owner" && companyId && (
+            <ContractorPaymentsPanel companyId={companyId} />
+          )}
           {current.options?.can_create && (
             <CreateRunForm
               companyId={companyId}
