@@ -158,7 +158,7 @@ module Payroll
         provider_id = provider_payment_id(matches.first["id"])
         return unless provider_id
 
-        payment.update!(status: "pending", provider_payment_id: provider_id, failure_message: nil)
+        mark_pending_if_unknown!(payment, provider_id)
       end
 
       def matches_payment?(payment, item)
@@ -175,7 +175,10 @@ module Payroll
         paid = body["paid"] if body.is_a?(Hash)
         blocked!("payroll_response_invalid") unless paid == true || paid == false
         blocked!("payroll_amount_changed") unless same_money?(body["amount"], payment.amount_minor) && same_money?(body["tax"], payment.tax_minor)
-        return payment unless body["paid"] == true
+        unless body["paid"] == true
+          payment.update!(failure_message: nil) if payment.failure_message.present?
+          return payment
+        end
 
         payment.update!(status: "paid", paid_at: payment.paid_at || Time.current, failure_message: nil)
         payment
