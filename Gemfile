@@ -180,7 +180,7 @@ group :development, :test, :ci do
   gem "reek", require: false
 
   # Use RSpec as the testing framework
-  gem "rspec-rails", "~> 8.0"
+  gem "rspec-rails", "~> 8.1"
 
   # For JUnit test output for CI
   gem "rspec_junit_formatter"
