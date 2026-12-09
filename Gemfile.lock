@@ -348,6 +348,7 @@ GEM
     ferrum_pdf (3.1.0)
       actionpack (>= 6.0.0)
       ferrum (~> 0.15)
+    ffi (1.17.4)
     ffi (1.17.4-arm64-darwin)
     ffi (1.17.4-x86_64-darwin)
     ffi (1.17.4-x86_64-linux-gnu)
@@ -387,6 +388,9 @@ GEM
       base64 (~> 0.2)
       faraday (>= 1.0, < 3.a)
     google-logging-utils (0.2.0)
+    google-protobuf (4.36.2)
+      bigdecimal
+      rake (~> 13.3)
     google-protobuf (4.36.2-arm64-darwin)
       bigdecimal
       rake (~> 13.3)
@@ -522,8 +526,9 @@ GEM
       railties (>= 7.1)
       stimulus-rails
       turbo-rails
-    money (6.16.0)
-      i18n (>= 0.6.4, <= 2)
+    money (7.1.1)
+      bigdecimal
+      i18n (~> 1.9)
     msgpack (1.8.7)
     multi_json (1.15.0)
     multi_xml (0.9.1)
