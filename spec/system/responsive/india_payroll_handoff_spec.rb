@@ -37,6 +37,20 @@ RSpec.describe "India payroll accounts handoff", type: :system, js: true do
 
   after { expect(console_errors).to eq([]) }
 
+  it "keeps an eligible INR reimbursement selectable when preparing an INR revision" do
+    sign_in accounts
+    visit "/payroll/#{run.id}"
+
+    within(find("[data-testid='preparation-consultant-#{employment.id}']", wait: 45)) do
+      claim_label = find("label", text: claim.description)
+      expect(claim_label).to have_text("INR 500.25")
+      selection = claim_label.find("input[type='checkbox']:enabled")
+      expect(selection).to be_checked
+      selection.uncheck
+      expect(selection).not_to be_checked
+    end
+  end
+
   it "lets an owner send the approved report and accounts record partial then full credit on desktop and mobile" do
     sign_in owner
     with_forgery_protection do

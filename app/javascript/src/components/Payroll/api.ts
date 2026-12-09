@@ -143,7 +143,12 @@ export interface ServicePeriodFee {
     scheduled_minutes: string;
     payment_source: string | null;
     legal_entity_name: string | null;
-    terms: { id: number; effective_on: string; monthly_fee: string }[];
+    terms: {
+      id: number;
+      effective_on: string;
+      monthly_fee: string;
+      payment_source: string;
+    }[];
   };
   current_review: {
     id: string;
@@ -152,6 +157,7 @@ export interface ServicePeriodFee {
     source_digest: string;
     current: boolean;
     previous_review_id: string | null;
+    payment_source: string | null;
   } | null;
   recorded_review?: ServicePeriodFee["current_review"];
 }
@@ -434,6 +440,11 @@ const get = (
     skipErrorToast: true,
   });
 
+const mercuryUsdActionPath = (id: string, payoutId: string, action: string) =>
+  `/payroll_runs/${encodeURIComponent(
+    id
+  )}/mercury_usd_payments/${encodeURIComponent(payoutId)}/${action}`;
+
 export const payrollApi = {
   index: (companyId: string, signal: RequestSignal, page: number) =>
     get("/payroll_runs", companyId, signal, page),
@@ -496,6 +507,49 @@ export const payrollApi = {
       `/payroll_runs/${encodeURIComponent(id)}/approvals`,
       companyId,
       payload
+    ),
+  mercuryUsd: (id: string, companyId: string, signal: RequestSignal) =>
+    get(
+      `/payroll_runs/${encodeURIComponent(id)}/mercury_usd_payments`,
+      companyId,
+      signal
+    ),
+  linkMercuryUsd: (id: string, companyId: string, payload: Payload) =>
+    post(
+      `/payroll_runs/${encodeURIComponent(id)}/mercury_usd_payments`,
+      companyId,
+      payload
+    ),
+  mercuryUsdAction: (
+    id: string,
+    payoutId: string,
+    action: "submit" | "release" | "release_rejected" | "refresh" | "reconcile",
+    companyId: string,
+    payload?: Payload
+  ) => post(mercuryUsdActionPath(id, payoutId, action), companyId, payload),
+  verifyMercuryUsdUndispatched: (
+    id: string,
+    payoutId: string,
+    companyId: string,
+    signal: RequestSignal
+  ) =>
+    http.post<{ resume_token: string }>(
+      mercuryUsdActionPath(id, payoutId, "verify_undispatched"),
+      { company_id: companyId },
+      { skipErrorToast: true, signal }
+    ),
+  resumeMercuryUsdOriginal: (
+    id: string,
+    payoutId: string,
+    companyId: string,
+    resumeToken: string,
+    signal: RequestSignal
+  ) =>
+    post(
+      mercuryUsdActionPath(id, payoutId, "resume_original"),
+      companyId,
+      { resume_token: resumeToken },
+      signal
     ),
   mercury: (id: string, companyId: string, signal: RequestSignal) =>
     get(

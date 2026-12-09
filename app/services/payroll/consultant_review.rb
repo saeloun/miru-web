@@ -171,7 +171,12 @@ class Payroll::ConsultantReview
     def reimbursement_summary(fee, warnings)
       eligible, excluded, selected_ids, reimbursements = selected_reimbursements
       warnings << "expense_review_required" if excluded.any?
-      { reimbursement_total: money(reimbursements), total_estimate: money(fee && fee + reimbursements),
+      total = if service_period.terms&.payment_source == "us_mercury"
+        fee if reimbursements.zero?
+      else
+        fee + reimbursements if fee
+      end
+      { reimbursement_total: money(reimbursements), total_estimate: money(total),
         eligible_expenses: eligible.map { |expense| expense_details(expense) },
         excluded_expenses: excluded, selected_expense_ids: selected_ids }
     end

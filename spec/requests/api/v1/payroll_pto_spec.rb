@@ -76,6 +76,10 @@ RSpec.describe "Approved payroll PTO", type: :request do
   end
 
   it "denies employees, cross-workspace records and accounts approval of a PTO treatment" do
+    unrelated = create(:employment, company:, joined_at: Date.new(2020, 1, 1), resigned_at: nil)
+    configure_synthetic_pto_policy(employment: unrelated)
+    policies_before = ConsultantPtoPolicy.order(:id).map(&:attributes)
+
     sign_in accounts
     allow(Payroll::PtoFacts).to receive(:new).and_call_original
     post "#{path}/policy", params: { company_id: company.id, pto_policy: configuration }
@@ -98,7 +102,7 @@ RSpec.describe "Approved payroll PTO", type: :request do
     foreign = create(:employment)
     get "/api/v1/payroll_pto/#{foreign.id}", params: { company_id: company.id, month: "2026-11" }
     expect(response).to have_http_status(404)
-    expect(ConsultantPtoPolicy.count).to eq(0)
+    expect(ConsultantPtoPolicy.order(:id).map(&:attributes)).to eq(policies_before)
   end
 
   context "assigned-month subject scope" do

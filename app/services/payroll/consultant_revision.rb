@@ -50,10 +50,26 @@ module Payroll
       end
 
       def employments
-        @company.employments.kept.joins(:consultant_compensations).distinct.includes(:user, :employee_record)
+        @company.employments.kept.where(id: matching_employment_ids).includes(:user, :employee_record, :consultant_compensations)
           .where("employments.joined_at IS NULL OR employments.joined_at <= ?", @last)
           .where("employments.resigned_at IS NULL OR employments.resigned_at >= ?", @first)
           .order(:id).limit(MAX_CONSULTANTS)
+      end
+
+      # The latest terms in the run month decide the rail. A USD run pays only ACH consultants.
+      def matching_employment_ids
+        latest = ConsultantCompensation.where(employment_id: @company.employments.kept.select(:id), effective_on: ..@last)
+          .select("DISTINCT ON (employment_id) employment_id, payment_source")
+          .order(Arel.sql("employment_id, effective_on DESC, id DESC"))
+        ConsultantCompensation.from("(#{latest.to_sql}) AS consultant_compensations").where(payment_source: funding_sources).select(:employment_id)
+      end
+
+      def funding_sources
+        @run.currency == "USD" ? ["us_mercury"] : %w[india mercury_us]
+      end
+
+      def current_terms(employment)
+        employment.consultant_compensations.select { |term| term.effective_on <= @last }.max_by { |term| [term.effective_on, term.id] }
       end
 
       # Add profile actions without changing financial readiness or retained transfer selections.
@@ -128,7 +144,8 @@ module Payroll
 
       def bank_activity?(employment)
         PayrollIndiaHandoff.active.exists?(payroll_run_id: @run.id, employment_id: employment.id) ||
-          PayrollPaymentGroup.where(payroll_run_id: @run.id, employment_id: employment.id).any? { |group| group.in_flight_legs.exists? }
+          PayrollPaymentGroup.where(payroll_run_id: @run.id, employment_id: employment.id).any? { |group| group.in_flight_legs.exists? } ||
+          PayrollMercuryUsdPayout.open.exists?(payroll_run_id: @run.id, employment_id: employment.id)
       end
 
       def review_for(employment, cutoff, inputs)
@@ -172,6 +189,11 @@ module Payroll
         codes << "acknowledgement_required" if acknowledgement_codes(source, review).any? && input[:acknowledged] != true
         codes << "consultant_inactive" if employment.user.discarded?
         codes << "billing_identity_review_required" unless BillingIdentity.new(employment).binding
+        codes << "funding_source_mismatch" unless funding_sources.include?(current_terms(employment)&.payment_source)
+        if @run.currency == "USD"
+          codes << "usd_reimbursement_unsupported" if review[:selected_expense_ids].present?
+          codes << "usd_pto_cash_unsupported" if Array(review.dig(:pto, "historical_decision_ids")).any?
+        end
         codes
       end
 
@@ -207,7 +229,7 @@ module Payroll
       end
 
       def adjustment(code, kind, amount, source, reason)
-        { "code" => code, "kind" => kind, "amount" => amount, "currency" => "INR", "origin_period" => @first.strftime("%Y-%m"),
+        { "code" => code, "kind" => kind, "amount" => amount, "currency" => @run.currency, "origin_period" => @first.strftime("%Y-%m"),
           "source" => source, "reason" => reason, "reviewed" => true }
       end
 
@@ -215,7 +237,7 @@ module Payroll
         expected, unpaid = calculation_quantities(review)
         input = {
           "company_id" => @company.id.to_s, "person_id" => employment.user_id.to_s, "period" => @first.strftime("%Y-%m"),
-          "engagement_type" => "consultant", "source_currency" => "INR", "settlement_currency" => "INR",
+          "engagement_type" => "consultant", "source_currency" => @run.currency, "settlement_currency" => @run.currency,
           "compensation" => { "basis" => "monthly", "amount" => review[:period_base_fee], "effective_from" => @first.iso8601, "effective_to" => @last.iso8601 },
           "paid_quantity" => (expected - unpaid).to_s("F"), "basis_quantity" => expected.to_s("F"), "quantity_source" => source["digest"],
           "adjustments" => adjustments
@@ -248,7 +270,7 @@ module Payroll
         grouped = components.group_by { |_group, _entry| _group }.transform_values { |rows| rows.map(&:last) }
         extras, reimbursements, deductions = %w[extras reimbursements deductions].map { |kind| grouped.fetch(kind, []) }
         {
-          "employment_id" => employment.id, "pay_type" => "consultant", "currency" => "INR", "source_snapshot" => source.deep_dup,
+          "employment_id" => employment.id, "pay_type" => "consultant", "currency" => @run.currency, "source_snapshot" => source.deep_dup,
           "calculation_snapshot" => calculation, "source_resolutions" => resolutions(source, review),
           "amounts" => { "base_minor" => minor(calculation_base(calculation)), "extras_minor" => extras.sum { |entry| entry["amount_minor"] },
                          "reimbursements_minor" => reimbursements.sum { |entry| entry["amount_minor"] },
@@ -265,7 +287,7 @@ module Payroll
       def component(line)
         kind = line.fetch("kind")
         group = kind == "reimbursement" ? "reimbursements" : ADJUSTMENT_KINDS.fetch(kind)
-        [group, { "code" => line.fetch("code"), "amount_minor" => minor(line.fetch("amount").to_d), "currency" => "INR",
+        [group, { "code" => line.fetch("code"), "amount_minor" => minor(line.fetch("amount").to_d), "currency" => @run.currency,
                   "origin_period" => "#{line.fetch('origin_period')}-01", "source_reference" => line.fetch("source"), "reason_code" => line.fetch("reason") }]
       end
 
@@ -290,7 +312,7 @@ module Payroll
       end
 
       def payload(lines)
-        { "schema_version" => 1, "company_id" => @company.id, "period" => @first.iso8601, "currency" => "INR",
+        { "schema_version" => 1, "company_id" => @company.id, "period" => @first.iso8601, "currency" => @run.currency,
           "policies" => Snapshot::POLICIES.index_with { |kind| { "version" => policy_version(kind), "effective_from" => @first.iso8601, "effective_to" => @last.iso8601 } },
           "exceptions" => [], "lines" => lines }
       end

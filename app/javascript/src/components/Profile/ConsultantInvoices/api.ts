@@ -64,6 +64,7 @@ export type ConsultantRow = {
   billing_identity: Record<string, string> | null;
   generation_supported: boolean;
   supplemental_billing_binding: Record<string, string> | null;
+  currency: string | null;
   amounts: Record<string, string>;
   preparation: Preparation | null;
   invoice: ConsultantInvoice | null;

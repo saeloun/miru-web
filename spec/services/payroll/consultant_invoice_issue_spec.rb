@@ -373,3 +373,26 @@ RSpec.describe "Consultant paid invoice issuance" do
     end
   end
 end
+
+RSpec.describe "USD ACH invoice qualification" do
+  include_context "approved mercury USD consultant payroll"
+
+  it "requires confirmed credit from the exact USD payout" do
+    revision = approve_usd_revision
+    stub_ach_recipient
+    payout = Payroll::MercuryUsdPayment.new(run).link!(actor: owner, employment_id: employment.id, recipient_id:)
+    payout.update!(submitted_by: owner, submitted_at: Time.current, provider_request_id: request_id,
+      payout_status: "pending_approval", request_status: "pendingApproval")
+    issuer = Payroll::ConsultantInvoiceIssue.new(run, employment_id: employment.id)
+    source = { revision:, line: revision.payroll_payload.fetch("lines").sole, payout:, group: nil, legs: [], handoff: nil }
+
+    expect(issuer.credited_source_for_review?(**source)).to be(false)
+
+    payout.update!(payout_status: "sent", request_status: "approved", transaction_status: "sent",
+      provider_transaction_id: SecureRandom.uuid, settled_at: Time.current)
+    expect(issuer.credited_source_for_review?(**source)).to be(true)
+
+    payout.update!(failure_reason: "provider_request_conflict")
+    expect(issuer.credited_source_for_review?(**source)).to be(false)
+  end
+end
