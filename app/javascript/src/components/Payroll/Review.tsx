@@ -549,9 +549,6 @@ const Review = () => {
       )}
       {current && !current.loading && !current.error && !runId && (
         <>
-          {companyRole === "owner" && companyId && (
-            <ContractorPaymentsPanel companyId={companyId} />
-          )}
           {current.options?.can_create && (
             <CreateRunForm
               companyId={companyId}
@@ -611,6 +608,9 @@ const Review = () => {
               Next page
             </Button>
           </div>
+          {companyRole === "owner" && companyId && (
+            <ContractorPaymentsPanel companyId={companyId} />
+          )}
         </>
       )}
       {run && (
