@@ -13,22 +13,23 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
 
   CREATION_VERSION = 20_261_111_100_000
   REVIEW_VERSION = 20_261_111_110_000
-  REMITTANCE_VERSION = 20_261_112_010_000
+  RAZORPAY_INVOICE_VERSIONS = [20_261_209_100_100, 20_261_209_100_200].freeze
+  REMITTANCE_VERSIONS = [20_261_112_010_000, 20_261_202_110_300, 20_261_202_110_400].freeze
 
   before(:context) do
     @migration_context = ActiveRecord::Base.connection_pool.migration_context
-    @restore_remittance = @migration_context.get_all_versions.include?(REMITTANCE_VERSION)
-    if @restore_remittance
+    @rewound_remittance_versions = []
+    versions = REMITTANCE_VERSIONS & @migration_context.get_all_versions
+    if versions.any?
       ActiveRecord::Base.connection.execute("TRUNCATE payroll_remittance_documents")
-      @migration_context.run(:down, REMITTANCE_VERSION)
+      versions.reverse_each do |version|
+        @migration_context.run(:down, version)
+        @rewound_remittance_versions << version
+      end
     end
   end
 
   after { restore_invoice_schema }
-
-  after(:context) do
-    @migration_context.run(:up, REMITTANCE_VERSION) if @restore_remittance
-  end
 
   def restore_invoice_schema
     connection = ActiveRecord::Base.connection
@@ -41,17 +42,26 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
     [CREATION_VERSION, REVIEW_VERSION].each do |version|
       @migration_context.schema_migration.create_version(version.to_s) unless @migration_context.get_all_versions.include?(version)
     end
+    Array(@rewound_invoice_versions).reverse_each { |version| run_migration(:up, version) }
     connection.schema_cache.clear!
     [PayrollInvoicePreparation, PayrollConsultantInvoice, PayrollConsultantInvoiceDelivery].each(&:reset_column_information)
   end
 
+  after(:context) do
+    @rewound_remittance_versions.reverse_each { |version| @migration_context.run(:up, version) }
+    PayrollRemittanceDocument.reset_column_information
+  end
+
+  def run_migration(direction, version)
+    travel_back { @migration_context.run(direction, version) }
+  end
   def migrate_down(kind, mode)
     klass, version = kind == :preparation ? [CreatePayrollConsultantInvoices, CREATION_VERSION] : [PreserveConsultantInvoiceDeliveryReviews, REVIEW_VERSION]
     if mode == :direct
       migration = klass.new
       migration.safety_assured { migration.down }
     else
-      travel_back { @migration_context.run(:down, version) }
+      run_migration(:down, version)
     end
   end
 
@@ -144,6 +154,11 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
     end
 
     it "rolls unused invoice metadata down and up through #{mode}" do
+      @rewound_invoice_versions = []
+      (RAZORPAY_INVOICE_VERSIONS & @migration_context.get_all_versions).reverse_each do |version|
+        run_migration(:down, version)
+        @rewound_invoice_versions << version
+      end
       migrate_down(:review, mode)
       migrate_down(:preparation, mode)
       connection = ActiveRecord::Base.connection
@@ -156,9 +171,11 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
       expect(connection.column_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payout_id)).to be(true)
       expect(connection.index_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payout_id)).to be(true)
       expect(connection.foreign_key_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payouts)).to be(true)
-      source_check = connection.check_constraints(:payroll_consultant_invoices).find { |check| check.name == "consultant_invoice_source" }
+      expect(connection.column_exists?(:payroll_consultant_invoices, :payroll_razorpay_payout_id)).to be(true)
+      expect(connection.foreign_key_exists?(:payroll_consultant_invoices, :payroll_razorpay_payouts)).to be(true)
+      source_check = connection.check_constraints(:payroll_consultant_invoices).find { |check| check.name == "consultant_invoice_payment_source" }
       expect(source_check).to be_validate
-      expect(source_check.expression).to include("num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_mercury_usd_payout_id) = 1")
+      expect(source_check.expression).to include("num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_mercury_usd_payout_id, payroll_razorpay_payout_id) = 1")
     end
   end
 end

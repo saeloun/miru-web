@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import type { AxiosError } from "axios";
 import {
   CreditCard,
   Warning as AlertCircle,
@@ -117,6 +118,9 @@ const OrganizationPaymentSettingsPage: React.FC = () => {
     routeTransfersEnabled: false,
     payoutsEnabled: false,
     payoutAccountNumber: "",
+    payrollApiId: "",
+    payrollApiKey: "",
+    payrollApiKeyConfigured: false,
     payoutUpiId: "",
     payoutPurpose: "payout",
     payoutQueueIfLowBalance: false,
@@ -311,6 +315,9 @@ const OrganizationPaymentSettingsPage: React.FC = () => {
           routeTransfersEnabled: !!razorpay.routeTransfersEnabled,
           payoutsEnabled: !!razorpay.payoutsEnabled,
           payoutAccountNumber: razorpay.payoutAccountNumber || "",
+          payrollApiId: razorpay.payrollApiId || "",
+          payrollApiKey: "",
+          payrollApiKeyConfigured: !!razorpay.payrollApiKeyConfigured,
           payoutUpiId: razorpay.payoutUpiId || "",
           payoutPurpose: razorpay.payoutPurpose || "payout",
           payoutQueueIfLowBalance: !!razorpay.payoutQueueIfLowBalance,
@@ -437,6 +444,8 @@ const OrganizationPaymentSettingsPage: React.FC = () => {
         route_transfers_enabled: razorpaySettings.routeTransfersEnabled,
         payouts_enabled: razorpaySettings.payoutsEnabled,
         payout_account_number: razorpaySettings.payoutAccountNumber,
+        payroll_api_id: razorpaySettings.payrollApiId,
+        payroll_api_key: razorpaySettings.payrollApiKey,
         payout_upi_id: razorpaySettings.payoutUpiId,
         payout_purpose: razorpaySettings.payoutPurpose,
         payout_queue_if_low_balance: razorpaySettings.payoutQueueIfLowBalance,
@@ -456,15 +465,29 @@ const OrganizationPaymentSettingsPage: React.FC = () => {
         routeTransfersEnabled: !!razorpay.routeTransfersEnabled,
         payoutsEnabled: !!razorpay.payoutsEnabled,
         payoutAccountNumber: razorpay.payoutAccountNumber || "",
+        payrollApiId: razorpay.payrollApiId || "",
+        payrollApiKey: "",
+        payrollApiKeyConfigured: !!razorpay.payrollApiKeyConfigured,
         payoutUpiId: razorpay.payoutUpiId || "",
         payoutPurpose: razorpay.payoutPurpose || "payout",
         payoutQueueIfLowBalance: !!razorpay.payoutQueueIfLowBalance,
       }));
       toast.success(i18n.t("paymentSettingsPage.razorpaySaved"));
     } catch (error) {
-      if ((error as any)?.response?.status === 409) {
+      const response = (error as AxiosError<{ code?: string; errors?: string }>)
+        ?.response;
+      if (response?.status === 409) {
         setRazorpayApiKeysBlocked(true);
         razorpayProviderRef.current?.scrollIntoView({ behavior: "smooth" });
+
+        return;
+      }
+
+      if (
+        response?.data?.code === "razorpay_payout_recovery_required" &&
+        typeof response.data.errors === "string"
+      ) {
+        toast.error(response.data.errors);
 
         return;
       }
@@ -1622,6 +1645,49 @@ const OrganizationPaymentSettingsPage: React.FC = () => {
                                 onChange={e =>
                                   updateRazorpaySetting(
                                     "payoutAccountNumber",
+                                    e.target.value
+                                  )
+                                }
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="razorpay_payroll_api_id">
+                                {i18n.t("paymentSettingsPage.payrollApiId")}
+                              </Label>
+                              <Input
+                                id="razorpay_payroll_api_id"
+                                inputMode="numeric"
+                                value={razorpaySettings.payrollApiId}
+                                placeholder="2631"
+                                onChange={e =>
+                                  updateRazorpaySetting(
+                                    "payrollApiId",
+                                    e.target.value
+                                  )
+                                }
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="razorpay_payroll_api_key">
+                                {i18n.t("paymentSettingsPage.payrollApiKey")}
+                              </Label>
+                              <Input
+                                id="razorpay_payroll_api_key"
+                                type="password"
+                                autoComplete="off"
+                                value={razorpaySettings.payrollApiKey}
+                                placeholder={
+                                  razorpaySettings.payrollApiKeyConfigured
+                                    ? i18n.t(
+                                        "paymentSettingsPage.secretAlreadySaved"
+                                      )
+                                    : i18n.t(
+                                        "paymentSettingsPage.enterPayrollApiKey"
+                                      )
+                                }
+                                onChange={e =>
+                                  updateRazorpaySetting(
+                                    "payrollApiKey",
                                     e.target.value
                                   )
                                 }

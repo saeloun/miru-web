@@ -2,17 +2,18 @@
 
 require "rails_helper"
 require Rails.root.join("db/migrate/20261103090000_create_payroll_mercury_payments")
-require Rails.root.join("db/migrate/20261108120000_create_payroll_india_handoffs")
 
 RSpec.describe "Historical Mercury DDL rollback with current PTO guards" do
   TABLES = %w[payroll_payment_events payroll_payment_instructions payroll_payment_groups payroll_mercury_recipient_links
     payroll_mercury_connections payroll_split_arrangements payroll_expense_reservations].freeze
   VERSION = 20_261_103_090_000
   FIRST_PTO_VERSION = 20_261_108_200_000
-  EMPLOYMENT_TENANT_INDEX_VERSION = 20_261_107_092_900
+  CURRENT_GUARD_VERSIONS = [20_261_107_092_900, 20_261_108_120_000].freeze
   DOCUMENT_VERSIONS = [
     20_261_111_100_000, 20_261_111_110_000, 20_261_112_010_000,
-    20_261_203_121_000, 20_261_203_122_000
+    20_261_202_110_300, 20_261_202_110_400,
+    20_261_203_121_000, 20_261_203_122_000,
+    20_261_209_100_100, 20_261_209_100_200
   ].freeze
   INVOICE_TABLES = %w[payroll_invoice_preparations payroll_consultant_invoices payroll_consultant_invoice_deliveries].freeze
   # Exact schema-load/migration-up deparse pairs: only text-array casts and associative AND grouping differ.
@@ -32,27 +33,18 @@ RSpec.describe "Historical Mercury DDL rollback with current PTO guards" do
     @original_invoice_dependencies = invoice_dependencies_snapshot
     @rewound_versions = []
     DatabaseCleaner.clean_with :truncation, except: %w[ar_internal_metadata schema_migrations]
-    # Unwind document children before their historical parents; retain independent PTO guards.
     @original_versions.reverse_each do |version|
       next unless (version > VERSION && version < FIRST_PTO_VERSION) || DOCUMENT_VERSIONS.include?(version)
-      next if version == EMPLOYMENT_TENANT_INDEX_VERSION # Five current PTO foreign keys depend on this shared index.
+      next if CURRENT_GUARD_VERSIONS.include?(version)
 
       @migration_context.run(:down, version)
       @rewound_versions << version
     end
-    # Current payroll guards require India records even while Mercury DDL is tested historically.
-    ActiveRecord::Base.connection.transaction do
-      CreatePayrollIndiaHandoffs.new.up
-      @created_india_tables = true
-    end
   end
 
   after(:context) do
-    begin
-      CreatePayrollIndiaHandoffs.new.down if @created_india_tables && ActiveRecord::Base.connection.table_exists?(:payroll_india_handoffs)
-    ensure
-      Array(@rewound_versions).sort.each { |version| @migration_context.run(:up, version) }
-    end
+    Array(@rewound_versions).sort.each { |version| @migration_context.run(:up, version) }
+    [PayrollConsultantInvoice, PayrollRemittanceDocument].each(&:reset_column_information)
     expect(@migration_context.get_all_versions.sort).to eq(@original_versions)
     expect(pto_schema_snapshot).to eq(@original_pto_schema)
     verify_invoice_catalog_oracle

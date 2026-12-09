@@ -5,8 +5,12 @@ export const documentKinds = {
   firc: "FIRC",
   fira: "FIRA",
   inward_remittance_advice: "Inward-remittance advice",
+  neft_credit_advice: "NEFT bank credit advice",
 };
 export type DocumentKind = keyof typeof documentKinds;
+export type RemittanceSource = "mercury" | "razorpay";
+export const targetParam = (source: RemittanceSource) =>
+  source === "razorpay" ? "razorpay_payout_id" : "payment_instruction_id";
 export type RemittanceDocument = {
   id: string;
   kind: DocumentKind;
@@ -19,6 +23,8 @@ export type RemittanceDocument = {
 };
 export type RemittancePayment = {
   id: string;
+  source: RemittanceSource;
+  document_kinds: DocumentKind[];
   period: string;
   beneficiary: string;
   credit_state: string;
@@ -54,13 +60,16 @@ export const remittanceApi = {
     http.post("/remittance_documents", body, options(signal)),
   download: (
     companyId: string,
-    paymentId: string,
+    payment: Pick<RemittancePayment, "id" | "source">,
     id: string,
     signal: AbortSignal
   ) =>
     http.get<Blob>(`/remittance_documents/${id}/download`, {
       ...options(signal),
       responseType: "blob",
-      params: { company_id: companyId, payment_instruction_id: paymentId },
+      params: {
+        company_id: companyId,
+        [targetParam(payment.source)]: payment.id,
+      },
     }),
 };

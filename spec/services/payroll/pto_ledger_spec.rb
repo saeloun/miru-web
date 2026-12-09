@@ -310,7 +310,7 @@ RSpec.describe Payroll::PtoLedger do
   end
 
   it "freezes approved PTO facts and reserves and settles one unpaid recovery without self-invalidating approval" do
-    ConsultantCompensation.create!(employment:, created_by: owner, effective_on: run.period,
+    compensation = ConsultantCompensation.create!(employment:, created_by: owner, effective_on: run.period,
       monthly_fee: 100_000, hours_per_day: 8, weekdays: [1, 2, 3, 4, 5], payment_source: "india",
       legal_entity_name: legal_name, change_reason: "Synthetic India funding")
     policy
@@ -325,7 +325,12 @@ RSpec.describe Payroll::PtoLedger do
     reservation = PayrollPtoRecovery.heads.find_by!(payroll_pto_entry: decision)
     expect(reservation).to have_attributes(kind: "reserved", amount_minor: 3_750_000)
     expect(workflow.status).to eq("approved")
+    payout = PayrollRazorpayPayout.create!(company:, payroll_run: run, payroll_revision: revision, employment:,
+      consultant_compensation: compensation, prepared_by: owner, amount_minor: revision.payroll_payload.dig("lines", 0, "amounts", "net_minor"),
+      bank_details_digest: synthetic_india_bank_digest, account_mask: "••••1234", idempotency_key: SecureRandom.uuid,
+      payout_status: "processed", razorpay_payout_id: "pout_synthetic")
     expect { Payroll::PtoRecovery.settle!(run, employment.id) }.to raise_error(Payroll::Workflow::Conflict, /confirmed/)
+    payout.update!(released_at: Time.current)
     india = Payroll::IndiaHandoff.new(run)
     handoff = india.create!(actor: owner, employment_id: employment.id, expected_digest: revision.digest,
       accounts_email: "synthetic-accounts@example.test", bank_confirmed: true, expected_bank_digest: synthetic_india_bank_digest)

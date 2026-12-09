@@ -81,6 +81,23 @@ RSpec.describe "Real consultant invoice PDF" do
     end
   end
 
+  context "confirmed RazorpayX NEFT credit" do
+    let(:invoice_funding) { "india" }
+
+    it "renders the domestic INR credit and omits the private bank reference" do
+      prepare_consultant_invoice
+      grant_invoice_consent
+      razorpay_invoice_payout
+      actual_renderer
+
+      invoice = Payroll::ConsultantInvoiceIssue.new(run, employment_id: employment.id).issue!
+      expect(invoice).to be_a(PayrollConsultantInvoice)
+      text = parsed_text(invoice)
+      expect(text).to include("RazorpayX NEFT", "Beneficiary credited on 2026-12-05", "INR 62500.00")
+      expect(text).not_to include("SYNTHETIC-NEFT-REFERENCE", "123456789", "USD principal")
+    end
+  end
+
   it "preserves exact paise when rendering large integer adjustment amounts" do
     prepare_consultant_invoice
     grant_invoice_consent

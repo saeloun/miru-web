@@ -9,6 +9,8 @@ RSpec.describe "Payroll invoice migration integrity" do
   self.use_transactional_tests = false
   include_context "committed consultant invoice"
 
+  RAZORPAY_REMITTANCE_VERSIONS = [20_261_202_110_300, 20_261_202_110_400].freeze
+
   let(:review_version) { 20_261_111_110_000 }
   let(:remittance_version) { 20_261_112_010_000 }
 
@@ -43,6 +45,7 @@ RSpec.describe "Payroll invoice migration integrity" do
       migration.safety_assured { migration.down } if connection.column_exists?(:payroll_consultant_invoice_deliveries, :reconciled_by_id)
       run_migration(:up, review_version)
     end
+    Array(@rewound_remittance_versions).reverse_each { |version| run_migration(:up, version) }
     connection.schema_cache.clear!
     [PayrollRemittanceDocument, PayrollConsultantInvoiceDelivery].each(&:reset_column_information)
   end
@@ -128,6 +131,11 @@ RSpec.describe "Payroll invoice migration integrity" do
       expect(document.blob.download).to eq(bytes)
 
       ActiveRecord::Base.connection.execute("TRUNCATE payroll_remittance_documents")
+      @rewound_remittance_versions = []
+      (RAZORPAY_REMITTANCE_VERSIONS & migration_context.get_all_versions).reverse_each do |version|
+        run_migration(:down, version)
+        @rewound_remittance_versions << version
+      end
       remittance_migration(:down, mode)
       expect(ActiveRecord::Base.connection.table_exists?(:payroll_remittance_documents)).to be(false)
       remittance_migration(:up, mode)

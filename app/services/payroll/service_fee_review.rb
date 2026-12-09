@@ -123,7 +123,8 @@ class Payroll::ServiceFeeReview
     end
 
     def protected_activity?(run)
-      PayrollMercuryUsdPayout.open.exists?(company: @company, payroll_run: run, employment: @employment) ||
+      PayrollRazorpayPayout.bank_activity.exists?(payroll_run: run, employment: @employment) ||
+        PayrollMercuryUsdPayout.open.exists?(company: @company, payroll_run: run, employment: @employment) ||
         PayrollIndiaHandoff.active.exists?(payroll_run: run, employment: @employment) ||
         PayrollPaymentGroup.where(payroll_run: run, employment: @employment).any? { |group| group.in_flight_legs.exists? }
     end

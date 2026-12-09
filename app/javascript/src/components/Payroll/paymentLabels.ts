@@ -24,7 +24,7 @@ const labels: Record<string, string> = {
   pto_recovery_already_claimed:
     "Another payroll already reserved or settled this recovery. Refresh and reconcile it.",
   pto_reservation_revision_changed:
-    "Prepare and approve a fresh payroll revision before creating a replacement payment.",
+    "The assigned Accounts reviewer must save and approve a fresh revision in Accounts preparation. The owner must then approve it before preparing a replacement payment.",
   pto_historical_source_changed:
     "The original leave decision or attendance changed. Correct or cancel the unsubmitted historical recovery before payroll approval.",
   ready_for_submission: "Ready for submission",

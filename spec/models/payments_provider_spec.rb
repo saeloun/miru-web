@@ -33,7 +33,7 @@ RSpec.describe PaymentsProvider, type: :model do
     let(:source_key) { "synthetic-original-provider-key-" + ("s" * 64) }
     let(:rotated_key) { "synthetic-session-key-" + ("r" * 64) }
     let(:secrets) do
-      %w[key_secret webhook_secret client_secret razorpay_oauth_credentials].index_with { |name| "synthetic-#{name}" }
+      %w[key_secret webhook_secret client_secret razorpay_oauth_credentials payroll_api_key].index_with { |name| "synthetic-#{name}" }
     end
     let(:legacy_encryptor) do
       key = Rails.application.key_generator(source_key).generate_key("payments_provider_key_secret", 32)
