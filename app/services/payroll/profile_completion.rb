@@ -53,11 +53,7 @@ class Payroll::ProfileCompletion
     return empty unless terms
 
     details = Payroll::MercurySetup.bank_details(employment)
-    bank_complete = case terms.payment_source
-                    when "mercury_us" then Payroll::MercurySetup.bank_profile_complete?(details)
-                    when "india" then Payroll::IndiaReport.bank_complete?(details)
-                    else true # Funding setup belongs to accounts; do not guess consultant bank requirements.
-    end
+    bank_complete = bank_profile_complete?(terms.payment_source, details)
     billing = Payroll::BillingIdentity.new(employment).completion_request_source
     categories = []
     categories << "bank_details" if !bank_complete && bank_self_service?(employment)
@@ -69,6 +65,15 @@ class Payroll::ProfileCompletion
   end
 
   private
+
+    def bank_profile_complete?(payment_source, details)
+      case payment_source
+      when "mercury_us" then Payroll::MercurySetup.bank_profile_complete?(details)
+      when "india" then Payroll::IndiaReport.bank_complete?(details)
+      when "us_mercury" then Payroll::MercuryUsd.bank_complete?(details)
+      else true # Funding setup belongs to accounts; do not guess consultant bank requirements.
+      end
+    end
 
     # A reused key may recover its receipt but cannot authorize different request details.
     def replay(idempotency_key, command)

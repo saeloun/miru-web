@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { payrollApi, ServicePeriodFee } from "./api";
-import { exactAmount } from "./amount";
+import { consultantFeeCurrency, exactAmount } from "./amount";
 import { errorMessage, label } from "./paymentLabels";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -29,13 +29,27 @@ export default function ServiceFeePanel({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
-  const initialized = useRef(false);
+  const draftCurrency = useRef<string | null>(null);
   const mounted = useRef(true);
   const command = useRef<{
     draft: string;
     attributes: Record<string, string>;
   } | null>(null);
   const id = `service-fee-${employmentId}`;
+
+  const applyPeriod = useCallback((period: ServicePeriodFee) => {
+    const currency = consultantFeeCurrency(period.context.payment_source);
+    if (draftCurrency.current !== currency) {
+      const review = period.current_review;
+      const sameCurrency =
+        review && consultantFeeCurrency(review.payment_source) === currency;
+      setAmount(sameCurrency ? review.amount : "");
+      setReason(sameCurrency ? review.reason : "");
+      draftCurrency.current = currency;
+      command.current = null;
+    }
+    setData(period);
+  }, []);
 
   useEffect(() => {
     mounted.current = true;
@@ -61,14 +75,8 @@ export default function ServiceFeePanel({
 
           return;
         }
-        const result: ServicePeriodFee = response.data.service_period;
-        setData(result);
+        applyPeriod(response.data.service_period);
         setNeedsRefresh(false);
-        if (!initialized.current) {
-          setAmount(result.current_review?.amount || "");
-          setReason(result.current_review?.reason || "");
-          initialized.current = true;
-        }
       })
       .catch(failure => {
         if (!controller.signal.aborted) setError(errorMessage(failure));
@@ -78,7 +86,7 @@ export default function ServiceFeePanel({
       });
 
     return () => controller.abort();
-  }, [open, refresh, employmentId, companyId, month]);
+  }, [open, refresh, employmentId, companyId, month, applyPeriod]);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -117,7 +125,7 @@ export default function ServiceFeePanel({
 
         return;
       }
-      setData(response.data.service_period);
+      applyPeriod(response.data.service_period);
       command.current = null;
       setNotice(
         response.data.service_period.recorded_review?.current === false
@@ -176,14 +184,22 @@ export default function ServiceFeePanel({
             {data.context.terms.map(term => (
               <p className="text-sm" key={term.id}>
                 Contractual monthly fee from {term.effective_on}:{" "}
-                {exactAmount(term.monthly_fee, "INR", false)}
+                {exactAmount(
+                  term.monthly_fee,
+                  consultantFeeCurrency(term.payment_source),
+                  false
+                )}
               </p>
             ))}
             {data.current_review && (
               <p className="break-words text-sm">
                 Saved period base:{" "}
-                {exactAmount(data.current_review.amount, "INR", false)} ·{" "}
-                {data.current_review.reason}
+                {exactAmount(
+                  data.current_review.amount,
+                  consultantFeeCurrency(data.current_review.payment_source),
+                  false
+                )}{" "}
+                · {data.current_review.reason}
                 {!data.current_review.current &&
                   " — dates or terms changed; review a new basis."}
               </p>
@@ -210,7 +226,9 @@ export default function ServiceFeePanel({
               >
                 <div className="space-y-1">
                   <Label htmlFor={`${id}-amount`}>
-                    Service-period base fee (INR)
+                    {`Service-period base fee (${consultantFeeCurrency(
+                      data.context.payment_source
+                    )})`}
                   </Label>
                   <Input
                     id={`${id}-amount`}

@@ -222,3 +222,50 @@ RSpec.shared_context "approved mercury consultant payroll" do
     Payroll::MercuryPayment.new(run).submit!(actor: owner, instruction_id: instruction.id, expected_digest: instruction.frozen_digest)
   end
 end
+
+RSpec.shared_context "approved mercury USD consultant payroll" do
+  include_context "approved mercury consultant payroll"
+
+  let(:run) do
+    PayrollRun.create!(company:, period: Date.new(2026, 11, 1), currency: "USD",
+      accounts_reviewer: accounts, final_reviewer: owner)
+  end
+  let(:us_bank) do
+    { "bank_account_name" => "Synthetic Consultant", "bank_account_number" => "1234567890",
+      "bank_routing_number" => "021000021", "bank_account_type" => "checking",
+      "bank_account_currency" => "USD", "bank_country" => "US" }
+  end
+
+  around { |example| travel_to(Time.utc(2026, 12, 5, 12)) { example.run } }
+
+  before do
+    employment.update!(joined_at: Date.new(2020, 1, 1))
+    ConsultantCompensation.where(employment:).delete_all
+    ConsultantCompensation.create!(employment:, created_by: owner, effective_on: Date.new(2026, 11, 1), monthly_fee: 5_000,
+      hours_per_day: 8, weekdays: [1, 2, 3, 4, 5], payment_source: "us_mercury", legal_entity_name: legal_name,
+      change_reason: "USD ACH terms")
+    employment.employee_record.update!(private_details: us_bank)
+    configure_synthetic_pto_policy
+    record_synthetic_pto_treatment
+    verified_connection
+  end
+
+  def approve_usd_revision
+    revision = Payroll::ConsultantRevision.new(run, actor: accounts).create!(
+      consultants: [{ employment_id: employment.id, acknowledged: true }], cutoff: Date.current.iso8601, expected_digest: nil,
+      idempotency_key: SecureRandom.uuid)
+    workflow.approve!(actor: accounts, stage: "accounts", expected_digest: revision.digest)
+    workflow.approve!(actor: owner, stage: "final", expected_digest: revision.digest)
+    revision
+  end
+
+  def ach_recipient(routing = "021000021")
+    { "id" => recipient_id, "name" => "Synthetic Consultant", "status" => "active", "emails" => [],
+      "electronicRoutingInfo" => { "accountNumber" => "1234567890", "routingNumber" => routing,
+                                   "electronicAccountType" => "personalChecking" } }
+  end
+
+  def stub_ach_recipient(routing = "021000021")
+    stub_request(:get, "#{mercury_base}/recipient/#{recipient_id}").to_return(mercury_json(ach_recipient(routing)))
+  end
+end

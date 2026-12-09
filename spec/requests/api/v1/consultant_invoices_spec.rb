@@ -164,6 +164,7 @@ RSpec.describe "Private consultant invoice API", type: :request do
     expect(data).to include("accounts_email" => "accounts@saeloun.com", "revision_digest" => revision.digest)
     row = data.fetch("consultants").sole
     expect(row).to include("employment_id" => employment.id.to_s, "can_review" => true, "preparation" => nil, "invoice" => nil)
+    expect(row).to include("currency" => "INR")
     expect(response.headers["Cache-Control"]).to include("private", "no-store")
   end
 

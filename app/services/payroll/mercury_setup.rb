@@ -32,23 +32,24 @@ module Payroll
     end
 
     def save!(actor:, attributes:)
-      authorize!(actor)
-      connection = PayrollMercuryConnection.find_or_initialize_by(company_id: @company.id)
-      connection.assign_attributes(attributes.compact_blank.merge(configured_by: actor))
-      connection.save!
-      connection
+      PayrollMercuryConnection.with_settings_lock(@company.id) do
+        authorize!(actor)
+        PayrollMercuryConnection.transaction do
+          connection = PayrollMercuryConnection.lock.find_or_initialize_by(company_id: @company.id)
+          connection.assign_attributes(attributes.compact_blank.merge(configured_by: actor))
+          preserve_ach_source!(connection)
+          connection.save!
+          connection
+        end
+      end
     end
 
     def verify!(actor:)
-      authorize!(actor)
-      connection = PayrollMercuryConnection.find_by!(company_id: @company.id)
-      account = read_account!(connection)
-      connection.update!(verified_at: Time.current, verified_version: connection.credential_version, verified_by: actor,
-        verified_account_name: account.name, verified_account_mask: account.account_mask)
-      connection
-    rescue MercuryPayment::Blocked
-      connection&.update!(verified_at: nil, verified_version: nil, verified_by: nil, verified_account_name: nil, verified_account_mask: nil)
-      raise
+      PayrollMercuryConnection.with_settings_lock(@company.id) do
+        authorize!(actor)
+        connection = PayrollMercuryConnection.find_by!(company_id: @company.id)
+        verify_connection!(connection, actor)
+      end
     end
 
     def link_recipient!(actor:, employment_id:, recipient_id:, beneficiary: "consultant")
@@ -70,6 +71,40 @@ module Payroll
     end
 
     private
+
+      def preserve_ach_source!(connection)
+        source_changed = connection.will_save_change_to_environment? || connection.will_save_change_to_source_account_id?
+        return unless connection.persisted? && source_changed
+
+        payouts = PayrollMercuryUsdPayout.open.where(company_id: @company.id, environment: connection.environment_in_database,
+          source_account_id: connection.source_account_id_in_database)
+        payouts.order(:id).lock.pluck(:id)
+
+        recovery_key = "^#{PayrollMercuryUsdPayout::RECOVERY_KEY_PATTERN}$"
+        source_required = payouts.where(<<~SQL, recovery_key).exists?
+          (submitted_at IS NOT NULL OR submitted_by_id IS NOT NULL OR provider_request_id IS NOT NULL
+            OR provider_transaction_id IS NOT NULL OR payout_status <> 'unsent' OR idempotency_key !~ ?
+            OR failure_reason = 'provider_request_conflict' OR pto_reconciliation_required)
+          AND (
+            failure_reason IS DISTINCT FROM 'provider_request_conflict' AND NOT pto_reconciliation_required
+            AND provider_request_id <> '' AND provider_transaction_id <> ''
+            AND payout_status = transaction_status
+            AND (transaction_status IN ('cancelled', 'failed', 'reversed')
+              OR (environment = 'sandbox' AND transaction_status = 'sent' AND settled_at IS NOT NULL))
+          ) IS NOT TRUE
+        SQL
+        raise Workflow::Conflict, "Resolve the ACH payout before changing the Mercury environment or source account." if source_required
+      end
+
+      def verify_connection!(connection, actor)
+        account = read_account!(connection)
+        connection.update!(verified_at: Time.current, verified_version: connection.credential_version, verified_by: actor,
+          verified_account_name: account.name, verified_account_mask: account.account_mask)
+        connection
+      rescue MercuryPayment::Blocked
+        connection.update!(verified_at: nil, verified_version: nil, verified_by: nil, verified_account_name: nil, verified_account_mask: nil)
+        raise
+      end
 
       def authorize!(actor)
         Entitlement.require!(@company.id)

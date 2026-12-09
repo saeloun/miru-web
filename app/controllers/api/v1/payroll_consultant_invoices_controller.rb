@@ -125,10 +125,12 @@ class Api::V1::PayrollConsultantInvoicesController < Api::V1::PayrollBaseControl
         binding = line.dig("preparation", "billing_identity")
         binding ||= Payroll::BillingIdentity.new(employment).binding
         billing = Payroll::BillingIdentity.new(employment).frozen_binding!(binding) if binding
+        currency = line["currency"]
         { employment_id: employment.id.to_s, consultant_name: employment.user.full_name,
           legal_entity_name: terms.legal_entity_name,
           billing_identity: billing, supplemental_billing_binding: line.dig("preparation", "billing_identity") ? nil : binding,
           generation_supported: Payroll::ConsultantInvoicePreparation.generation_supported?(billing),
+          currency: currency == @run.currency ? currency : nil,
           amounts: line.fetch("amounts").transform_values(&:to_s), preparation: preparation_details(preparation), invoice: invoice && invoice_details(invoice),
           can_configure: invoice_policy(context).configure?, can_review: invoice_policy(context).review? }
       end
@@ -141,7 +143,7 @@ class Api::V1::PayrollConsultantInvoicesController < Api::V1::PayrollBaseControl
         details = invoice_details(invoice)
         { employment_id: invoice.employment_id.to_s, consultant_name: details.fetch(:consultant_name),
           legal_entity_name: invoice.snapshot.dig("billed_entity", "name"), billing_identity: nil, supplemental_billing_binding: nil,
-          generation_supported: false, amounts: {}, preparation: nil, invoice: details,
+          generation_supported: false, currency: nil, amounts: {}, preparation: nil, invoice: details,
           can_configure: false, can_review: invoice_policy(invoice).review? }
       end
     end

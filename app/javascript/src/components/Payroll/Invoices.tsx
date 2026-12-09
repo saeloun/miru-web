@@ -12,6 +12,7 @@ import {
   consultantInvoicesApi,
   saveInvoicePdf,
   type ConsultantInvoice,
+  type ConsultantRow,
   type InvoiceFacts,
   type Preparation,
   type RunInvoices,
@@ -644,6 +645,33 @@ function DeliveryReconciliation({
   );
 }
 
+function InvoicePreviewAmounts({
+  amounts,
+  currency,
+}: Pick<ConsultantRow, "amounts" | "currency">) {
+  const currencyCode = currency === "INR" || currency === "USD" ? currency : "";
+
+  return (
+    <dl className="grid gap-2 text-sm sm:grid-cols-2">
+      {[
+        ["Consultancy fee", amounts.base_minor],
+        ["Reimbursements", amounts.reimbursements_minor],
+        ["Approved additions", amounts.extras_minor],
+        ["Deductions / withholding", amounts.deductions_minor],
+        [
+          currencyCode ? `Net ${currencyCode} entitlement` : "Net entitlement",
+          amounts.net_minor,
+        ],
+      ].map(([label, value]) => (
+        <div key={label}>
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd>{exactAmount(value, currencyCode)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export default function PayrollInvoices(props: {
   companyId: string;
   runId: string;
@@ -894,20 +922,10 @@ function ScopedPayrollInvoices({
             </InvoiceCard>
           ) : (
             <>
-              <dl className="grid gap-2 text-sm sm:grid-cols-2">
-                {[
-                  ["Consultancy fee", row.amounts.base_minor],
-                  ["Reimbursements", row.amounts.reimbursements_minor],
-                  ["Approved additions", row.amounts.extras_minor],
-                  ["Deductions / withholding", row.amounts.deductions_minor],
-                  ["Net INR entitlement", row.amounts.net_minor],
-                ].map(([label, value]) => (
-                  <div key={label}>
-                    <dt className="text-muted-foreground">{label}</dt>
-                    <dd>{exactAmount(value, "INR")}</dd>
-                  </div>
-                ))}
-              </dl>
+              <InvoicePreviewAmounts
+                amounts={row.amounts}
+                currency={row.currency}
+              />
               {row.billing_identity && (
                 <details>
                   <summary className="cursor-pointer text-sm font-medium">

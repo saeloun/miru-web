@@ -7,6 +7,7 @@
   .postal-address { white-space: pre-line; }
 </style>
 <% money = ->(minor, currency = "INR") { "#{currency} #{number_with_precision(BigDecimal(minor.to_s) / 100, precision: 2, separator: '.', delimiter: '')}" } %>
+<% invoice_currency = snapshot.fetch("currency") %>
 <h1><%= kind == "paid_settlement" ? "Paid settlement statement" : "Consultant invoice" %></h1>
 <% if kind == "paid_settlement" %>
   <p><strong>Paid</strong> · Statement generated: <%= snapshot.fetch("document_on") %> (Asia/Kolkata)</p>
@@ -29,22 +30,24 @@ Tax identifier: <%= entity["tax_identifier"].presence || entity["tax_reason"] %>
 <table>
   <thead><tr><th>Description</th><th class="amount">Amount</th></tr></thead>
   <tbody>
-    <tr><td>Consultancy fees</td><td class="amount"><%= money.call(snapshot.dig("amounts", "base_minor")) %></td></tr>
+    <tr><td>Consultancy fees</td><td class="amount"><%= money.call(snapshot.dig("amounts", "base_minor"), invoice_currency) %></td></tr>
     <% snapshot.fetch("extras").each do |entry| %>
-      <tr><td>Approved adjustment: <%= entry.fetch("code").humanize %></td><td class="amount"><%= money.call(entry.fetch("amount_minor")) %></td></tr>
+      <tr><td>Approved adjustment: <%= entry.fetch("code").humanize %></td><td class="amount"><%= money.call(entry.fetch("amount_minor"), entry.fetch("currency")) %></td></tr>
     <% end %>
     <% snapshot.fetch("reimbursements").each do |entry| %>
-      <tr><td>Reimbursement: <%= entry.fetch("code").humanize %></td><td class="amount"><%= money.call(entry.fetch("amount_minor")) %></td></tr>
+      <tr><td>Reimbursement: <%= entry.fetch("code").humanize %></td><td class="amount"><%= money.call(entry.fetch("amount_minor"), entry.fetch("currency")) %></td></tr>
     <% end %>
     <% snapshot.fetch("deductions").each do |entry| %>
-      <tr><td><%= entry.fetch("code") == "withholding" ? "Withholding" : "Approved deduction: #{entry.fetch('code').humanize}" %></td><td class="amount">−<%= money.call(entry.fetch("amount_minor")) %></td></tr>
+      <tr><td><%= entry.fetch("code") == "withholding" ? "Withholding" : "Approved deduction: #{entry.fetch('code').humanize}" %></td><td class="amount">−<%= money.call(entry.fetch("amount_minor"), entry.fetch("currency")) %></td></tr>
     <% end %>
-    <tr><td><strong>Net INR entitlement</strong></td><td class="amount"><strong><%= money.call(snapshot.dig("amounts", "net_minor")) %></strong></td></tr>
+    <tr><td><strong>Net <%= invoice_currency %> entitlement</strong></td><td class="amount"><strong><%= money.call(snapshot.dig("amounts", "net_minor"), invoice_currency) %></strong></td></tr>
   </tbody>
 </table>
 <h2>Confirmed settlement</h2>
 <% snapshot.fetch("settlements").each do |settlement| %>
-  <% if settlement["currency"] == "USD" %>
+  <% if settlement["payment_method"] == "ach" %>
+    <p><%= settlement.fetch("credited_on") %> · <%= money.call(settlement.fetch("credited_minor"), settlement.fetch("currency")) %> · <%= settlement.fetch("reference") %></p>
+  <% elsif settlement["currency"] == "USD" %>
     <p>Beneficiary allocation: <%= settlement.fetch("beneficiary").humanize %> · USD principal: <%= money.call(settlement.fetch("principal_minor"), "USD") %><br>
     INR entitlement: <%= money.call(settlement.fetch("entitlement_minor")) %> · Actual INR credited: <%= money.call(settlement.fetch("credited_minor")) %><br>
     Reference INR/USD: <%= settlement.fetch("reference_rate") %> · Approved buffered rate: <%= settlement.fetch("buffered_rate") %><br>

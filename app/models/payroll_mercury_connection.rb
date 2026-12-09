@@ -23,6 +23,21 @@ class PayrollMercuryConnection < ApplicationRecord
   validates :wire_fee_minor, numericality: { only_integer: true, greater_than: 0, less_than: 100_000 }
   validates :api_token, presence: true, length: { maximum: 512 }, format: { with: /\A[[:graph:]]+\z/ }
 
+  def self.with_settings_lock(company_id)
+    lock_id = Digest::SHA256.digest("payroll:mercury-settings:#{company_id}").unpack1("q>")
+    connection_pool.with_connection do |connection|
+      unless connection.select_value("SELECT pg_try_advisory_lock(#{lock_id})")
+        raise Payroll::Workflow::Conflict, "Mercury settings are in use. Try again."
+      end
+
+      begin
+        yield
+      ensure
+        connection.execute("SELECT pg_advisory_unlock(#{lock_id})")
+      end
+    end
+  end
+
   def read_verified?
     verified_at.present? && verified_version == credential_version
   end

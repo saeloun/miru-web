@@ -21,21 +21,9 @@ module Payroll
 
     def check!(payload)
       check_india_handoffs!(payload)
-      in_flight_groups.each do |group|
-        line = payload["lines"].find { |entry| entry["employment_id"] == group.employment_id }
-        next if line && PayrollPaymentGroup.line_digest(line) == group.line_digest
-
-        name = group.employment.user.full_name
-        raise Workflow::Conflict, "A bank transfer exists for #{name}, so their amounts and claims must stay unchanged in this revision"
-      end
-      protecting_payouts.find_each do |payout|
-        line = payload["lines"].find { |entry| entry["employment_id"] == payout.employment_id }
-        retained = payout_line(payout)
-        next if line && retained && self.class.same_line?(retained, line) && IndiaHandoff.line_digest(retained) == IndiaHandoff.line_digest(line)
-
-        name = payout.employment.user.full_name
-        raise Workflow::Conflict, "A RazorpayX salary payout exists for #{name}, so their amounts and claims must stay unchanged in this revision"
-      end
+      check_open_usd_payouts!(payload)
+      check_in_flight_groups!(payload)
+      check_protecting_payouts!(payload)
     rescue NoMethodError, TypeError
       raise Workflow::Conflict, "This revision cannot be compared with bank activity", cause: nil
     end
@@ -51,7 +39,10 @@ module Payroll
 
     def retained_lines
       reports = protected_india_handoffs.to_a
-      Array(@run.current_revision&.payroll_payload&.fetch("lines", [])).select { |line| protected_line_with_reports?(line, reports) }
+      lines = Array(@run.current_revision&.payroll_payload&.fetch("lines", []))
+      usd_employment_ids = lines.filter_map { |line| line["employment_id"] if line.is_a?(Hash) && line["currency"] == "USD" }
+      payout_digests = open_usd_payouts.where(employment_id: usd_employment_ids).pluck(:employment_id, :line_digest).to_h
+      lines.select { |line| protected_line_with_reports?(line, reports, payout_digests:) }
     end
 
     private
@@ -68,12 +59,47 @@ module Payroll
         end
       end
 
-      def protected_line_with_reports?(line, reports)
+      def check_open_usd_payouts!(payload)
+        open_usd_payouts.each do |payout|
+          line = payload["lines"].find { |entry| entry["employment_id"] == payout.employment_id }
+          next if line && IndiaHandoff.line_digest(line) == payout.line_digest
+
+          raise Workflow::Conflict, "A Mercury ACH payout exists, so its approved amounts must stay unchanged in this revision"
+        end
+      end
+
+      def check_in_flight_groups!(payload)
+        in_flight_groups.each do |group|
+          line = payload["lines"].find { |entry| entry["employment_id"] == group.employment_id }
+          next if line && PayrollPaymentGroup.line_digest(line) == group.line_digest
+
+          name = group.employment.user.full_name
+          raise Workflow::Conflict, "A bank transfer exists for #{name}, so their amounts and claims must stay unchanged in this revision"
+        end
+      end
+
+      def check_protecting_payouts!(payload)
+        protecting_payouts.find_each do |payout|
+          line = payload["lines"].find { |entry| entry["employment_id"] == payout.employment_id }
+          retained = payout_line(payout)
+          next if line && retained && self.class.same_line?(retained, line) && IndiaHandoff.line_digest(retained) == IndiaHandoff.line_digest(line)
+
+          name = payout.employment.user.full_name
+          raise Workflow::Conflict, "A RazorpayX salary payout exists for #{name}, so their amounts and claims must stay unchanged in this revision"
+        end
+      end
+
+      def open_usd_payouts
+        PayrollMercuryUsdPayout.open.where(company_id: @run.company_id, payroll_run_id: @run.id)
+      end
+
+      def protected_line_with_reports?(line, reports, payout_digests: nil)
         employment_id = line["employment_id"]
         return false unless matches_current_line?(line, employment_id)
 
         return true if reports.any? { |report| report.employment_id == employment_id && protected_india_report?(report, line) }
         return true if protecting_payouts.where(employment_id:).any? { |payout| protected_payout?(payout, line) }
+        return true if line["currency"] == "USD" && protected_usd_payout?(line, payout_digests)
 
         groups.where(employment_id:).any? do |group|
           group.in_flight_legs.any? do |leg|
@@ -96,6 +122,16 @@ module Payroll
 
         employment = Employment.find_by(id: employment_id, company_id: @run.company_id)
         employment && BillingIdentity.new(employment).valid_binding?(billing_identity)
+      end
+
+      def protected_usd_payout?(line, payout_digests)
+        employment_id = line["employment_id"]
+        return false unless employment_id.is_a?(Integer)
+
+        digest = IndiaHandoff.line_digest(line)
+        return payout_digests[employment_id] == digest if payout_digests
+
+        open_usd_payouts.exists?(employment_id:, line_digest: digest)
       end
 
       def protected_india_report?(handoff, line)
@@ -143,7 +179,7 @@ module Payroll
         protected_employment_ids = in_flight_groups.map(&:employment_id) + india_handoffs.pluck(:employment_id) + protecting_payouts.pluck(:employment_id)
         PayrollExpenseReservation.unsettled.where(payroll_run_id: @run.id).where.not(employment_id: protected_employment_ids)
           .find_each { |reservation| reservation.update!(released_at: Time.current) }
-        PtoRecovery.release!(@run, protected_employment_ids:)
+        PtoRecovery.release!(@run, protected_employment_ids: protected_employment_ids + open_usd_payouts.pluck(:employment_id))
       end
   end
 end

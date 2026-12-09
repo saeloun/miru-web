@@ -32,6 +32,7 @@ export const CreateRunForm = ({
   onCreated: () => void;
 }) => {
   const [month, setMonth] = useState("");
+  const [currency, setCurrency] = useState("INR");
   const [accounts, setAccounts] = useState("");
   const [final, setFinal] = useState("");
   const [error, setError] = useState("");
@@ -44,6 +45,7 @@ export const CreateRunForm = ({
     try {
       await payrollApi.create(companyId, {
         month,
+        currency,
         accounts_reviewer_id: accounts,
         final_reviewer_id: final,
       });
@@ -65,7 +67,7 @@ export const CreateRunForm = ({
         </p>
       </CardHeader>
       <CardContent>
-        <form className="grid gap-4 md:grid-cols-4" onSubmit={submit}>
+        <form className="grid gap-4 md:grid-cols-5" onSubmit={submit}>
           <div className="space-y-1">
             <Label htmlFor="payroll-month">Payroll month</Label>
             <Input
@@ -75,6 +77,19 @@ export const CreateRunForm = ({
               value={month}
               onChange={event => setMonth(event.target.value)}
             />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="payroll-currency">Currency</Label>
+            <select
+              required
+              className={fieldClass}
+              id="payroll-currency"
+              value={currency}
+              onChange={event => setCurrency(event.target.value)}
+            >
+              <option value="INR">INR</option>
+              <option value="USD">USD</option>
+            </select>
           </div>
           <div className="space-y-1">
             <Label htmlFor="accounts-reviewer">Accounts reviewer</Label>
@@ -294,6 +309,7 @@ const ConsultantRow = ({
   companyId,
   runId,
   month,
+  currency,
   onSourceChanged,
 }: {
   consultant: PreparationConsultant;
@@ -303,12 +319,15 @@ const ConsultantRow = ({
   companyId: string;
   runId: string;
   month: string;
+  currency: string;
   onSourceChanged: () => void;
 }) => {
   const id = consultant.employment_id;
   const update = (patch: Partial<Selection>) =>
     onChange({ ...selection, ...patch });
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const canSelectReimbursements = currency !== "USD";
+  const ReimbursementRow = canSelectReimbursements ? "label" : "div";
 
   return (
     <div
@@ -329,7 +348,7 @@ const ConsultantRow = ({
         <p className="text-sm tabular-nums text-muted-foreground">
           Expected {consultant.expected_hours ?? "—"} h · Recorded{" "}
           {consultant.recorded_hours ?? "—"} h · Fee estimate{" "}
-          {exactAmount(consultant.fee_estimate, "INR", false)} ·{" "}
+          {exactAmount(consultant.fee_estimate, currency, false)} ·{" "}
           {label(consultant.payment_source || "no_funding_source")}
         </p>
       )}
@@ -461,7 +480,7 @@ const ConsultantRow = ({
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor={`earning-${id}`}>
-                        Other earning (INR)
+                        Other earning ({currency})
                       </Label>
                       <Input
                         id={`earning-${id}`}
@@ -474,7 +493,7 @@ const ConsultantRow = ({
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor={`deduction-${id}`}>
-                        Other deduction (INR)
+                        Other deduction ({currency})
                       </Label>
                       <Input
                         id={`deduction-${id}`}
@@ -487,7 +506,7 @@ const ConsultantRow = ({
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor={`withholding-${id}`}>
-                        Withholding (INR)
+                        Withholding ({currency})
                       </Label>
                       <Input
                         id={`withholding-${id}`}
@@ -504,28 +523,38 @@ const ConsultantRow = ({
                       <legend className="text-sm font-medium">
                         Reimbursements (never prorated)
                       </legend>
+                      {!canSelectReimbursements && (
+                        <p className="text-sm text-muted-foreground">
+                          INR reimbursements are paid separately from this USD
+                          payroll run.
+                        </p>
+                      )}
                       {consultant.eligible_expenses.map(claim => (
-                        <label
+                        <ReimbursementRow
                           className="flex min-h-10 items-center gap-2 text-sm"
                           key={claim.id}
                         >
-                          <input
-                            checked={selection.expenseIds.includes(claim.id)}
-                            type="checkbox"
-                            onChange={event =>
-                              update({
-                                expenseIds: event.target.checked
-                                  ? [...selection.expenseIds, claim.id]
-                                  : selection.expenseIds.filter(
-                                      value => value !== claim.id
-                                    ),
-                              })
-                            }
-                          />
-                          {claim.date} · {claim.description || "Claim"} ·{" "}
-                          {exactAmount(claim.amount, claim.currency, false)} ·{" "}
-                          {claim.receipt_count} receipt(s)
-                        </label>
+                          {canSelectReimbursements && (
+                            <input
+                              checked={selection.expenseIds.includes(claim.id)}
+                              type="checkbox"
+                              onChange={event =>
+                                update({
+                                  expenseIds: event.target.checked
+                                    ? [...selection.expenseIds, claim.id]
+                                    : selection.expenseIds.filter(
+                                        value => value !== claim.id
+                                      ),
+                                })
+                              }
+                            />
+                          )}
+                          <span>
+                            {claim.date} · {claim.description || "Claim"} ·{" "}
+                            {exactAmount(claim.amount, claim.currency, false)} ·{" "}
+                            {claim.receipt_count} receipt(s)
+                          </span>
+                        </ReimbursementRow>
                       ))}
                     </fieldset>
                   )}
@@ -574,11 +603,13 @@ export const PrepareRevisionPanel = ({
   companyId,
   runId,
   month,
+  currency,
   onChanged,
 }: {
   companyId: string;
   runId: string;
   month: string;
+  currency: string;
   onChanged: () => void;
 }) => {
   const [data, setData] = useState<RunPreparation | null>(null);
@@ -673,6 +704,7 @@ export const PrepareRevisionPanel = ({
           <ConsultantRow
             companyId={companyId}
             month={month}
+            currency={currency}
             runId={runId}
             onSourceChanged={onChanged}
             canPrepare={data.can_prepare}

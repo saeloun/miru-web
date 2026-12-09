@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class ConsultantCompensation < ApplicationRecord
-  SOURCES = %w[india mercury_us].freeze
+  SOURCES = %w[india mercury_us us_mercury].freeze
   belongs_to :employment
   belongs_to :created_by, class_name: "User"
   has_one :company, through: :employment
@@ -29,15 +29,18 @@ class ConsultantCompensation < ApplicationRecord
       return unless effective_on && employment_id
 
       # Serialize new terms with handoff creation under the same payroll run locks.
-      PayrollRun.where(company_id: employment.company_id).where("period >= ?", effective_on.beginning_of_month)
+      month = effective_on.beginning_of_month
+      PayrollRun.where(company_id: employment.company_id).where("period >= ?", month)
         .order(:id).lock.load
       india_activity = PayrollIndiaHandoff.active.joins(:payroll_run).where(employment_id:)
-        .where("payroll_runs.period >= ?", effective_on.beginning_of_month).exists?
+        .where("payroll_runs.period >= ?", month).exists?
       razorpay_activity = PayrollRazorpayPayout.bank_activity.joins(:payroll_run).where(employment_id:)
-        .where("payroll_runs.period >= ?", effective_on.beginning_of_month).exists?
+        .where("payroll_runs.period >= ?", month).exists?
       groups = PayrollPaymentGroup.joins(:payroll_run).where(employment_id:)
-        .where("payroll_runs.period >= ?", effective_on.beginning_of_month)
-      return unless india_activity || razorpay_activity || groups.any? { |group| group.in_flight_legs.exists? }
+        .where("payroll_runs.period >= ?", month)
+      usd_activity = PayrollMercuryUsdPayout.open.joins(:payroll_run).where(employment_id:)
+        .where("payroll_runs.period >= ?", month).exists?
+      return unless india_activity || razorpay_activity || usd_activity || groups.any? { |group| group.in_flight_legs.exists? }
 
       errors.add(:effective_on, "falls in a month with bank activity or an India handoff; start the new terms in a later month")
     end

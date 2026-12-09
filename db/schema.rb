@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_100200) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -994,7 +994,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["status", "feedback_due_at"], name: "index_hiring_interview_bookings_on_status_and_feedback_due_at"
     t.check_constraint "ends_at > starts_at AND feedback_due_at > ends_at", name: "hiring_booking_times"
     t.check_constraint "number > 0", name: "hiring_booking_number"
-    t.check_constraint "status::text = 'scheduled'::text AND ended_at IS NULL AND ending_reason IS NULL OR (status::text = ANY (ARRAY['cancelled'::character varying, 'completed'::character varying, 'no_show'::character varying]::text[])) AND ended_at IS NOT NULL AND ending_reason IS NOT NULL", name: "hiring_booking_status"
+    t.check_constraint "status::text = 'scheduled'::text AND ended_at IS NULL AND ending_reason IS NULL OR (status::text = ANY (ARRAY['cancelled'::character varying::text, 'completed'::character varying::text, 'no_show'::character varying::text])) AND ended_at IS NOT NULL AND ending_reason IS NOT NULL", name: "hiring_booking_status"
   end
 
   create_table "hiring_interview_events", force: :cascade do |t|
@@ -1032,7 +1032,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["hiring_application_id", "request_key"], name: "idx_on_hiring_application_id_request_key_982b41fc90", unique: true
     t.index ["previous_interview_id"], name: "index_hiring_interviews_on_previous_interview_id"
     t.check_constraint "number > 0", name: "hiring_interview_number"
-    t.check_constraint "status::text = 'planned'::text AND ended_at IS NULL OR (status::text = ANY (ARRAY['completed'::character varying, 'skipped'::character varying, 'cancelled'::character varying]::text[])) AND ended_at IS NOT NULL", name: "hiring_interview_status"
+    t.check_constraint "status::text = 'planned'::text AND ended_at IS NULL OR (status::text = ANY (ARRAY['completed'::character varying::text, 'skipped'::character varying::text, 'cancelled'::character varying::text])) AND ended_at IS NOT NULL", name: "hiring_interview_status"
   end
 
   create_table "hiring_mailboxes", force: :cascade do |t|
@@ -1080,8 +1080,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["queued_by_id"], name: "index_hiring_messages_on_queued_by_id"
     t.index ["resolved_by_id"], name: "index_hiring_messages_on_resolved_by_id"
     t.index ["state", "enqueued_at"], name: "index_hiring_messages_on_state_and_enqueued_at"
-    t.check_constraint "kind::text = 'acknowledgement'::text AND event_key::text = 'acknowledgement'::text OR (kind::text = ANY (ARRAY['interview_invitation'::character varying, 'interview_confirmation'::character varying, 'interview_reschedule'::character varying, 'interview_cancellation'::character varying]::text[])) AND event_key::text ~ '^booking:[1-9][0-9]{0,18}$'::text OR kind::text = 'interview_invitation'::text AND event_key::text ~ '^round:[1-9][0-9]{0,18}:[0-9]{1,10}$'::text OR (kind::text = ANY (ARRAY['feedback_prompt'::character varying, 'feedback_overdue'::character varying, 'feedback_received'::character varying]::text[])) AND event_key::text ~ '^feedback:[1-9][0-9]{0,18}$'::text OR (kind::text = ANY (ARRAY['rejection'::character varying, 'hold_follow_up'::character varying]::text[])) AND event_key::text ~ '^decision:[1-9][0-9]{0,18}$'::text OR kind::text = 'offer'::text AND event_key::text ~ '^offer:[1-9][0-9]{0,18}$'::text OR kind::text = 'assignment'::text AND event_key::text ~ '^assignment:[1-9][0-9]{0,18}$'::text", name: "hiring_message_event"
-    t.check_constraint "kind::text = ANY (ARRAY['acknowledgement'::character varying, 'interview_invitation'::character varying, 'interview_confirmation'::character varying, 'interview_reschedule'::character varying, 'interview_cancellation'::character varying, 'feedback_prompt'::character varying, 'feedback_overdue'::character varying, 'feedback_received'::character varying, 'rejection'::character varying, 'hold_follow_up'::character varying, 'offer'::character varying, 'assignment'::character varying]::text[])", name: "hiring_message_kind"
+    t.check_constraint "kind::text = 'acknowledgement'::text AND event_key::text = 'acknowledgement'::text OR (kind::text = ANY (ARRAY['interview_invitation'::character varying::text, 'interview_confirmation'::character varying::text, 'interview_reschedule'::character varying::text, 'interview_cancellation'::character varying::text])) AND event_key::text ~ '^booking:[1-9][0-9]{0,18}$'::text OR kind::text = 'interview_invitation'::text AND event_key::text ~ '^round:[1-9][0-9]{0,18}:[0-9]{1,10}$'::text OR (kind::text = ANY (ARRAY['feedback_prompt'::character varying::text, 'feedback_overdue'::character varying::text, 'feedback_received'::character varying::text])) AND event_key::text ~ '^feedback:[1-9][0-9]{0,18}$'::text OR (kind::text = ANY (ARRAY['rejection'::character varying::text, 'hold_follow_up'::character varying::text])) AND event_key::text ~ '^decision:[1-9][0-9]{0,18}$'::text OR kind::text = 'offer'::text AND event_key::text ~ '^offer:[1-9][0-9]{0,18}$'::text OR kind::text = 'assignment'::text AND event_key::text ~ '^assignment:[1-9][0-9]{0,18}$'::text", name: "hiring_message_event"
+    t.check_constraint "kind::text = ANY (ARRAY['acknowledgement'::character varying::text, 'interview_invitation'::character varying::text, 'interview_confirmation'::character varying::text, 'interview_reschedule'::character varying::text, 'interview_cancellation'::character varying::text, 'feedback_prompt'::character varying::text, 'feedback_overdue'::character varying::text, 'feedback_received'::character varying::text, 'rejection'::character varying::text, 'hold_follow_up'::character varying::text, 'offer'::character varying::text, 'assignment'::character varying::text])", name: "hiring_message_kind"
     t.check_constraint "original_message_id IS NULL AND attempt_number = 1 OR original_message_id IS NOT NULL AND original_message_id <> id AND attempt_number > 1", name: "hiring_message_attempt"
     t.check_constraint "resolution IS NULL AND resolved_at IS NULL AND resolved_by_id IS NULL AND resolution_details IS NULL OR resolution IS NOT NULL AND (resolution::text = ANY (ARRAY['accepted'::character varying::text, 'not_accepted'::character varying::text])) AND resolved_at IS NOT NULL AND resolution_details IS NOT NULL", name: "hiring_message_resolution"
     t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'failed'::character varying::text, 'uncertain'::character varying::text])", name: "hiring_message_state"
@@ -1114,7 +1114,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.bigint "employment_id"
     t.index ["access_token"], name: "index_hiring_offers_on_access_token", unique: true
     t.index ["company_id", "hiring_application_id", "id"], name: "index_hiring_offers_for_history"
-    t.index ["company_id", "hiring_application_id"], name: "index_hiring_offers_one_active", unique: true, where: "((state)::text = ANY ((ARRAY['preparing'::character varying, 'sent'::character varying, 'accepted'::character varying])::text[]))"
+    t.index ["company_id", "hiring_application_id"], name: "index_hiring_offers_one_active", unique: true, where: "((state)::text = ANY (ARRAY[('preparing'::character varying)::text, ('sent'::character varying)::text, ('accepted'::character varying)::text]))"
     t.index ["company_id", "id"], name: "index_hiring_offers_on_company_id_and_id", unique: true
     t.index ["company_id", "request_key"], name: "index_hiring_offers_on_company_id_and_request_key", unique: true
     t.index ["created_by_id"], name: "index_hiring_offers_on_created_by_id"
@@ -1122,7 +1122,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["expires_at"], name: "index_hiring_offers_pending_expiry", where: "((state)::text = 'sent'::text)"
     t.index ["issued_by_id"], name: "index_hiring_offers_on_issued_by_id"
     t.check_constraint "onboarding_started_at IS NULL AND onboarding_details IS NULL AND onboarded_at IS NULL AND employment_id IS NULL AND onboarding_completion_details IS NULL OR state::text = 'accepted'::text AND onboarding_started_at IS NOT NULL AND onboarding_details IS NOT NULL AND (onboarded_at IS NULL AND employment_id IS NULL AND onboarding_completion_details IS NULL OR onboarded_at IS NOT NULL AND employment_id IS NOT NULL AND onboarding_completion_details IS NOT NULL)", name: "hiring_offer_onboarding_state"
-    t.check_constraint "state::text = 'preparing'::text AND issued_at IS NULL AND issued_by_id IS NULL AND issue_details IS NULL AND expires_at IS NULL AND responded_at IS NULL AND response_details IS NULL AND revoked_at IS NULL OR (state::text = ANY (ARRAY['sent'::character varying, 'accepted'::character varying, 'declined'::character varying, 'expired'::character varying]::text[])) AND issued_at IS NOT NULL AND issue_details IS NOT NULL AND expires_at IS NOT NULL AND ((state::text = ANY (ARRAY['sent'::character varying, 'expired'::character varying]::text[])) AND responded_at IS NULL AND response_details IS NULL OR (state::text = ANY (ARRAY['accepted'::character varying, 'declined'::character varying]::text[])) AND responded_at IS NOT NULL AND response_details IS NOT NULL)", name: "hiring_offer_state"
+    t.check_constraint "state::text = 'preparing'::text AND issued_at IS NULL AND issued_by_id IS NULL AND issue_details IS NULL AND expires_at IS NULL AND responded_at IS NULL AND response_details IS NULL AND revoked_at IS NULL OR (state::text = ANY (ARRAY['sent'::character varying::text, 'accepted'::character varying::text, 'declined'::character varying::text, 'expired'::character varying::text])) AND issued_at IS NOT NULL AND issue_details IS NOT NULL AND expires_at IS NOT NULL AND ((state::text = ANY (ARRAY['sent'::character varying::text, 'expired'::character varying::text])) AND responded_at IS NULL AND response_details IS NULL OR (state::text = ANY (ARRAY['accepted'::character varying::text, 'declined'::character varying::text])) AND responded_at IS NOT NULL AND response_details IS NOT NULL)", name: "hiring_offer_state"
   end
 
   create_table "hiring_panel_members", force: :cascade do |t|
@@ -1592,10 +1592,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.text "reconciliation_evidence"
     t.index ["payroll_consultant_invoice_id", "attempt_number"], name: "invoice_delivery_attempt", unique: true
     t.index ["payroll_consultant_invoice_id"], name: "invoice_delivery_invoice"
-    t.index ["payroll_consultant_invoice_id"], name: "invoice_delivery_one_open", unique: true, where: "((state)::text = ANY ((ARRAY['queued'::character varying, 'sending'::character varying, 'uncertain'::character varying])::text[]))"
+    t.index ["payroll_consultant_invoice_id"], name: "invoice_delivery_one_open", unique: true, where: "((state)::text = ANY (ARRAY[('queued'::character varying)::text, ('sending'::character varying)::text, ('uncertain'::character varying)::text]))"
     t.index ["reconciled_by_id"], name: "idx_on_reconciled_by_id_60473463bc"
     t.index ["reviewed_by_id"], name: "index_payroll_consultant_invoice_deliveries_on_reviewed_by_id"
-    t.check_constraint "attempt_number > 0 AND (state::text = ANY (ARRAY['queued'::character varying, 'sending'::character varying, 'sent'::character varying, 'failed'::character varying, 'uncertain'::character varying]::text[]))", name: "invoice_delivery_values"
+    t.check_constraint "attempt_number > 0 AND (state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'failed'::character varying::text, 'uncertain'::character varying::text]))", name: "invoice_delivery_values"
     t.check_constraint "reconciled_by_id IS NULL AND reconciled_at IS NULL AND reconciliation_evidence IS NULL OR reconciled_by_id IS NOT NULL AND reconciled_at IS NOT NULL AND reconciliation_evidence IS NOT NULL", name: "invoice_delivery_reconciliation_complete"
   end
 
@@ -1617,6 +1617,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.string "mode", null: false
     t.date "issued_on", null: false
     t.datetime "created_at", null: false
+    t.bigint "payroll_mercury_usd_payout_id"
     t.bigint "payroll_razorpay_payout_id"
     t.index ["authorization_id"], name: "index_payroll_consultant_invoices_on_authorization_id"
     t.index ["company_id", "issuer_id", "financial_year", "number_digest"], name: "consultant_invoice_issuer_number", unique: true
@@ -1626,12 +1627,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["issuer_id"], name: "index_payroll_consultant_invoices_on_issuer_id"
     t.index ["original_blob_id"], name: "index_payroll_consultant_invoices_on_original_blob_id"
     t.index ["payroll_india_handoff_id"], name: "index_payroll_consultant_invoices_on_payroll_india_handoff_id"
+    t.index ["payroll_mercury_usd_payout_id"], name: "idx_on_payroll_mercury_usd_payout_id_3f60a9fb62"
     t.index ["payroll_payment_group_id"], name: "index_payroll_consultant_invoices_on_payroll_payment_group_id"
     t.index ["payroll_razorpay_payout_id"], name: "consultant_invoice_razorpay_payout", unique: true, where: "(payroll_razorpay_payout_id IS NOT NULL)"
     t.index ["payroll_revision_id"], name: "index_payroll_consultant_invoices_on_payroll_revision_id"
     t.index ["payroll_run_id"], name: "index_payroll_consultant_invoices_on_payroll_run_id"
     t.index ["pdf_blob_id"], name: "index_payroll_consultant_invoices_on_pdf_blob_id"
-    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_razorpay_payout_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_payment_source"
+    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_mercury_usd_payout_id, payroll_razorpay_payout_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_payment_source"
   end
 
   create_table "payroll_contractor_payments", force: :cascade do |t|
@@ -1722,7 +1724,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["payroll_india_handoff_id"], name: "index_payroll_india_deliveries_on_payroll_india_handoff_id"
     t.index ["reviewed_by_id"], name: "index_payroll_india_deliveries_on_reviewed_by_id"
     t.check_constraint "attempt_number > 0", name: "payroll_india_attempt_positive"
-    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'sending'::character varying, 'sent'::character varying, 'failed'::character varying, 'uncertain'::character varying]::text[])", name: "payroll_india_delivery_state"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'failed'::character varying::text, 'uncertain'::character varying::text])", name: "payroll_india_delivery_state"
   end
 
   create_table "payroll_india_handoffs", force: :cascade do |t|
@@ -1781,7 +1783,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["payroll_run_id"], name: "index_payroll_invoice_preparations_on_payroll_run_id"
     t.index ["previous_preparation_id"], name: "index_payroll_invoice_preparations_on_previous_preparation_id", unique: true
     t.index ["state", "next_attempt_at"], name: "idx_on_state_next_attempt_at_cdad2bc193"
-    t.check_constraint "(state::text = ANY (ARRAY['waiting_credit'::character varying, 'blocked'::character varying, 'queued'::character varying, 'generating'::character varying, 'failed'::character varying, 'completed'::character varying]::text[])) AND command_digest::text ~ '^[0-9a-f]{64}$'::text AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128", name: "invoice_preparation_values"
+    t.check_constraint "(state::text = ANY (ARRAY['waiting_credit'::character varying::text, 'blocked'::character varying::text, 'queued'::character varying::text, 'generating'::character varying::text, 'failed'::character varying::text, 'completed'::character varying::text])) AND command_digest::text ~ '^[0-9a-f]{64}$'::text AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128", name: "invoice_preparation_values"
   end
 
   create_table "payroll_mercury_connections", force: :cascade do |t|
@@ -1803,7 +1805,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["company_id"], name: "index_payroll_mercury_connections_on_company_id", unique: true
     t.index ["configured_by_id"], name: "index_payroll_mercury_connections_on_configured_by_id"
     t.index ["verified_by_id"], name: "index_payroll_mercury_connections_on_verified_by_id"
-    t.check_constraint "environment::text = ANY (ARRAY['live'::character varying, 'sandbox'::character varying]::text[])", name: "payroll_mercury_connection_environment"
+    t.check_constraint "environment::text = ANY (ARRAY['live'::character varying::text, 'sandbox'::character varying::text])", name: "payroll_mercury_connection_environment"
     t.check_constraint "wire_fee_minor > 0", name: "payroll_mercury_connection_fee"
   end
 
@@ -1825,7 +1827,53 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["employment_id"], name: "index_payroll_mercury_recipient_links_on_employment_id"
     t.index ["split_arrangement_id"], name: "index_payroll_mercury_recipient_links_on_split_arrangement_id"
     t.index ["verified_by_id"], name: "index_payroll_mercury_recipient_links_on_verified_by_id"
-    t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])", name: "payroll_recipient_beneficiary"
+    t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying::text, 'spouse'::character varying::text])", name: "payroll_recipient_beneficiary"
+  end
+
+  create_table "payroll_mercury_usd_payouts", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_run_id", null: false
+    t.bigint "payroll_revision_id", null: false
+    t.bigint "employment_id", null: false
+    t.bigint "consultant_compensation_id", null: false
+    t.bigint "prepared_by_id", null: false
+    t.bigint "submitted_by_id"
+    t.integer "amount_minor", null: false
+    t.string "currency", default: "USD", null: false
+    t.string "environment", null: false
+    t.string "source_account_id", null: false
+    t.string "mercury_recipient_id", null: false
+    t.string "idempotency_key", null: false
+    t.string "account_mask", null: false
+    t.string "bank_details_digest", null: false
+    t.string "recipient_digest", null: false
+    t.string "line_digest", null: false
+    t.string "payment_method", default: "ach", null: false
+    t.string "payout_status", default: "unsent", null: false
+    t.string "request_status"
+    t.string "provider_request_id"
+    t.string "transaction_status"
+    t.string "provider_transaction_id"
+    t.string "failure_reason"
+    t.datetime "submitted_at"
+    t.datetime "settled_at"
+    t.datetime "released_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.boolean "pto_reconciliation_required", default: false, null: false
+    t.string "dispatch_phase"
+    t.string "dispatch_fingerprint"
+    t.index ["company_id", "environment", "provider_request_id"], name: "index_mercury_usd_payouts_on_unique_request", unique: true, where: "(provider_request_id IS NOT NULL)"
+    t.index ["company_id"], name: "index_payroll_mercury_usd_payouts_on_company_id"
+    t.index ["consultant_compensation_id"], name: "idx_on_consultant_compensation_id_f9b3c51dd0"
+    t.index ["employment_id"], name: "index_payroll_mercury_usd_payouts_on_employment_id"
+    t.index ["idempotency_key"], name: "index_payroll_mercury_usd_payouts_on_idempotency_key", unique: true
+    t.index ["payroll_revision_id"], name: "index_payroll_mercury_usd_payouts_on_payroll_revision_id"
+    t.index ["payroll_run_id", "employment_id"], name: "one_open_mercury_usd_payout", unique: true, where: "(released_at IS NULL)"
+    t.index ["payroll_run_id"], name: "index_payroll_mercury_usd_payouts_on_payroll_run_id"
+    t.index ["prepared_by_id"], name: "index_payroll_mercury_usd_payouts_on_prepared_by_id"
+    t.index ["submitted_by_id"], name: "index_payroll_mercury_usd_payouts_on_submitted_by_id"
+    t.check_constraint "currency::text = 'USD'::text AND payment_method::text = 'ach'::text AND amount_minor > 0 AND amount_minor <= 1000000000 AND (environment::text = ANY (ARRAY['live'::character varying, 'sandbox'::character varying]::text[])) AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128 AND (payout_status::text = ANY (ARRAY['unsent'::character varying, 'pending_approval'::character varying, 'approved'::character varying, 'rejected'::character varying, 'cancelled'::character varying, 'sent'::character varying, 'failed'::character varying, 'reversed'::character varying]::text[]))", name: "mercury_usd_payout_values"
   end
 
   create_table "payroll_payment_events", force: :cascade do |t|
@@ -1936,21 +1984,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["rate_entered_by_id"], name: "index_payroll_payment_instructions_on_rate_entered_by_id"
     t.index ["recipient_link_id"], name: "index_payroll_payment_instructions_on_recipient_link_id"
     t.index ["submitted_by_id"], name: "index_payroll_payment_instructions_on_submitted_by_id"
-    t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])", name: "payroll_payment_beneficiary"
+    t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying::text, 'spouse'::character varying::text])", name: "payroll_payment_beneficiary"
     t.check_constraint "charge_type::text = 'ours'::text", name: "payroll_payment_charge_type"
     t.check_constraint "company_debit_minor = (principal_minor + fee_minor)", name: "payroll_payment_company_debit"
-    t.check_constraint "credit_state::text = ANY (ARRAY['none'::character varying, 'partial'::character varying, 'credited'::character varying, 'shortfall_resolved'::character varying]::text[])", name: "payroll_payment_credit_state"
+    t.check_constraint "credit_state::text = ANY (ARRAY['none'::character varying::text, 'partial'::character varying::text, 'credited'::character varying::text, 'shortfall_resolved'::character varying::text])", name: "payroll_payment_credit_state"
     t.check_constraint "credited_minor >= 0", name: "payroll_payment_credit"
     t.check_constraint "entitlement_currency::text = 'INR'::text", name: "payroll_payment_entitlement_currency"
     t.check_constraint "entitlement_minor > 0", name: "payroll_payment_entitlement_positive"
-    t.check_constraint "environment::text = ANY (ARRAY['live'::character varying, 'sandbox'::character varying]::text[])", name: "payroll_payment_environment"
+    t.check_constraint "environment::text = ANY (ARRAY['live'::character varying::text, 'sandbox'::character varying::text])", name: "payroll_payment_environment"
     t.check_constraint "fee_minor > 0", name: "payroll_payment_fee"
     t.check_constraint "principal_minor >= 1 AND principal_minor <= 1000000000", name: "payroll_payment_principal_range"
-    t.check_constraint "rate_mode::text = ANY (ARRAY['exchange_rate'::character varying, 'manual'::character varying]::text[])", name: "payroll_payment_rate_mode"
-    t.check_constraint "request_status IS NULL OR (request_status::text = ANY (ARRAY['pendingApproval'::character varying, 'approved'::character varying, 'rejected'::character varying, 'cancelled'::character varying]::text[]))", name: "payroll_payment_request_status"
-    t.check_constraint "submission_state::text = ANY (ARRAY['prepared'::character varying, 'submitting'::character varying, 'accepted'::character varying, 'uncertain'::character varying, 'rejected'::character varying, 'voided'::character varying]::text[])", name: "payroll_payment_submission_state"
-    t.check_constraint "transaction_link_state::text = ANY (ARRAY['none'::character varying, 'linked'::character varying, 'reconciliation_required'::character varying]::text[])", name: "payroll_payment_link_state"
-    t.check_constraint "transaction_status IS NULL OR (transaction_status::text = ANY (ARRAY['pending'::character varying, 'sent'::character varying, 'cancelled'::character varying, 'failed'::character varying, 'reversed'::character varying, 'blocked'::character varying]::text[]))", name: "payroll_payment_transaction_status"
+    t.check_constraint "rate_mode::text = ANY (ARRAY['exchange_rate'::character varying::text, 'manual'::character varying::text])", name: "payroll_payment_rate_mode"
+    t.check_constraint "request_status IS NULL OR (request_status::text = ANY (ARRAY['pendingApproval'::character varying::text, 'approved'::character varying::text, 'rejected'::character varying::text, 'cancelled'::character varying::text]))", name: "payroll_payment_request_status"
+    t.check_constraint "submission_state::text = ANY (ARRAY['prepared'::character varying::text, 'submitting'::character varying::text, 'accepted'::character varying::text, 'uncertain'::character varying::text, 'rejected'::character varying::text, 'voided'::character varying::text])", name: "payroll_payment_submission_state"
+    t.check_constraint "transaction_link_state::text = ANY (ARRAY['none'::character varying::text, 'linked'::character varying::text, 'reconciliation_required'::character varying::text])", name: "payroll_payment_link_state"
+    t.check_constraint "transaction_status IS NULL OR (transaction_status::text = ANY (ARRAY['pending'::character varying::text, 'sent'::character varying::text, 'cancelled'::character varying::text, 'failed'::character varying::text, 'reversed'::character varying::text, 'blocked'::character varying::text]))", name: "payroll_payment_transaction_status"
   end
 
   create_table "payroll_profile_completion_requests", force: :cascade do |t|
@@ -2138,10 +2186,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["razorpay_payout_id"], name: "index_payroll_razorpay_payouts_on_provider_payout", unique: true, where: "(razorpay_payout_id IS NOT NULL)"
     t.index ["submitted_by_id"], name: "index_payroll_razorpay_payouts_on_submitted_by_id"
     t.check_constraint "amount_minor > 0", name: "payroll_razorpay_payout_amount"
-    t.check_constraint "name_match::text = ANY (ARRAY['pending'::character varying::text, 'matched'::character varying::text, 'review'::character varying::text])", name: "payroll_razorpay_payout_name_match"
+    t.check_constraint "name_match::text = ANY (ARRAY['pending'::character varying, 'matched'::character varying, 'review'::character varying]::text[])", name: "payroll_razorpay_payout_name_match"
     t.check_constraint "original_dispatch_phase IS NULL OR submitted_at IS NOT NULL AND submitted_by_id IS NOT NULL AND dispatch_payload_digest IS NOT NULL AND (original_dispatch_phase::text = 'network_possible_v1'::text OR original_dispatch_phase::text = 'pre_network_v1'::text AND payout_status::text = 'unsent'::text AND razorpay_payout_id IS NULL)", name: "razorpay_original_dispatch_phase_valid"
     t.check_constraint "payout_status::text = ANY (ARRAY['unsent'::character varying, 'queued'::character varying, 'pending'::character varying, 'processing'::character varying, 'processed'::character varying, 'failed'::character varying, 'reversed'::character varying, 'cancelled'::character varying, 'rejected'::character varying]::text[])", name: "payroll_razorpay_payout_status"
-    t.check_constraint "validation_status::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'invalid'::character varying::text, 'failed'::character varying::text])", name: "payroll_razorpay_payout_validation_status"
+    t.check_constraint "validation_status::text = ANY (ARRAY['pending'::character varying, 'active'::character varying, 'invalid'::character varying, 'failed'::character varying]::text[])", name: "payroll_razorpay_payout_validation_status"
   end
 
   create_table "payroll_razorpay_recovery_documents", force: :cascade do |t|
@@ -2223,7 +2271,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["preparation_id"], name: "one_razorpay_dispatch_per_preparation", unique: true
     t.index ["provider_payout_id"], name: "index_razorpay_replacement_dispatches_on_provider_payout", unique: true, where: "(provider_payout_id IS NOT NULL)"
     t.check_constraint "amount_minor >= 100 AND source_context_digest::text ~ '^[a-f0-9]{64}$'::text AND payload_digest::text ~ '^[a-f0-9]{64}$'::text AND fund_account_id::text ~ '^fa_[A-Za-z0-9]+$'::text", name: "razorpay_replacement_dispatch_claim"
-    t.check_constraint "status::text = 'submission_unknown'::text AND provider_payout_id IS NULL OR (status::text = ANY (ARRAY['queued'::character varying::text, 'pending'::character varying::text, 'processing'::character varying::text, 'processed'::character varying::text, 'failed'::character varying::text, 'rejected'::character varying::text, 'reversed'::character varying::text, 'cancelled'::character varying::text])) AND provider_payout_id IS NOT NULL AND provider_payout_id::text ~ '^pout_[A-Za-z0-9]+$'::text", name: "razorpay_replacement_dispatch_outcome"
+    t.check_constraint "status::text = 'submission_unknown'::text AND provider_payout_id IS NULL OR (status::text = ANY (ARRAY['queued'::character varying, 'pending'::character varying, 'processing'::character varying, 'processed'::character varying, 'failed'::character varying, 'rejected'::character varying, 'reversed'::character varying, 'cancelled'::character varying]::text[])) AND provider_payout_id IS NOT NULL AND provider_payout_id::text ~ '^pout_[A-Za-z0-9]+$'::text", name: "razorpay_replacement_dispatch_outcome"
   end
 
   create_table "payroll_razorpay_replacement_preparations", force: :cascade do |t|
@@ -2348,8 +2396,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
     t.index ["requested_by_id"], name: "index_payroll_split_arrangements_on_requested_by_id"
     t.index ["verified_by_id"], name: "index_payroll_split_arrangements_on_verified_by_id"
     t.index ["withdrawn_by_id"], name: "index_payroll_split_arrangements_on_withdrawn_by_id"
-    t.check_constraint "(allocated_to::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])) AND (remainder_to::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])) AND allocated_to::text <> remainder_to::text", name: "payroll_split_parties"
-    t.check_constraint "allocation_kind::text = ANY (ARRAY['percentage'::character varying, 'fixed_inr'::character varying]::text[])", name: "payroll_split_kind"
+    t.check_constraint "(allocated_to::text = ANY (ARRAY['consultant'::character varying::text, 'spouse'::character varying::text])) AND (remainder_to::text = ANY (ARRAY['consultant'::character varying::text, 'spouse'::character varying::text])) AND allocated_to::text <> remainder_to::text", name: "payroll_split_parties"
+    t.check_constraint "allocation_kind::text = ANY (ARRAY['percentage'::character varying::text, 'fixed_inr'::character varying::text])", name: "payroll_split_kind"
     t.check_constraint "allocation_value > 0::numeric", name: "payroll_split_value"
   end
 
@@ -3296,6 +3344,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
   add_foreign_key "payroll_consultant_invoices", "employments"
   add_foreign_key "payroll_consultant_invoices", "payroll_india_handoffs"
   add_foreign_key "payroll_consultant_invoices", "payroll_invoice_preparations", column: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "preparation_id"], primary_key: ["company_id", "payroll_run_id", "payroll_revision_id", "employment_id", "id"], name: "consultant_invoice_preparation_tenant"
+  add_foreign_key "payroll_consultant_invoices", "payroll_mercury_usd_payouts"
   add_foreign_key "payroll_consultant_invoices", "payroll_payment_groups"
   add_foreign_key "payroll_consultant_invoices", "payroll_razorpay_payouts"
   add_foreign_key "payroll_consultant_invoices", "payroll_revisions"
@@ -3335,6 +3384,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
   add_foreign_key "payroll_mercury_recipient_links", "employments"
   add_foreign_key "payroll_mercury_recipient_links", "payroll_split_arrangements", column: "split_arrangement_id"
   add_foreign_key "payroll_mercury_recipient_links", "users", column: "verified_by_id"
+  add_foreign_key "payroll_mercury_usd_payouts", "companies"
+  add_foreign_key "payroll_mercury_usd_payouts", "consultant_compensations"
+  add_foreign_key "payroll_mercury_usd_payouts", "employments"
+  add_foreign_key "payroll_mercury_usd_payouts", "payroll_revisions"
+  add_foreign_key "payroll_mercury_usd_payouts", "payroll_runs"
+  add_foreign_key "payroll_mercury_usd_payouts", "users", column: "prepared_by_id"
+  add_foreign_key "payroll_mercury_usd_payouts", "users", column: "submitted_by_id"
   add_foreign_key "payroll_payment_events", "payroll_payment_instructions"
   add_foreign_key "payroll_payment_events", "users", column: "actor_id"
   add_foreign_key "payroll_payment_groups", "companies"
@@ -3825,7 +3881,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
           RAISE EXCEPTION 'Service fee predecessor changed';
         END IF;
       END IF;
-      IF EXISTS(SELECT 1 FROM public.payroll_india_handoffs h JOIN public.payroll_runs r ON r.id=h.payroll_run_id
+      IF EXISTS(SELECT 1 FROM public.payroll_mercury_usd_payouts p JOIN public.payroll_runs r ON r.id=p.payroll_run_id
+          WHERE p.company_id=NEW.company_id AND r.company_id=NEW.company_id AND r.period>=NEW.period
+          AND p.employment_id=NEW.employment_id AND p.released_at IS NULL) OR
+          EXISTS(SELECT 1 FROM public.payroll_india_handoffs h JOIN public.payroll_runs r ON r.id=h.payroll_run_id
         WHERE r.company_id=NEW.company_id AND r.period>=NEW.period AND h.employment_id=NEW.employment_id AND h.released_at IS NULL) OR
         EXISTS(SELECT 1 FROM public.payroll_payment_instructions i JOIN public.payroll_payment_groups g ON g.id=i.payroll_payment_group_id
           JOIN public.payroll_runs r ON r.id=g.payroll_run_id WHERE r.company_id=NEW.company_id AND r.period>=NEW.period AND g.employment_id=NEW.employment_id
@@ -4049,6 +4108,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_123000) do
       IF current_setting('transaction_isolation') <> 'read committed' THEN
         RAISE EXCEPTION 'Record Razorpay bank returns in a read committed transaction';
       END IF;
+      PERFORM 1
+      FROM public.payroll_razorpay_payouts payout
+      JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+      WHERE payout.id = NEW.payroll_razorpay_payout_id AND payout.company_id = NEW.company_id
+      FOR SHARE OF run;
       SELECT payout.amount_minor INTO principal
       FROM public.payroll_razorpay_payouts payout
       JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id

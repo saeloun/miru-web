@@ -57,10 +57,16 @@ module Payroll
       end
     end
 
-    def returned!(run, employment_id, payroll_revision_id: nil)
+    def returned!(run, employment_id, payroll_revision_id: nil, ach_payout: nil)
       settled = PayrollPtoRecovery.heads.where(payroll_run: run, employment_id:, kind: "settled")
       settled = settled.where(payroll_revision_id:) if payroll_revision_id
-      settled.each { |entry| append(entry, "returned_review") }
+      settled.each do |entry|
+        if ach_payout && !ach_line_matches?(ach_payout, recovery_line(entry))
+          raise Workflow::Conflict, "Returned ACH does not match the settled PTO revision"
+        end
+
+        append(entry, "returned_review")
+      end
     end
 
     def resolve_review!(review, actor:, reason:, expected_recovery_id:)
@@ -122,6 +128,11 @@ module Payroll
     def original_bank_activity?(run, recovery)
       original = { company_id: run.company_id, payroll_run_id: run.id, employment_id: recovery.employment_id,
                    payroll_revision_id: recovery.payroll_revision_id }
+      if run.currency == "USD"
+        payout = open_ach_payout(run, recovery)
+        return payout && ach_line_matches?(payout, recovery_line(recovery))
+      end
+
       PayrollRazorpayPayout.reservation_activity.where(original).exists? ||
         PayrollIndiaHandoff.active.where(original).exists? ||
         PayrollPaymentInstruction.open_slot.where(original).where.not(submission_state: "prepared").any?(&:intact?)
@@ -140,6 +151,8 @@ module Payroll
 
     def confirmed_credit?(run, recovery)
       line = recovery_line(recovery)
+      return ach_confirms_credit?(run, recovery, line) if run.currency == "USD"
+
       india = PayrollIndiaHandoff.active.where(payroll_run: run, employment_id: recovery.employment_id, payroll_revision_id: recovery.payroll_revision_id).any? do |handoff|
         handoff.payroll_india_credits.sum(:amount_minor) >= handoff.entitlement_minor &&
           handoff.payroll_india_deliveries.where(state: "sent").exists? && handoff.line_digest == IndiaHandoff.line_digest(line)
@@ -156,6 +169,23 @@ module Payroll
         .where("payroll_india_credits.amount_minor = payroll_razorpay_payouts.amount_minor").exists?
     end
     private_class_method :razorpay_confirms_credit?
+
+    def ach_confirms_credit?(run, recovery, line)
+      payout = open_ach_payout(run, recovery)
+      payout&.credit_confirmed? && ach_line_matches?(payout, line)
+    end
+    private_class_method :ach_confirms_credit?
+
+    def open_ach_payout(run, recovery)
+      PayrollMercuryUsdPayout.open.find_by(company_id: run.company_id, payroll_run: run, employment_id: recovery.employment_id)
+    end
+    private_class_method :open_ach_payout
+
+    def ach_line_matches?(payout, line)
+      line && line["currency"] == "USD" && payout.amount_minor == line.dig("amounts", "net_minor") &&
+        payout.line_digest == IndiaHandoff.line_digest(line)
+    end
+    private_class_method :ach_line_matches?
 
     def group_confirms_credit?(group, recovery, line)
       return false unless group.line_digest == PayrollPaymentGroup.line_digest(line) && group.fully_credited?

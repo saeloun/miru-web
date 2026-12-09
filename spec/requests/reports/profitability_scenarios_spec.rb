@@ -26,6 +26,9 @@ RSpec.describe "Organization profitability planning", type: :request do
   end
 
   it "saves encrypted assumptions without writing payroll, and preserves its first saved baseline" do
+    create(:employee_record)
+    existing_employee_records = EmployeeRecord.order(:id).map(&:attributes)
+
     plan = create_plan
     raw = ProfitabilityScenario.connection.select_value("SELECT worksheet FROM profitability_scenarios WHERE id = #{plan.id}")
     expect(raw).not_to include("Private planning name", "3000")
@@ -38,7 +41,7 @@ RSpec.describe "Organization profitability planning", type: :request do
     expect(response).to have_http_status(:see_other)
     expect(plan.reload.worksheet.dig("baseline", "people", 0, "billing_rate")).to eq("50")
     expect(plan.worksheet.dig("assumptions", "people", 0, "billing_rate")).to eq("60")
-    expect(EmployeeRecord.count).to eq(0)
+    expect(EmployeeRecord.order(:id).map(&:attributes)).to eq(existing_employee_records)
     get "#{path}/#{plan.id}"
     expect(response.body).to include("Baseline plan", "First saved baseline", "Projected monthly revenue")
     expect(response.headers["Cache-Control"]).to include("no-store")

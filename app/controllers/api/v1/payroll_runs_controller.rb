@@ -33,7 +33,10 @@ class Api::V1::PayrollRunsController < Api::V1::PayrollBaseController
     company = Company.find(payroll_workspace_id)
     today = company.resolved_time_zone.today
     month, = Payroll::ConsultantReview.period(params[:month], today.iso8601, today:)
-    run = PayrollRun.create!(company:, period: month, currency: "INR",
+    currency = params[:currency].presence || "INR"
+    raise Payroll::ConsultantReview::InvalidInput, "Choose INR or USD for this payroll run" unless %w[INR USD].include?(currency)
+
+    run = PayrollRun.create!(company:, period: month, currency:,
       accounts_reviewer: reviewer(params[:accounts_reviewer_id]), final_reviewer: reviewer(params[:final_reviewer_id]))
     render json: { payroll_run: { id: run.id.to_s } }, status: 201
   rescue ActiveRecord::RecordNotUnique

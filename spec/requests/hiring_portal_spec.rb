@@ -387,6 +387,9 @@ RSpec.describe "Private candidate forms", type: :request do
   end
 
   it "bounds format-suffixed requests even when their declared content length is understated" do
+    ActiveStorage::Blob.create_after_unfurling!(io: StringIO.new("Existing attachment"), filename: "fixture.txt")
+    existing_blobs = ActiveStorage::Blob.order(:id).map(&:attributes)
+
     bodies = { "/hiring-form/submit.json" => "x" * 130.kilobytes,
                "/hiring-form/resume.json" => "x" * (6.megabytes + 1) }
     bodies.each do |path, payload|
@@ -398,7 +401,7 @@ RSpec.describe "Private candidate forms", type: :request do
       body.close if body.respond_to?(:close)
     end
     expect(HiringSubmission.count).to eq(0)
-    expect(ActiveStorage::Blob.count).to eq(0)
+    expect(ActiveStorage::Blob.order(:id).map(&:attributes)).to eq(existing_blobs)
   end
 
   it "keeps submitted responses immutable while allowing an identical retry after a lost response" do
