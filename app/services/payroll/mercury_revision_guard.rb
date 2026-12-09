@@ -21,27 +21,9 @@ module Payroll
 
     def check!(payload)
       check_india_handoffs!(payload)
-      open_usd_payouts.each do |payout|
-        line = payload["lines"].find { |entry| entry["employment_id"] == payout.employment_id }
-        next if line && IndiaHandoff.line_digest(line) == payout.line_digest
-
-        raise Workflow::Conflict, "A Mercury ACH payout exists, so its approved amounts must stay unchanged in this revision"
-      end
-      in_flight_groups.each do |group|
-        line = payload["lines"].find { |entry| entry["employment_id"] == group.employment_id }
-        next if line && PayrollPaymentGroup.line_digest(line) == group.line_digest
-
-        name = group.employment.user.full_name
-        raise Workflow::Conflict, "A bank transfer exists for #{name}, so their amounts and claims must stay unchanged in this revision"
-      end
-      protecting_payouts.find_each do |payout|
-        line = payload["lines"].find { |entry| entry["employment_id"] == payout.employment_id }
-        retained = payout_line(payout)
-        next if line && retained && self.class.same_line?(retained, line) && IndiaHandoff.line_digest(retained) == IndiaHandoff.line_digest(line)
-
-        name = payout.employment.user.full_name
-        raise Workflow::Conflict, "A RazorpayX salary payout exists for #{name}, so their amounts and claims must stay unchanged in this revision"
-      end
+      check_open_usd_payouts!(payload)
+      check_in_flight_groups!(payload)
+      check_protecting_payouts!(payload)
     rescue NoMethodError, TypeError
       raise Workflow::Conflict, "This revision cannot be compared with bank activity", cause: nil
     end
@@ -64,6 +46,36 @@ module Payroll
     end
 
     private
+
+      def check_open_usd_payouts!(payload)
+        open_usd_payouts.each do |payout|
+          line = payload["lines"].find { |entry| entry["employment_id"] == payout.employment_id }
+          next if line && IndiaHandoff.line_digest(line) == payout.line_digest
+
+          raise Workflow::Conflict, "A Mercury ACH payout exists, so its approved amounts must stay unchanged in this revision"
+        end
+      end
+
+      def check_in_flight_groups!(payload)
+        in_flight_groups.each do |group|
+          line = payload["lines"].find { |entry| entry["employment_id"] == group.employment_id }
+          next if line && PayrollPaymentGroup.line_digest(line) == group.line_digest
+
+          name = group.employment.user.full_name
+          raise Workflow::Conflict, "A bank transfer exists for #{name}, so their amounts and claims must stay unchanged in this revision"
+        end
+      end
+
+      def check_protecting_payouts!(payload)
+        protecting_payouts.find_each do |payout|
+          line = payload["lines"].find { |entry| entry["employment_id"] == payout.employment_id }
+          retained = payout_line(payout)
+          next if line && retained && self.class.same_line?(retained, line) && IndiaHandoff.line_digest(retained) == IndiaHandoff.line_digest(line)
+
+          name = payout.employment.user.full_name
+          raise Workflow::Conflict, "A RazorpayX salary payout exists for #{name}, so their amounts and claims must stay unchanged in this revision"
+        end
+      end
 
       def check_india_handoffs!(payload)
         protected_reports = protected_india_handoffs.to_a
