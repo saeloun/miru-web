@@ -2,7 +2,9 @@
 
 class Api::V1::PayrollContractorPaymentsController < Api::V1::PayrollBaseController
   rescue_from Payroll::ContractorPayments::Blocked do |error|
-    render json: { errors: "This action is blocked", codes: error.codes }, status: 422
+    body = { errors: "This action is blocked", codes: error.codes }
+    body[:contractor_payments] = workflow.review if error.codes.include?("already_paid")
+    render json: body, status: 422
   end
   rescue_from Payroll::ContractorPayments::OutcomeUnknown do
     render json: {

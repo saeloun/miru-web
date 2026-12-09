@@ -86,7 +86,7 @@ module Payroll
 
       unknowns.each { |payment| adopt!(payment, pending.fetch("payments")) }
       pending_payments.each do |payment|
-        apply_status!(payment, client.payment_status(payment.provider_payment_id))
+        refresh_pending_payment!(payment)
       end
       review
     rescue PaymentProviders::RazorpayPayrollClient::Rejected => error
@@ -99,22 +99,47 @@ module Payroll
 
       attr_reader :company
 
+      def refresh_pending_payment!(payment)
+        apply_status!(payment, client.payment_status(payment.provider_payment_id))
+      rescue Blocked => error
+        payment.update!(failure_message: safe_failure(error.codes.join(", ")))
+      rescue PaymentProviders::RazorpayPayrollClient::Rejected => error
+        payment.update!(failure_message: safe_failure(error.message))
+      rescue PaymentProviders::RazorpayPayrollClient::Error
+        payment.update!(failure_message: "RazorpayX Payroll status could not be confirmed")
+      end
+
       def dispatch_create!(payment, actor, employment)
         body = client.create_payment(create_data(payment, actor, employment))
         provider_id = provider_payment_id(body["payment-id"])
         raise PaymentProviders::RazorpayPayrollClient::Error unless body.is_a?(Hash) && body["status"] == "ok" && provider_id
 
-        payment.update!(status: "pending", provider_payment_id: provider_id, failure_message: nil)
+        payment.with_lock do
+          return payment unless payment.status == "unknown"
+
+          payment.update!(status: "pending", provider_payment_id: provider_id, failure_message: nil)
+        end
         payment
       rescue PaymentProviders::RazorpayPayrollClient::Rejected => error
-        payment.update!(status: "rejected", failure_message: safe_failure(error.message))
+        payment.with_lock do
+          payment.update!(status: "rejected", failure_message: safe_failure(error.message)) if payment.status == "unknown"
+        end
         blocked!(error.message)
-      rescue PaymentProviders::RazorpayPayrollClient::NotSent
-        payment.update!(status: "rejected", failure_message: "RazorpayX Payroll API credentials were missing")
+      rescue PaymentProviders::RazorpayPayrollClient::CredentialsMissing
+        payment.with_lock do
+          if payment.status == "unknown"
+            payment.update!(status: "rejected", failure_message: "RazorpayX Payroll API credentials were missing")
+          end
+        end
         blocked!("razorpay_payroll_not_configured")
+      rescue PaymentProviders::RazorpayPayrollClient::NotSent => error
+        payment.with_lock do
+          payment.update!(status: "rejected", failure_message: safe_failure(error.message)) if payment.status == "unknown"
+        end
+        blocked!("razorpay_payroll_not_sent")
       rescue PaymentProviders::RazorpayPayrollClient::Error
         adopt_after_unknown!(payment)
-        raise OutcomeUnknown unless payment.status == "pending"
+        raise OutcomeUnknown unless payment.reload.status == "pending"
 
         payment
       end
@@ -230,7 +255,7 @@ module Payroll
           "amount_minor" => payment.amount_minor, "tax_minor" => payment.tax_minor,
           "purpose" => payment.purpose, "execute_on" => payment.execute_on.iso8601,
           "remarks" => payment.remarks, "status" => payment.status,
-          "provider_payment_id" => payment.provider_payment_id, "failure_message" => payment.failure_message
+          "provider_payment_id" => payment.provider_payment_id&.to_s, "failure_message" => payment.failure_message
         }
       end
 

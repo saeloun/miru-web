@@ -37,4 +37,16 @@ RSpec.describe PaymentProviders::RazorpayPayrollClient do
 
     expect { client.payment_status(13908) }.to raise_error(described_class::Error, "RazorpayX Payroll request could not be confirmed")
   end
+
+  it "requires status ok for delete_payment and treats malformed responses as unconfirmed" do
+    stub_request(:post, "https://payroll.razorpay.com/api/contractorPayment").to_return(
+      status: 200, body: { paid: false }.to_json, headers: { "Content-Type" => "application/json" }
+    )
+
+    expect { client.delete_payment(13908) }.to raise_error(described_class::Error, "RazorpayX Payroll request could not be confirmed")
+
+    stub_request(:post, "https://payroll.razorpay.com/api/contractorPayment").to_raise(Net::HTTPBadResponse.new("bad"))
+
+    expect { client.payment_status(13908) }.to raise_error(described_class::Error, "RazorpayX Payroll request could not be confirmed")
+  end
 end

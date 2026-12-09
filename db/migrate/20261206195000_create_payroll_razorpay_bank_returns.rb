@@ -30,6 +30,11 @@ class CreatePayrollRazorpayBankReturns < ActiveRecord::Migration[8.1]
           IF current_setting('transaction_isolation') <> 'read committed' THEN
             RAISE EXCEPTION 'Record Razorpay bank returns in a read committed transaction';
           END IF;
+          PERFORM 1
+          FROM public.payroll_razorpay_payouts payout
+          JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+          WHERE payout.id = NEW.payroll_razorpay_payout_id AND payout.company_id = NEW.company_id
+          FOR SHARE OF run;
           SELECT payout.amount_minor INTO principal
           FROM public.payroll_razorpay_payouts payout
           JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id

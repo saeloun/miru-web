@@ -499,7 +499,7 @@ export interface ContractorPaymentRecord {
   execute_on: string;
   remarks: string | null;
   status: string;
-  provider_payment_id: number | null;
+  provider_payment_id: string | null;
   failure_message: string | null;
 }
 

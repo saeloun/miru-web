@@ -296,6 +296,45 @@ RSpec.describe "Api::V1::PaymentSettings#index", type: :request do
       expect(company.payments_providers.find_by(name: PaymentsProvider::RAZORPAY_PROVIDER)&.payroll_api_key).not_to eq("synthetic-payroll-key")
     end
 
+    it "preserves existing Razorpay settings on a Payroll-credentials-only update and protects open contractor payments" do
+      provider = create(
+        :payments_provider, company:, name: PaymentsProvider::RAZORPAY_PROVIDER, enabled: true, connected: true,
+        settings: { key_id: "rzp_test_existing", key_secret: "secret_existing", payout_account_number: "2323230003049615" }
+      )
+
+      patch(
+        "/api/v1/payments/settings/razorpay",
+        params: { provider: { payroll_api_id: "2631", payroll_api_key: "synthetic-payroll-key" } },
+        headers: auth_headers(user)
+      )
+
+      expect(response).to have_http_status(:ok)
+      expect(provider.reload).to have_attributes(
+        enabled: true,
+        connected: true,
+        key_id: "rzp_test_existing",
+        payout_account_number: "2323230003049615",
+        payroll_api_id: "2631"
+      )
+      expect(provider.razorpay_configured?).to be(true)
+
+      consultant_user = create(:user, current_workspace: company, email: "open-contractor@example.com")
+      employment = create(:employment, company:, user: consultant_user, resigned_at: nil)
+      PayrollContractorPayment.create!(
+        company:, employment:, created_by: user, provider_payment_id: 13908, amount_minor: 100_000, tax_minor: 0,
+        purpose: "professional-services", execute_on: Date.new(2026, 12, 20), reference_token: "miru-open-1", status: "pending"
+      )
+
+      patch(
+        "/api/v1/payments/settings/razorpay",
+        params: { provider: { payroll_api_id: "9999" } },
+        headers: auth_headers(user)
+      )
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(provider.reload.payroll_api_id).to eq("2631")
+    end
+
     context "when the workspace has Indian pro access" do
       let(:company) { create(:india_company, plan_tier: "paid") }
 

@@ -38,9 +38,27 @@ RSpec.describe "RazorpayX Payroll contractor payments", type: :request do
 
     expect(response).to have_http_status(:created)
     payment = json_response.dig("contractor_payments", "payments", 0)
-    expect(payment.values_at("status", "provider_payment_id", "amount_minor", "tax_minor")).to eq(["pending", 13908, 200_050, 0])
+    expect(payment.values_at("status", "provider_payment_id", "amount_minor", "tax_minor")).to eq(["pending", "13908", 200_050, 0])
     expect(response.body).not_to include("synthetic-payroll-key")
     expect(response.headers["Cache-Control"]).to include("private", "no-store")
+  end
+
+  it "returns updated contractor payments when deletion discovers the payment is already paid" do
+    stub_request(:post, "https://payroll.razorpay.com/api/contractorPayment").to_return(
+      status: 200, body: { amount: "2000.50", tax: "0.00", paid: true }.to_json, headers: { "Content-Type" => "application/json" }
+    )
+    payment = PayrollContractorPayment.create!(
+      company:, employment:, created_by: owner, provider_payment_id: 9_007_199_254_740_993,
+      amount_minor: 200_050, tax_minor: 0, purpose: "technical-services", execute_on: Date.new(2026, 12, 20),
+      reference_token: "miru-paid-test", status: "pending"
+    )
+
+    delete api_v1_payroll_contractor_payment_path(payment), params: { company_id: company.id }, as: :json
+
+    expect(response).to have_http_status(422)
+    expect(json_response["codes"]).to eq(["already_paid"])
+    updated = json_response.dig("contractor_payments", "payments", 0)
+    expect(updated.values_at("status", "provider_payment_id")).to eq(["paid", "9007199254740993"])
   end
 
   it "does not let an admin create a contractor payment" do
