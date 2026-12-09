@@ -14,7 +14,7 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
 
   CREATION_VERSION = 20_261_111_100_000
   REVIEW_VERSION = 20_261_111_110_000
-  RAZORPAY_INVOICE_VERSIONS = [20_261_202_110_100, 20_261_202_110_200].freeze
+  RAZORPAY_INVOICE_VERSIONS = [20_261_209_100_100, 20_261_209_100_200].freeze
   REMITTANCE_VERSIONS = [20_261_112_010_000, 20_261_202_110_300, 20_261_202_110_400].freeze
 
   before(:context) do
@@ -49,15 +49,13 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
       @migration_context.schema_migration.create_version(version.to_s) unless @migration_context.get_all_versions.include?(version)
     end
     Array(@rewound_invoice_versions).reverse_each { |version| run_migration(:up, version) }
-    unify_invoice_settlement_check(connection)
+    unify_invoice_settlement_check
     connection.schema_cache.clear!
     [PayrollInvoicePreparation, PayrollConsultantInvoice, PayrollConsultantInvoiceDelivery].each(&:reset_column_information)
   end
 
-  def unify_invoice_settlement_check(connection)
-    source_check = connection.check_constraints(:payroll_consultant_invoices).find { |check| check.name == "consultant_invoice_source" }
-    return if source_check&.expression&.include?("payroll_razorpay_payout_id") && source_check.expression.include?("payroll_mercury_usd_payout_id")
-
+  # Idempotent. Leaves the validated four-way check named consultant_invoice_payment_source.
+  def unify_invoice_settlement_check
     UnifyConsultantInvoiceSettlementSources.new.migrate(:up)
   end
 
@@ -181,7 +179,9 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
       expect(connection.column_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payout_id)).to be(true)
       expect(connection.index_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payout_id)).to be(true)
       expect(connection.foreign_key_exists?(:payroll_consultant_invoices, :payroll_mercury_usd_payouts)).to be(true)
-      source_check = connection.check_constraints(:payroll_consultant_invoices).find { |check| check.name == "consultant_invoice_source" }
+      expect(connection.column_exists?(:payroll_consultant_invoices, :payroll_razorpay_payout_id)).to be(true)
+      expect(connection.foreign_key_exists?(:payroll_consultant_invoices, :payroll_razorpay_payouts)).to be(true)
+      source_check = connection.check_constraints(:payroll_consultant_invoices).find { |check| check.name == "consultant_invoice_payment_source" }
       expect(source_check).to be_validate
       expect(source_check.expression).to include("num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_mercury_usd_payout_id, payroll_razorpay_payout_id) = 1")
     end

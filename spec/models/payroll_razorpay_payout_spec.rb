@@ -59,6 +59,12 @@ RSpec.describe PayrollRazorpayPayout do
       expect(described_class.bank_activity).to exist(id: payout.id)
     end
 
+    it "ignores a stale cancellation after processing begins" do
+      expect(observe("processing").payout_status).to eq("processing")
+      expect(observe("cancelled").payout_status).to eq("processing")
+      expect(described_class.bank_activity).to exist(id: payout.id)
+    end
+
     it "ignores a stale rejection after processing completes" do
       settled_at = observe("processed").settled_at
 

@@ -16,12 +16,27 @@ module PaymentProviders
       follow_redirects false
     end
 
+    module BankPayoutSocket
+      private
+
+        def connect
+          super.tap { @bank_payout_connected = true }
+        rescue SystemCallError, SocketError, Net::OpenTimeout, OpenSSL::SSL::SSLError
+          raise if @bank_payout_connected
+
+          raise NotSent, "RazorpayX connection failed before sending the payout", cause: nil
+        end
+    end
+
     class BankPayoutConnection < HTTParty::ConnectionAdapter
       def connection
-        super.tap { |http| http.ignore_eof = false }
+        super.tap do |http|
+          http.ignore_eof = false
+          http.extend(BankPayoutSocket)
+        end
       end
     end
-    private_constant :BankingRequest, :BankPayoutConnection
+    private_constant :BankingRequest, :BankPayoutConnection, :BankPayoutSocket
 
     SDK_MUTEX = Mutex.new
     TRANSPORT_ERRORS = [IOError, SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError, Net::ProtocolError, HTTParty::Error].freeze

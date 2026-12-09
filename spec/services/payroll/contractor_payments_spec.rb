@@ -119,4 +119,33 @@ RSpec.describe Payroll::ContractorPayments do
         execute_on: "2026-12-15", remarks: "")
     }.to raise_error(described_class::Blocked, "consultant_required")
   end
+
+  it "continues syncing remaining payments when one payment returns a mismatched amount" do
+    first = PayrollContractorPayment.create!(
+      company:, employment:, created_by: owner, provider_payment_id: 20001, amount_minor: 200_000, tax_minor: 0,
+      purpose: "professional-services", execute_on: Date.new(2026, 12, 15), reference_token: "miru-sync-1", status: "pending"
+    )
+    second = PayrollContractorPayment.create!(
+      company:, employment:, created_by: owner, provider_payment_id: 20002, amount_minor: 200_000, tax_minor: 0,
+      purpose: "professional-services", execute_on: Date.new(2026, 12, 16), reference_token: "miru-sync-2", status: "pending"
+    )
+    stub_request(:post, "https://payroll.razorpay.com/api/contractorPayment").to_return do |posted|
+      parsed = JSON.parse(posted.body)
+      body = case parsed.dig("request", "sub-type")
+             when "list-pending" then { payments: [], count: 0 }
+             when "get-status"
+               if parsed.dig("data", "id") == 20001
+                 { amount: "9999.00", tax: "0.00", paid: true }
+               else
+                 { amount: "2000.00", tax: "0.00", paid: true }
+               end
+      end
+      { status: 200, body: body.to_json, headers: { "Content-Type" => "application/json" } }
+    end
+
+    service.sync!(actor: owner)
+
+    expect(first.reload).to have_attributes(status: "pending", failure_message: "payroll_amount_changed")
+    expect(second.reload).to have_attributes(status: "paid", failure_message: nil)
+  end
 end

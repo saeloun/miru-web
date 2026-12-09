@@ -149,7 +149,7 @@ module Payroll
       end
 
       def protecting_payouts
-        PayrollRazorpayPayout.bank_activity.where(payroll_run_id: @run.id)
+        PayrollRazorpayPayout.reservation_activity.where(payroll_run_id: @run.id)
       end
 
       def groups

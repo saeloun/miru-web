@@ -118,6 +118,8 @@ module Payroll
       mutate(handoff_id) do |handoff, attempt|
         authorize!(actor, "accounts")
         values = IndiaCredit.attributes(@run, amount:, credited_on:, reference:)
+        lock_id = Digest::SHA256.digest("payroll:india-credit-reference:#{@run.company_id}:#{values[:reference_digest]}").unpack1("q>")
+        PayrollIndiaCredit.connection.execute("SELECT pg_advisory_xact_lock(#{lock_id})")
         existing = PayrollIndiaCredit.find_by(company_id: @run.company_id, reference_digest: values[:reference_digest])
         if existing
           unless existing.payroll_india_handoff_id == handoff.id && existing.amount_minor == values[:amount_minor] && existing.credited_on == values[:credited_on]

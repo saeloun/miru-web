@@ -128,6 +128,51 @@ RSpec.describe PaymentProviders::RazorpayClient do
         end
     end
 
+    it "identifies connection refusal before any payout request as not sent" do
+      socket = Socket.new(:INET, :STREAM)
+      socket.bind(Socket.sockaddr_in(0, "127.0.0.1"))
+      banking_request_at(socket.local_address.ip_port)
+
+      expect { client.create_bank_payout(payload, idempotency_key: "idem-fixture") }
+        .to raise_error(described_class::NotSent)
+    ensure
+      socket&.close
+    end
+
+    it "leaves a disconnect after the payout POST unconfirmed" do
+      server = TCPServer.new("127.0.0.1", 0)
+      banking_request_at(server.local_address.ip_port)
+      receiver = Thread.new do
+        Timeout.timeout(5) do
+          connection = server.accept
+          begin
+            request_line = connection.gets
+            headers = connection.each_line.take_while { |line| line != "\r\n" }
+            length = headers.find { |line| line.match?(/\AContent-Length:/i) }.split(":", 2).last.to_i
+            [request_line, connection.read(length)]
+          ensure
+            connection.close
+          end
+        end
+      end
+
+      expect { client.create_bank_payout(payload, idempotency_key: "idem-fixture") }
+        .to raise_error(described_class::Error) { |failure| expect(failure).to be_an_instance_of(described_class::Error) }
+      expect(receiver.value).to eq(["POST /v1/payouts HTTP/1.1\r\n", payload.to_json])
+    ensure
+      server&.close
+      receiver&.join
+    end
+
+    def banking_request_at(port)
+      host = "127.0.0.1:#{port}"
+      WebMock.disable_net_connect!(allow: host, net_http_connect_on_start: host)
+      request = described_class.const_get(:BankingRequest)
+      allow(request).to receive(:default_options).and_wrap_original do |defaults|
+        defaults.call.merge(base_uri: "http://#{host}")
+      end
+    end
+
     it "holds a credential-shaped 401 with conflicting duplicate JSON fields" do
       create_request.to_return(status: 401, body: '{"error":{"code":"BAD_REQUEST_ERROR","description":"IP is not allowed",' \
         '"description":"The api key provided is invalid"}}',

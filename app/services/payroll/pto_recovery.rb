@@ -133,7 +133,7 @@ module Payroll
         return payout && ach_line_matches?(payout, recovery_line(recovery))
       end
 
-      PayrollRazorpayPayout.bank_activity.where(original).exists? ||
+      PayrollRazorpayPayout.reservation_activity.where(original).exists? ||
         PayrollIndiaHandoff.active.where(original).exists? ||
         PayrollPaymentInstruction.open_slot.where(original).where.not(submission_state: "prepared").any?(&:intact?)
     end

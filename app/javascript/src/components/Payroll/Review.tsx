@@ -549,9 +549,6 @@ const Review = () => {
       )}
       {current && !current.loading && !current.error && !runId && (
         <>
-          {companyRole === "owner" && companyId && (
-            <ContractorPaymentsPanel companyId={companyId} />
-          )}
           {current.options?.can_create && (
             <CreateRunForm
               companyId={companyId}
@@ -611,6 +608,9 @@ const Review = () => {
               Next page
             </Button>
           </div>
+          {companyRole === "owner" && companyId && (
+            <ContractorPaymentsPanel companyId={companyId} />
+          )}
         </>
       )}
       {run && (
@@ -667,7 +667,7 @@ const Review = () => {
             <>
               <MercuryPaymentsPanel companyId={companyId} runId={run.id} />
               <RazorpaySalaryPanel
-                key={`${companyId}:${run.id}`}
+                key={`razorpay:${companyId}:${run.id}`}
                 companyId={companyId}
                 runId={run.id}
                 onChanged={() => setRefresh(value => value + 1)}
@@ -681,7 +681,7 @@ const Review = () => {
             </>
           )}
           <PayrollInvoices
-            key={`${companyId}:${run.id}`}
+            key={`invoices:${companyId}:${run.id}`}
             companyId={companyId}
             runId={run.id}
           />

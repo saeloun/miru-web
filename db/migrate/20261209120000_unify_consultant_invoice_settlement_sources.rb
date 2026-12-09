@@ -13,13 +13,39 @@ class UnifyConsultantInvoiceSettlementSources < ActiveRecord::Migration[8.1]
   SQL
 
   def up
+    # Develop's Razorpay migrations already install this rule as consultant_invoice_payment_source.
+    # Keep that name. Older databases that unified under consultant_invoice_source are renamed.
+    if four_way_check?("consultant_invoice_payment_source")
+      validate_check_constraint :payroll_consultant_invoices, name: "consultant_invoice_payment_source"
+      remove_check_constraint :payroll_consultant_invoices, name: "consultant_invoice_source" if check_constraint_exists?(:payroll_consultant_invoices, name: "consultant_invoice_source")
+      return
+    end
+
+    if four_way_check?("consultant_invoice_source")
+      safety_assured do
+        execute <<~SQL.squish
+          ALTER TABLE payroll_consultant_invoices
+          RENAME CONSTRAINT consultant_invoice_source TO consultant_invoice_payment_source
+        SQL
+      end
+      return
+    end
+
     remove_check_constraint :payroll_consultant_invoices, name: "consultant_invoice_payment_source", if_exists: true
     remove_check_constraint :payroll_consultant_invoices, name: "consultant_invoice_source", if_exists: true
-    add_check_constraint :payroll_consultant_invoices, SOURCE_CHECK, name: "consultant_invoice_source", validate: false
-    validate_check_constraint :payroll_consultant_invoices, name: "consultant_invoice_source"
+    add_check_constraint :payroll_consultant_invoices, SOURCE_CHECK, name: "consultant_invoice_payment_source", validate: false
+    validate_check_constraint :payroll_consultant_invoices, name: "consultant_invoice_payment_source"
   end
 
   def down
     raise ActiveRecord::IrreversibleMigration, "Consultant invoice settlement sources stay unified across RazorpayX and Mercury ACH"
   end
+
+  private
+
+    def four_way_check?(name)
+      check = check_constraints(:payroll_consultant_invoices).find { |entry| entry.name == name }
+      expression = check&.expression.to_s
+      expression.include?("payroll_razorpay_payout_id") && expression.include?("payroll_mercury_usd_payout_id")
+    end
 end

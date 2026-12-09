@@ -11,8 +11,9 @@ RSpec.describe "Historical Mercury DDL rollback with current PTO guards" do
   CURRENT_GUARD_VERSIONS = [20_261_107_092_900, 20_261_108_120_000].freeze
   DOCUMENT_VERSIONS = [
     20_261_111_100_000, 20_261_111_110_000, 20_261_112_010_000,
-    20_261_202_110_100, 20_261_202_110_200, 20_261_202_110_300, 20_261_202_110_400,
-    20_261_203_121_000, 20_261_203_122_000
+    20_261_202_110_300, 20_261_202_110_400,
+    20_261_203_121_000, 20_261_203_122_000,
+    20_261_209_100_100, 20_261_209_100_200
   ].freeze
   INVOICE_TABLES = %w[payroll_invoice_preparations payroll_consultant_invoices payroll_consultant_invoice_deliveries].freeze
   # Exact schema-load/migration-up deparse pairs: only text-array casts and associative AND grouping differ.

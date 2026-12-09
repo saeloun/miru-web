@@ -45,6 +45,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.string "key", null: false
     t.text "metadata"
     t.string "service_name", null: false
+    t.index ["created_at", "id"], name: "index_active_storage_blobs_on_razorpay_receipt_recovery", where: "((key)::text ~~ 'payroll/razorpay-replacement-receipts/%'::text)"
     t.index ["key"], name: "index_active_storage_blobs_on_key", unique: true
   end
 
@@ -993,7 +994,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["status", "feedback_due_at"], name: "index_hiring_interview_bookings_on_status_and_feedback_due_at"
     t.check_constraint "ends_at > starts_at AND feedback_due_at > ends_at", name: "hiring_booking_times"
     t.check_constraint "number > 0", name: "hiring_booking_number"
-    t.check_constraint "status::text = 'scheduled'::text AND ended_at IS NULL AND ending_reason IS NULL OR (status::text = ANY (ARRAY['cancelled'::character varying, 'completed'::character varying, 'no_show'::character varying]::text[])) AND ended_at IS NOT NULL AND ending_reason IS NOT NULL", name: "hiring_booking_status"
+    t.check_constraint "status::text = 'scheduled'::text AND ended_at IS NULL AND ending_reason IS NULL OR (status::text = ANY (ARRAY['cancelled'::character varying::text, 'completed'::character varying::text, 'no_show'::character varying::text])) AND ended_at IS NOT NULL AND ending_reason IS NOT NULL", name: "hiring_booking_status"
   end
 
   create_table "hiring_interview_events", force: :cascade do |t|
@@ -1031,7 +1032,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["hiring_application_id", "request_key"], name: "idx_on_hiring_application_id_request_key_982b41fc90", unique: true
     t.index ["previous_interview_id"], name: "index_hiring_interviews_on_previous_interview_id"
     t.check_constraint "number > 0", name: "hiring_interview_number"
-    t.check_constraint "status::text = 'planned'::text AND ended_at IS NULL OR (status::text = ANY (ARRAY['completed'::character varying, 'skipped'::character varying, 'cancelled'::character varying]::text[])) AND ended_at IS NOT NULL", name: "hiring_interview_status"
+    t.check_constraint "status::text = 'planned'::text AND ended_at IS NULL OR (status::text = ANY (ARRAY['completed'::character varying::text, 'skipped'::character varying::text, 'cancelled'::character varying::text])) AND ended_at IS NOT NULL", name: "hiring_interview_status"
   end
 
   create_table "hiring_mailboxes", force: :cascade do |t|
@@ -1079,8 +1080,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["queued_by_id"], name: "index_hiring_messages_on_queued_by_id"
     t.index ["resolved_by_id"], name: "index_hiring_messages_on_resolved_by_id"
     t.index ["state", "enqueued_at"], name: "index_hiring_messages_on_state_and_enqueued_at"
-    t.check_constraint "kind::text = 'acknowledgement'::text AND event_key::text = 'acknowledgement'::text OR (kind::text = ANY (ARRAY['interview_invitation'::character varying, 'interview_confirmation'::character varying, 'interview_reschedule'::character varying, 'interview_cancellation'::character varying]::text[])) AND event_key::text ~ '^booking:[1-9][0-9]{0,18}$'::text OR kind::text = 'interview_invitation'::text AND event_key::text ~ '^round:[1-9][0-9]{0,18}:[0-9]{1,10}$'::text OR (kind::text = ANY (ARRAY['feedback_prompt'::character varying, 'feedback_overdue'::character varying, 'feedback_received'::character varying]::text[])) AND event_key::text ~ '^feedback:[1-9][0-9]{0,18}$'::text OR (kind::text = ANY (ARRAY['rejection'::character varying, 'hold_follow_up'::character varying]::text[])) AND event_key::text ~ '^decision:[1-9][0-9]{0,18}$'::text OR kind::text = 'offer'::text AND event_key::text ~ '^offer:[1-9][0-9]{0,18}$'::text OR kind::text = 'assignment'::text AND event_key::text ~ '^assignment:[1-9][0-9]{0,18}$'::text", name: "hiring_message_event"
-    t.check_constraint "kind::text = ANY (ARRAY['acknowledgement'::character varying, 'interview_invitation'::character varying, 'interview_confirmation'::character varying, 'interview_reschedule'::character varying, 'interview_cancellation'::character varying, 'feedback_prompt'::character varying, 'feedback_overdue'::character varying, 'feedback_received'::character varying, 'rejection'::character varying, 'hold_follow_up'::character varying, 'offer'::character varying, 'assignment'::character varying]::text[])", name: "hiring_message_kind"
+    t.check_constraint "kind::text = 'acknowledgement'::text AND event_key::text = 'acknowledgement'::text OR (kind::text = ANY (ARRAY['interview_invitation'::character varying::text, 'interview_confirmation'::character varying::text, 'interview_reschedule'::character varying::text, 'interview_cancellation'::character varying::text])) AND event_key::text ~ '^booking:[1-9][0-9]{0,18}$'::text OR kind::text = 'interview_invitation'::text AND event_key::text ~ '^round:[1-9][0-9]{0,18}:[0-9]{1,10}$'::text OR (kind::text = ANY (ARRAY['feedback_prompt'::character varying::text, 'feedback_overdue'::character varying::text, 'feedback_received'::character varying::text])) AND event_key::text ~ '^feedback:[1-9][0-9]{0,18}$'::text OR (kind::text = ANY (ARRAY['rejection'::character varying::text, 'hold_follow_up'::character varying::text])) AND event_key::text ~ '^decision:[1-9][0-9]{0,18}$'::text OR kind::text = 'offer'::text AND event_key::text ~ '^offer:[1-9][0-9]{0,18}$'::text OR kind::text = 'assignment'::text AND event_key::text ~ '^assignment:[1-9][0-9]{0,18}$'::text", name: "hiring_message_event"
+    t.check_constraint "kind::text = ANY (ARRAY['acknowledgement'::character varying::text, 'interview_invitation'::character varying::text, 'interview_confirmation'::character varying::text, 'interview_reschedule'::character varying::text, 'interview_cancellation'::character varying::text, 'feedback_prompt'::character varying::text, 'feedback_overdue'::character varying::text, 'feedback_received'::character varying::text, 'rejection'::character varying::text, 'hold_follow_up'::character varying::text, 'offer'::character varying::text, 'assignment'::character varying::text])", name: "hiring_message_kind"
     t.check_constraint "original_message_id IS NULL AND attempt_number = 1 OR original_message_id IS NOT NULL AND original_message_id <> id AND attempt_number > 1", name: "hiring_message_attempt"
     t.check_constraint "resolution IS NULL AND resolved_at IS NULL AND resolved_by_id IS NULL AND resolution_details IS NULL OR resolution IS NOT NULL AND (resolution::text = ANY (ARRAY['accepted'::character varying::text, 'not_accepted'::character varying::text])) AND resolved_at IS NOT NULL AND resolution_details IS NOT NULL", name: "hiring_message_resolution"
     t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'failed'::character varying::text, 'uncertain'::character varying::text])", name: "hiring_message_state"
@@ -1113,7 +1114,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.bigint "employment_id"
     t.index ["access_token"], name: "index_hiring_offers_on_access_token", unique: true
     t.index ["company_id", "hiring_application_id", "id"], name: "index_hiring_offers_for_history"
-    t.index ["company_id", "hiring_application_id"], name: "index_hiring_offers_one_active", unique: true, where: "((state)::text = ANY ((ARRAY['preparing'::character varying, 'sent'::character varying, 'accepted'::character varying])::text[]))"
+    t.index ["company_id", "hiring_application_id"], name: "index_hiring_offers_one_active", unique: true, where: "((state)::text = ANY (ARRAY[('preparing'::character varying)::text, ('sent'::character varying)::text, ('accepted'::character varying)::text]))"
     t.index ["company_id", "id"], name: "index_hiring_offers_on_company_id_and_id", unique: true
     t.index ["company_id", "request_key"], name: "index_hiring_offers_on_company_id_and_request_key", unique: true
     t.index ["created_by_id"], name: "index_hiring_offers_on_created_by_id"
@@ -1121,7 +1122,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["expires_at"], name: "index_hiring_offers_pending_expiry", where: "((state)::text = 'sent'::text)"
     t.index ["issued_by_id"], name: "index_hiring_offers_on_issued_by_id"
     t.check_constraint "onboarding_started_at IS NULL AND onboarding_details IS NULL AND onboarded_at IS NULL AND employment_id IS NULL AND onboarding_completion_details IS NULL OR state::text = 'accepted'::text AND onboarding_started_at IS NOT NULL AND onboarding_details IS NOT NULL AND (onboarded_at IS NULL AND employment_id IS NULL AND onboarding_completion_details IS NULL OR onboarded_at IS NOT NULL AND employment_id IS NOT NULL AND onboarding_completion_details IS NOT NULL)", name: "hiring_offer_onboarding_state"
-    t.check_constraint "state::text = 'preparing'::text AND issued_at IS NULL AND issued_by_id IS NULL AND issue_details IS NULL AND expires_at IS NULL AND responded_at IS NULL AND response_details IS NULL AND revoked_at IS NULL OR (state::text = ANY (ARRAY['sent'::character varying, 'accepted'::character varying, 'declined'::character varying, 'expired'::character varying]::text[])) AND issued_at IS NOT NULL AND issue_details IS NOT NULL AND expires_at IS NOT NULL AND ((state::text = ANY (ARRAY['sent'::character varying, 'expired'::character varying]::text[])) AND responded_at IS NULL AND response_details IS NULL OR (state::text = ANY (ARRAY['accepted'::character varying, 'declined'::character varying]::text[])) AND responded_at IS NOT NULL AND response_details IS NOT NULL)", name: "hiring_offer_state"
+    t.check_constraint "state::text = 'preparing'::text AND issued_at IS NULL AND issued_by_id IS NULL AND issue_details IS NULL AND expires_at IS NULL AND responded_at IS NULL AND response_details IS NULL AND revoked_at IS NULL OR (state::text = ANY (ARRAY['sent'::character varying::text, 'accepted'::character varying::text, 'declined'::character varying::text, 'expired'::character varying::text])) AND issued_at IS NOT NULL AND issue_details IS NOT NULL AND expires_at IS NOT NULL AND ((state::text = ANY (ARRAY['sent'::character varying::text, 'expired'::character varying::text])) AND responded_at IS NULL AND response_details IS NULL OR (state::text = ANY (ARRAY['accepted'::character varying::text, 'declined'::character varying::text])) AND responded_at IS NOT NULL AND response_details IS NOT NULL)", name: "hiring_offer_state"
   end
 
   create_table "hiring_panel_members", force: :cascade do |t|
@@ -1591,10 +1592,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.text "reconciliation_evidence"
     t.index ["payroll_consultant_invoice_id", "attempt_number"], name: "invoice_delivery_attempt", unique: true
     t.index ["payroll_consultant_invoice_id"], name: "invoice_delivery_invoice"
-    t.index ["payroll_consultant_invoice_id"], name: "invoice_delivery_one_open", unique: true, where: "((state)::text = ANY ((ARRAY['queued'::character varying, 'sending'::character varying, 'uncertain'::character varying])::text[]))"
+    t.index ["payroll_consultant_invoice_id"], name: "invoice_delivery_one_open", unique: true, where: "((state)::text = ANY (ARRAY[('queued'::character varying)::text, ('sending'::character varying)::text, ('uncertain'::character varying)::text]))"
     t.index ["reconciled_by_id"], name: "idx_on_reconciled_by_id_60473463bc"
     t.index ["reviewed_by_id"], name: "index_payroll_consultant_invoice_deliveries_on_reviewed_by_id"
-    t.check_constraint "attempt_number > 0 AND (state::text = ANY (ARRAY['queued'::character varying, 'sending'::character varying, 'sent'::character varying, 'failed'::character varying, 'uncertain'::character varying]::text[]))", name: "invoice_delivery_values"
+    t.check_constraint "attempt_number > 0 AND (state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'failed'::character varying::text, 'uncertain'::character varying::text]))", name: "invoice_delivery_values"
     t.check_constraint "reconciled_by_id IS NULL AND reconciled_at IS NULL AND reconciliation_evidence IS NULL OR reconciled_by_id IS NOT NULL AND reconciled_at IS NOT NULL AND reconciliation_evidence IS NOT NULL", name: "invoice_delivery_reconciliation_complete"
   end
 
@@ -1608,7 +1609,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.bigint "authorization_id"
     t.bigint "payroll_payment_group_id"
     t.bigint "payroll_india_handoff_id"
-    t.bigint "payroll_mercury_usd_payout_id"
     t.bigint "pdf_blob_id", null: false
     t.bigint "original_blob_id"
     t.text "snapshot", null: false
@@ -1617,6 +1617,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.string "mode", null: false
     t.date "issued_on", null: false
     t.datetime "created_at", null: false
+    t.bigint "payroll_mercury_usd_payout_id"
     t.bigint "payroll_razorpay_payout_id"
     t.index ["authorization_id"], name: "index_payroll_consultant_invoices_on_authorization_id"
     t.index ["company_id", "issuer_id", "financial_year", "number_digest"], name: "consultant_invoice_issuer_number", unique: true
@@ -1632,7 +1633,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["payroll_revision_id"], name: "index_payroll_consultant_invoices_on_payroll_revision_id"
     t.index ["payroll_run_id"], name: "index_payroll_consultant_invoices_on_payroll_run_id"
     t.index ["pdf_blob_id"], name: "index_payroll_consultant_invoices_on_pdf_blob_id"
-    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_mercury_usd_payout_id, payroll_razorpay_payout_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_source"
+    t.check_constraint "num_nonnulls(payroll_payment_group_id, payroll_india_handoff_id, payroll_mercury_usd_payout_id, payroll_razorpay_payout_id) = 1 AND number_digest::text ~ '^[0-9a-f]{64}$'::text AND financial_year::text ~ '^[0-9]{4}-[0-9]{4}$'::text AND (mode::text = 'generate'::text AND authorization_id IS NOT NULL AND original_blob_id IS NULL OR mode::text = 'existing'::text AND authorization_id IS NULL AND original_blob_id IS NOT NULL)", name: "consultant_invoice_payment_source"
   end
 
   create_table "payroll_contractor_payments", force: :cascade do |t|
@@ -1723,7 +1724,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["payroll_india_handoff_id"], name: "index_payroll_india_deliveries_on_payroll_india_handoff_id"
     t.index ["reviewed_by_id"], name: "index_payroll_india_deliveries_on_reviewed_by_id"
     t.check_constraint "attempt_number > 0", name: "payroll_india_attempt_positive"
-    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying, 'sending'::character varying, 'sent'::character varying, 'failed'::character varying, 'uncertain'::character varying]::text[])", name: "payroll_india_delivery_state"
+    t.check_constraint "state::text = ANY (ARRAY['queued'::character varying::text, 'sending'::character varying::text, 'sent'::character varying::text, 'failed'::character varying::text, 'uncertain'::character varying::text])", name: "payroll_india_delivery_state"
   end
 
   create_table "payroll_india_handoffs", force: :cascade do |t|
@@ -1782,7 +1783,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["payroll_run_id"], name: "index_payroll_invoice_preparations_on_payroll_run_id"
     t.index ["previous_preparation_id"], name: "index_payroll_invoice_preparations_on_previous_preparation_id", unique: true
     t.index ["state", "next_attempt_at"], name: "idx_on_state_next_attempt_at_cdad2bc193"
-    t.check_constraint "(state::text = ANY (ARRAY['waiting_credit'::character varying, 'blocked'::character varying, 'queued'::character varying, 'generating'::character varying, 'failed'::character varying, 'completed'::character varying]::text[])) AND command_digest::text ~ '^[0-9a-f]{64}$'::text AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128", name: "invoice_preparation_values"
+    t.check_constraint "(state::text = ANY (ARRAY['waiting_credit'::character varying::text, 'blocked'::character varying::text, 'queued'::character varying::text, 'generating'::character varying::text, 'failed'::character varying::text, 'completed'::character varying::text])) AND command_digest::text ~ '^[0-9a-f]{64}$'::text AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 128", name: "invoice_preparation_values"
   end
 
   create_table "payroll_mercury_connections", force: :cascade do |t|
@@ -1804,7 +1805,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["company_id"], name: "index_payroll_mercury_connections_on_company_id", unique: true
     t.index ["configured_by_id"], name: "index_payroll_mercury_connections_on_configured_by_id"
     t.index ["verified_by_id"], name: "index_payroll_mercury_connections_on_verified_by_id"
-    t.check_constraint "environment::text = ANY (ARRAY['live'::character varying, 'sandbox'::character varying]::text[])", name: "payroll_mercury_connection_environment"
+    t.check_constraint "environment::text = ANY (ARRAY['live'::character varying::text, 'sandbox'::character varying::text])", name: "payroll_mercury_connection_environment"
     t.check_constraint "wire_fee_minor > 0", name: "payroll_mercury_connection_fee"
   end
 
@@ -1826,7 +1827,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["employment_id"], name: "index_payroll_mercury_recipient_links_on_employment_id"
     t.index ["split_arrangement_id"], name: "index_payroll_mercury_recipient_links_on_split_arrangement_id"
     t.index ["verified_by_id"], name: "index_payroll_mercury_recipient_links_on_verified_by_id"
-    t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])", name: "payroll_recipient_beneficiary"
+    t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying::text, 'spouse'::character varying::text])", name: "payroll_recipient_beneficiary"
   end
 
   create_table "payroll_mercury_usd_payouts", force: :cascade do |t|
@@ -1983,21 +1984,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["rate_entered_by_id"], name: "index_payroll_payment_instructions_on_rate_entered_by_id"
     t.index ["recipient_link_id"], name: "index_payroll_payment_instructions_on_recipient_link_id"
     t.index ["submitted_by_id"], name: "index_payroll_payment_instructions_on_submitted_by_id"
-    t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])", name: "payroll_payment_beneficiary"
+    t.check_constraint "beneficiary::text = ANY (ARRAY['consultant'::character varying::text, 'spouse'::character varying::text])", name: "payroll_payment_beneficiary"
     t.check_constraint "charge_type::text = 'ours'::text", name: "payroll_payment_charge_type"
     t.check_constraint "company_debit_minor = (principal_minor + fee_minor)", name: "payroll_payment_company_debit"
-    t.check_constraint "credit_state::text = ANY (ARRAY['none'::character varying, 'partial'::character varying, 'credited'::character varying, 'shortfall_resolved'::character varying]::text[])", name: "payroll_payment_credit_state"
+    t.check_constraint "credit_state::text = ANY (ARRAY['none'::character varying::text, 'partial'::character varying::text, 'credited'::character varying::text, 'shortfall_resolved'::character varying::text])", name: "payroll_payment_credit_state"
     t.check_constraint "credited_minor >= 0", name: "payroll_payment_credit"
     t.check_constraint "entitlement_currency::text = 'INR'::text", name: "payroll_payment_entitlement_currency"
     t.check_constraint "entitlement_minor > 0", name: "payroll_payment_entitlement_positive"
-    t.check_constraint "environment::text = ANY (ARRAY['live'::character varying, 'sandbox'::character varying]::text[])", name: "payroll_payment_environment"
+    t.check_constraint "environment::text = ANY (ARRAY['live'::character varying::text, 'sandbox'::character varying::text])", name: "payroll_payment_environment"
     t.check_constraint "fee_minor > 0", name: "payroll_payment_fee"
     t.check_constraint "principal_minor >= 1 AND principal_minor <= 1000000000", name: "payroll_payment_principal_range"
-    t.check_constraint "rate_mode::text = ANY (ARRAY['exchange_rate'::character varying, 'manual'::character varying]::text[])", name: "payroll_payment_rate_mode"
-    t.check_constraint "request_status IS NULL OR (request_status::text = ANY (ARRAY['pendingApproval'::character varying, 'approved'::character varying, 'rejected'::character varying, 'cancelled'::character varying]::text[]))", name: "payroll_payment_request_status"
-    t.check_constraint "submission_state::text = ANY (ARRAY['prepared'::character varying, 'submitting'::character varying, 'accepted'::character varying, 'uncertain'::character varying, 'rejected'::character varying, 'voided'::character varying]::text[])", name: "payroll_payment_submission_state"
-    t.check_constraint "transaction_link_state::text = ANY (ARRAY['none'::character varying, 'linked'::character varying, 'reconciliation_required'::character varying]::text[])", name: "payroll_payment_link_state"
-    t.check_constraint "transaction_status IS NULL OR (transaction_status::text = ANY (ARRAY['pending'::character varying, 'sent'::character varying, 'cancelled'::character varying, 'failed'::character varying, 'reversed'::character varying, 'blocked'::character varying]::text[]))", name: "payroll_payment_transaction_status"
+    t.check_constraint "rate_mode::text = ANY (ARRAY['exchange_rate'::character varying::text, 'manual'::character varying::text])", name: "payroll_payment_rate_mode"
+    t.check_constraint "request_status IS NULL OR (request_status::text = ANY (ARRAY['pendingApproval'::character varying::text, 'approved'::character varying::text, 'rejected'::character varying::text, 'cancelled'::character varying::text]))", name: "payroll_payment_request_status"
+    t.check_constraint "submission_state::text = ANY (ARRAY['prepared'::character varying::text, 'submitting'::character varying::text, 'accepted'::character varying::text, 'uncertain'::character varying::text, 'rejected'::character varying::text, 'voided'::character varying::text])", name: "payroll_payment_submission_state"
+    t.check_constraint "transaction_link_state::text = ANY (ARRAY['none'::character varying::text, 'linked'::character varying::text, 'reconciliation_required'::character varying::text])", name: "payroll_payment_link_state"
+    t.check_constraint "transaction_status IS NULL OR (transaction_status::text = ANY (ARRAY['pending'::character varying::text, 'sent'::character varying::text, 'cancelled'::character varying::text, 'failed'::character varying::text, 'reversed'::character varying::text, 'blocked'::character varying::text]))", name: "payroll_payment_transaction_status"
   end
 
   create_table "payroll_profile_completion_requests", force: :cascade do |t|
@@ -2121,6 +2122,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.check_constraint "amount_minor >= 0 AND (kind::text = ANY (ARRAY['reserved'::character varying::text, 'released'::character varying::text, 'settled'::character varying::text, 'returned_review'::character varying::text]))", name: "pto_recovery_event_values"
   end
 
+  create_table "payroll_razorpay_bank_returns", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_razorpay_payout_id", null: false
+    t.bigint "payroll_razorpay_recovery_document_id", null: false
+    t.bigint "review_revision_id", null: false
+    t.bigint "actor_id", null: false
+    t.bigint "amount_minor", null: false
+    t.date "returned_on", null: false
+    t.text "reference", null: false
+    t.string "reference_digest", null: false
+    t.datetime "created_at", null: false
+    t.index ["actor_id"], name: "index_payroll_razorpay_bank_returns_on_actor_id"
+    t.index ["company_id", "reference_digest"], name: "razorpay_bank_return_reference", unique: true
+    t.index ["company_id"], name: "index_payroll_razorpay_bank_returns_on_company_id"
+    t.index ["payroll_razorpay_payout_id"], name: "idx_on_payroll_razorpay_payout_id_12ad1feec1"
+    t.index ["payroll_razorpay_recovery_document_id"], name: "idx_on_payroll_razorpay_recovery_document_id_b266d14a3c"
+    t.index ["review_revision_id"], name: "index_payroll_razorpay_bank_returns_on_review_revision_id"
+    t.check_constraint "amount_minor > 0 AND reference_digest::text ~ '^[0-9a-f]{64}$'::text", name: "razorpay_bank_return_values"
+  end
+
   create_table "payroll_razorpay_payouts", force: :cascade do |t|
     t.bigint "company_id", null: false
     t.bigint "payroll_run_id", null: false
@@ -2152,6 +2173,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.string "validated_fund_account_id"
     t.datetime "credit_settled_at"
     t.string "dispatch_payload_digest", limit: 64
+    t.string "original_dispatch_phase"
     t.index ["company_id"], name: "index_payroll_razorpay_payouts_on_company_id"
     t.index ["consultant_compensation_id"], name: "index_payroll_razorpay_payouts_on_consultant_compensation_id"
     t.index ["employment_id"], name: "index_payroll_razorpay_payouts_on_employment_id"
@@ -2164,9 +2186,130 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["razorpay_payout_id"], name: "index_payroll_razorpay_payouts_on_provider_payout", unique: true, where: "(razorpay_payout_id IS NOT NULL)"
     t.index ["submitted_by_id"], name: "index_payroll_razorpay_payouts_on_submitted_by_id"
     t.check_constraint "amount_minor > 0", name: "payroll_razorpay_payout_amount"
-    t.check_constraint "name_match::text = ANY (ARRAY['pending'::character varying::text, 'matched'::character varying::text, 'review'::character varying::text])", name: "payroll_razorpay_payout_name_match"
+    t.check_constraint "name_match::text = ANY (ARRAY['pending'::character varying, 'matched'::character varying, 'review'::character varying]::text[])", name: "payroll_razorpay_payout_name_match"
+    t.check_constraint "original_dispatch_phase IS NULL OR submitted_at IS NOT NULL AND submitted_by_id IS NOT NULL AND dispatch_payload_digest IS NOT NULL AND (original_dispatch_phase::text = 'network_possible_v1'::text OR original_dispatch_phase::text = 'pre_network_v1'::text AND payout_status::text = 'unsent'::text AND razorpay_payout_id IS NULL)", name: "razorpay_original_dispatch_phase_valid"
     t.check_constraint "payout_status::text = ANY (ARRAY['unsent'::character varying, 'queued'::character varying, 'pending'::character varying, 'processing'::character varying, 'processed'::character varying, 'failed'::character varying, 'reversed'::character varying, 'cancelled'::character varying, 'rejected'::character varying]::text[])", name: "payroll_razorpay_payout_status"
-    t.check_constraint "validation_status::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'invalid'::character varying::text, 'failed'::character varying::text])", name: "payroll_razorpay_payout_validation_status"
+    t.check_constraint "validation_status::text = ANY (ARRAY['pending'::character varying, 'active'::character varying, 'invalid'::character varying, 'failed'::character varying]::text[])", name: "payroll_razorpay_payout_validation_status"
+  end
+
+  create_table "payroll_razorpay_recovery_documents", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_razorpay_payout_id", null: false
+    t.bigint "payroll_revision_id", null: false
+    t.bigint "reviewer_id", null: false
+    t.bigint "blob_id", null: false
+    t.string "kind", null: false
+    t.string "idempotency_key", null: false
+    t.string "command_digest", null: false
+    t.text "details", null: false
+    t.datetime "created_at", null: false
+    t.index ["blob_id"], name: "index_payroll_razorpay_recovery_documents_on_blob_id"
+    t.index ["company_id", "idempotency_key"], name: "razorpay_recovery_document_command", unique: true
+    t.index ["company_id"], name: "index_payroll_razorpay_recovery_documents_on_company_id"
+    t.index ["payroll_razorpay_payout_id"], name: "idx_on_payroll_razorpay_payout_id_1fbccdc7a5"
+    t.index ["payroll_revision_id"], name: "idx_on_payroll_revision_id_672ffbf6f0"
+    t.index ["reviewer_id"], name: "index_payroll_razorpay_recovery_documents_on_reviewer_id"
+    t.check_constraint "(kind::text = ANY (ARRAY['provider_receipt'::character varying, 'bank_statement'::character varying]::text[])) AND length(idempotency_key::text) >= 1 AND length(idempotency_key::text) <= 100 AND command_digest::text ~ '^[0-9a-f]{64}$'::text", name: "razorpay_recovery_document_values"
+  end
+
+  create_table "payroll_razorpay_replacement_approvals", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "return_review_id", null: false
+    t.bigint "payroll_revision_id", null: false
+    t.bigint "accounts_approval_id", null: false
+    t.bigint "final_approval_id", null: false
+    t.datetime "created_at", null: false
+    t.index ["accounts_approval_id"], name: "idx_on_accounts_approval_id_7c1ff49c64"
+    t.index ["company_id"], name: "index_payroll_razorpay_replacement_approvals_on_company_id"
+    t.index ["final_approval_id"], name: "idx_on_final_approval_id_5e293dde15"
+    t.index ["payroll_revision_id"], name: "idx_on_payroll_revision_id_1f65d2c56f"
+    t.index ["return_review_id", "payroll_revision_id"], name: "one_razorpay_replacement_approval_per_revision", unique: true
+  end
+
+  create_table "payroll_razorpay_replacement_credit_evidence", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "dispatch_id", null: false
+    t.bigint "wire_admission_id", null: false
+    t.bigint "original_credit_id", null: false
+    t.bigint "capture_revision_id", null: false
+    t.bigint "actor_id", null: false
+    t.bigint "receipt_blob_id", null: false
+    t.string "environment", default: "test", null: false
+    t.string "provider_payout_id", null: false
+    t.bigint "amount_minor", null: false
+    t.date "credited_on", null: false
+    t.text "reference", null: false
+    t.string "reference_digest", limit: 64, null: false
+    t.jsonb "receipt_descriptor", null: false
+    t.datetime "observed_at", null: false
+    t.datetime "created_at", null: false
+    t.index ["actor_id"], name: "index_payroll_razorpay_replacement_credit_evidence_on_actor_id"
+    t.index ["capture_revision_id"], name: "idx_on_capture_revision_id_dcd4b91932"
+    t.index ["company_id", "reference_digest"], name: "razorpay_credit_evidence_reference", unique: true
+    t.index ["company_id"], name: "idx_on_company_id_eaa0fa191d"
+    t.index ["dispatch_id"], name: "one_razorpay_credit_evidence_per_dispatch", unique: true
+    t.index ["original_credit_id"], name: "idx_on_original_credit_id_307ba5acbe"
+    t.index ["receipt_blob_id"], name: "one_razorpay_credit_evidence_per_receipt", unique: true
+    t.index ["wire_admission_id"], name: "idx_on_wire_admission_id_cb7b8e5d64"
+    t.check_constraint "environment::text = 'test'::text AND amount_minor >= 100 AND reference_digest::text ~ '^[a-f0-9]{64}$'::text AND provider_payout_id::text ~ '^pout_[A-Za-z0-9]+$'::text", name: "razorpay_credit_evidence_test_values"
+  end
+
+  create_table "payroll_razorpay_replacement_dispatches", force: :cascade do |t|
+    t.bigint "preparation_id", null: false
+    t.bigint "claimed_by_id", null: false
+    t.bigint "amount_minor", null: false
+    t.string "source_context_digest", limit: 64, null: false
+    t.string "fund_account_id", null: false
+    t.string "payload_digest", limit: 64, null: false
+    t.datetime "claimed_at", null: false
+    t.string "status", default: "submission_unknown", null: false
+    t.string "provider_payout_id"
+    t.bigint "original_payout_id", null: false
+    t.boolean "wire_admission_enabled", default: false, null: false
+    t.index ["claimed_by_id"], name: "index_payroll_razorpay_replacement_dispatches_on_claimed_by_id"
+    t.index ["original_payout_id"], name: "one_razorpay_dispatch_per_original", unique: true
+    t.index ["preparation_id"], name: "one_razorpay_dispatch_per_preparation", unique: true
+    t.index ["provider_payout_id"], name: "index_razorpay_replacement_dispatches_on_provider_payout", unique: true, where: "(provider_payout_id IS NOT NULL)"
+    t.check_constraint "amount_minor >= 100 AND source_context_digest::text ~ '^[a-f0-9]{64}$'::text AND payload_digest::text ~ '^[a-f0-9]{64}$'::text AND fund_account_id::text ~ '^fa_[A-Za-z0-9]+$'::text", name: "razorpay_replacement_dispatch_claim"
+    t.check_constraint "status::text = 'submission_unknown'::text AND provider_payout_id IS NULL OR (status::text = ANY (ARRAY['queued'::character varying, 'pending'::character varying, 'processing'::character varying, 'processed'::character varying, 'failed'::character varying, 'rejected'::character varying, 'reversed'::character varying, 'cancelled'::character varying]::text[])) AND provider_payout_id IS NOT NULL AND provider_payout_id::text ~ '^pout_[A-Za-z0-9]+$'::text", name: "razorpay_replacement_dispatch_outcome"
+  end
+
+  create_table "payroll_razorpay_replacement_preparations", force: :cascade do |t|
+    t.bigint "replacement_approval_id", null: false
+    t.bigint "original_payout_id", null: false
+    t.bigint "prepared_by_id", null: false
+    t.uuid "reference", null: false
+    t.datetime "created_at", null: false
+    t.index ["original_payout_id"], name: "index_razorpay_preparations_on_original"
+    t.index ["prepared_by_id"], name: "idx_on_prepared_by_id_c2c54a20c0"
+    t.index ["reference"], name: "index_razorpay_replacement_preparations_on_reference", unique: true
+    t.index ["replacement_approval_id"], name: "one_razorpay_preparation_per_approval", unique: true
+    t.check_constraint "reference::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'::text", name: "razorpay_replacement_preparation_reference"
+  end
+
+  create_table "payroll_razorpay_return_reviews", force: :cascade do |t|
+    t.bigint "company_id", null: false
+    t.bigint "payroll_razorpay_payout_id", null: false
+    t.bigint "review_revision_id", null: false
+    t.bigint "actor_id", null: false
+    t.bigint "amount_minor", null: false
+    t.text "reason", null: false
+    t.text "details", null: false
+    t.datetime "created_at", null: false
+    t.index ["actor_id"], name: "index_payroll_razorpay_return_reviews_on_actor_id"
+    t.index ["company_id"], name: "index_payroll_razorpay_return_reviews_on_company_id"
+    t.index ["payroll_razorpay_payout_id"], name: "one_review_per_razorpay_return", unique: true
+    t.index ["review_revision_id"], name: "index_payroll_razorpay_return_reviews_on_review_revision_id"
+    t.check_constraint "amount_minor > 0", name: "razorpay_return_review_amount_positive"
+  end
+
+  create_table "payroll_razorpay_wire_admissions", force: :cascade do |t|
+    t.bigint "dispatch_id", null: false
+    t.bigint "approval_id", null: false
+    t.datetime "admitted_at", null: false
+    t.datetime "stopped_before_wire_at"
+    t.index ["approval_id"], name: "index_payroll_razorpay_wire_admissions_on_approval_id"
+    t.index ["dispatch_id"], name: "one_active_razorpay_wire_admission_per_dispatch", unique: true, where: "(stopped_before_wire_at IS NULL)"
   end
 
   create_table "payroll_remittance_documents", force: :cascade do |t|
@@ -2253,8 +2396,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
     t.index ["requested_by_id"], name: "index_payroll_split_arrangements_on_requested_by_id"
     t.index ["verified_by_id"], name: "index_payroll_split_arrangements_on_verified_by_id"
     t.index ["withdrawn_by_id"], name: "index_payroll_split_arrangements_on_withdrawn_by_id"
-    t.check_constraint "(allocated_to::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])) AND (remainder_to::text = ANY (ARRAY['consultant'::character varying, 'spouse'::character varying]::text[])) AND allocated_to::text <> remainder_to::text", name: "payroll_split_parties"
-    t.check_constraint "allocation_kind::text = ANY (ARRAY['percentage'::character varying, 'fixed_inr'::character varying]::text[])", name: "payroll_split_kind"
+    t.check_constraint "(allocated_to::text = ANY (ARRAY['consultant'::character varying::text, 'spouse'::character varying::text])) AND (remainder_to::text = ANY (ARRAY['consultant'::character varying::text, 'spouse'::character varying::text])) AND allocated_to::text <> remainder_to::text", name: "payroll_split_parties"
+    t.check_constraint "allocation_kind::text = ANY (ARRAY['percentage'::character varying::text, 'fixed_inr'::character varying::text])", name: "payroll_split_kind"
     t.check_constraint "allocation_value > 0::numeric", name: "payroll_split_value"
   end
 
@@ -3291,6 +3434,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
   add_foreign_key "payroll_pto_recoveries", "payroll_revisions"
   add_foreign_key "payroll_pto_recoveries", "payroll_runs"
   add_foreign_key "payroll_pto_recoveries", "users", column: "actor_id"
+  add_foreign_key "payroll_razorpay_bank_returns", "companies"
+  add_foreign_key "payroll_razorpay_bank_returns", "payroll_razorpay_payouts"
+  add_foreign_key "payroll_razorpay_bank_returns", "payroll_razorpay_recovery_documents"
+  add_foreign_key "payroll_razorpay_bank_returns", "payroll_revisions", column: "review_revision_id"
+  add_foreign_key "payroll_razorpay_bank_returns", "users", column: "actor_id"
   add_foreign_key "payroll_razorpay_payouts", "companies"
   add_foreign_key "payroll_razorpay_payouts", "consultant_compensations"
   add_foreign_key "payroll_razorpay_payouts", "employments"
@@ -3299,6 +3447,35 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
   add_foreign_key "payroll_razorpay_payouts", "users", column: "name_confirmed_by_id"
   add_foreign_key "payroll_razorpay_payouts", "users", column: "prepared_by_id"
   add_foreign_key "payroll_razorpay_payouts", "users", column: "submitted_by_id"
+  add_foreign_key "payroll_razorpay_recovery_documents", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "payroll_razorpay_recovery_documents", "companies"
+  add_foreign_key "payroll_razorpay_recovery_documents", "payroll_razorpay_payouts"
+  add_foreign_key "payroll_razorpay_recovery_documents", "payroll_revisions"
+  add_foreign_key "payroll_razorpay_recovery_documents", "users", column: "reviewer_id"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "companies"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_approvals", column: "accounts_approval_id"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_approvals", column: "final_approval_id"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_razorpay_return_reviews", column: "return_review_id"
+  add_foreign_key "payroll_razorpay_replacement_approvals", "payroll_revisions"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "active_storage_blobs", column: "receipt_blob_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "companies"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "payroll_india_credits", column: "original_credit_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "payroll_razorpay_replacement_dispatches", column: "dispatch_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "payroll_razorpay_wire_admissions", column: "wire_admission_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "payroll_revisions", column: "capture_revision_id"
+  add_foreign_key "payroll_razorpay_replacement_credit_evidence", "users", column: "actor_id"
+  add_foreign_key "payroll_razorpay_replacement_dispatches", "payroll_razorpay_payouts", column: "original_payout_id"
+  add_foreign_key "payroll_razorpay_replacement_dispatches", "payroll_razorpay_replacement_preparations", column: "preparation_id"
+  add_foreign_key "payroll_razorpay_replacement_dispatches", "users", column: "claimed_by_id"
+  add_foreign_key "payroll_razorpay_replacement_preparations", "payroll_razorpay_payouts", column: "original_payout_id"
+  add_foreign_key "payroll_razorpay_replacement_preparations", "payroll_razorpay_replacement_approvals", column: "replacement_approval_id"
+  add_foreign_key "payroll_razorpay_replacement_preparations", "users", column: "prepared_by_id"
+  add_foreign_key "payroll_razorpay_return_reviews", "companies"
+  add_foreign_key "payroll_razorpay_return_reviews", "payroll_razorpay_payouts"
+  add_foreign_key "payroll_razorpay_return_reviews", "payroll_revisions", column: "review_revision_id"
+  add_foreign_key "payroll_razorpay_return_reviews", "users", column: "actor_id"
+  add_foreign_key "payroll_razorpay_wire_admissions", "payroll_razorpay_replacement_approvals", column: "approval_id"
+  add_foreign_key "payroll_razorpay_wire_admissions", "payroll_razorpay_replacement_dispatches", column: "dispatch_id"
   add_foreign_key "payroll_remittance_documents", "active_storage_blobs", column: "blob_id"
   add_foreign_key "payroll_remittance_documents", "companies"
   add_foreign_key "payroll_remittance_documents", "payroll_payment_instructions"
@@ -3890,6 +4067,499 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_120000) do
   SQL
   execute <<~SQL
     CREATE TRIGGER consultant_invoice_delivery_immutable BEFORE UPDATE OR DELETE ON payroll_consultant_invoice_deliveries FOR EACH ROW EXECUTE FUNCTION public.protect_consultant_invoice_delivery();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_recovery_document()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay recovery evidence is immutable';
+      END IF;
+      IF NOT EXISTS (
+        SELECT 1 FROM public.payroll_razorpay_payouts payout
+        JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+        WHERE payout.id = NEW.payroll_razorpay_payout_id AND payout.company_id = NEW.company_id
+          AND payout.payroll_revision_id = NEW.payroll_revision_id AND run.accounts_reviewer_id = NEW.reviewer_id
+      ) THEN
+        RAISE EXCEPTION 'Razorpay recovery evidence does not match the payout';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_recovery_document_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_recovery_documents
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_recovery_document();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_bank_return()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      principal bigint;
+      prior_returns numeric;
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay bank returns are immutable';
+      END IF;
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay bank returns in a read committed transaction';
+      END IF;
+      PERFORM 1
+      FROM public.payroll_razorpay_payouts payout
+      JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+      WHERE payout.id = NEW.payroll_razorpay_payout_id AND payout.company_id = NEW.company_id
+      FOR SHARE OF run;
+      SELECT payout.amount_minor INTO principal
+      FROM public.payroll_razorpay_payouts payout
+      JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+      JOIN public.payroll_razorpay_recovery_documents evidence ON evidence.id = NEW.payroll_razorpay_recovery_document_id
+      WHERE payout.id = NEW.payroll_razorpay_payout_id AND payout.company_id = NEW.company_id
+        AND payout.payout_status = 'reversed' AND payout.released_at IS NULL
+        AND payout.submitted_at IS NOT NULL AND payout.razorpay_payout_id IS NOT NULL
+        AND evidence.company_id = payout.company_id AND evidence.payroll_razorpay_payout_id = payout.id
+        AND evidence.payroll_revision_id = payout.payroll_revision_id AND evidence.kind = 'bank_statement'
+        AND run.accounts_reviewer_id = NEW.actor_id AND NEW.review_revision_id = (
+          SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1
+        )
+      FOR UPDATE OF payout;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay bank return does not match the payout and approved statement';
+      END IF;
+      SELECT COALESCE(SUM(amount_minor), 0) INTO prior_returns
+      FROM public.payroll_razorpay_bank_returns WHERE payroll_razorpay_payout_id = NEW.payroll_razorpay_payout_id;
+      IF prior_returns + NEW.amount_minor > principal THEN
+        RAISE EXCEPTION 'Razorpay bank returns exceed the original payout principal';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_bank_return_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_bank_returns
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_bank_return();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_return_review()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay return reviews are immutable';
+      END IF;
+      PERFORM payout.id
+      FROM public.payroll_razorpay_payouts payout
+      JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+      WHERE payout.id = NEW.payroll_razorpay_payout_id AND payout.company_id = NEW.company_id
+        AND payout.released_at IS NULL AND payout.payout_status = 'reversed'
+        AND payout.submitted_at IS NOT NULL AND payout.razorpay_payout_id IS NOT NULL
+        AND payout.source_context_digest IS NOT NULL AND payout.amount_minor = NEW.amount_minor
+        AND run.accounts_reviewer_id = NEW.actor_id AND NEW.review_revision_id = (
+          SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1
+        )
+      FOR UPDATE OF payout;
+      IF NOT FOUND OR (SELECT COALESCE(SUM(amount_minor), 0) FROM public.payroll_razorpay_bank_returns
+        WHERE payroll_razorpay_payout_id = NEW.payroll_razorpay_payout_id AND company_id = NEW.company_id) <> NEW.amount_minor THEN
+        RAISE EXCEPTION 'Razorpay return review requires the full returned payout and current Accounts reviewer';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_return_review_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_return_reviews
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_return_review();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_approval()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      target_run_id bigint;
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay replacement approvals are immutable';
+      END IF;
+      SELECT payout.payroll_run_id INTO target_run_id
+      FROM public.payroll_razorpay_return_reviews review
+      JOIN public.payroll_razorpay_payouts payout ON payout.id = review.payroll_razorpay_payout_id
+      WHERE review.id = NEW.return_review_id AND review.company_id = NEW.company_id AND payout.company_id = NEW.company_id;
+      PERFORM id FROM public.payroll_runs WHERE id = target_run_id AND company_id = NEW.company_id FOR UPDATE;
+      PERFORM payout.id
+      FROM public.payroll_razorpay_return_reviews review
+      JOIN public.payroll_razorpay_payouts payout ON payout.id = review.payroll_razorpay_payout_id
+      JOIN public.payroll_runs run ON run.id = payout.payroll_run_id AND run.company_id = payout.company_id
+      JOIN public.payroll_revisions reviewed ON reviewed.id = review.review_revision_id AND reviewed.payroll_run_id = run.id
+      JOIN public.payroll_revisions original ON original.id = payout.payroll_revision_id AND original.payroll_run_id = run.id
+      JOIN public.payroll_revisions revision ON revision.id = NEW.payroll_revision_id AND revision.payroll_run_id = run.id
+      JOIN public.payroll_approvals accounts ON accounts.id = NEW.accounts_approval_id AND accounts.payroll_revision_id = revision.id
+      JOIN public.payroll_approvals final ON final.id = NEW.final_approval_id AND final.payroll_revision_id = revision.id
+      CROSS JOIN LATERAL jsonb_array_elements(original.payroll_payload->'lines') AS retained(line)
+      CROSS JOIN LATERAL jsonb_array_elements(revision.payroll_payload->'lines') AS replacement(line)
+      WHERE review.id = NEW.return_review_id AND review.company_id = NEW.company_id AND run.id = target_run_id
+        AND run.currency = 'INR' AND payout.released_at IS NULL AND payout.payout_status = 'reversed'
+        AND payout.amount_minor = review.amount_minor AND payout.submitted_at IS NOT NULL
+        AND payout.razorpay_payout_id IS NOT NULL AND payout.source_context_digest IS NOT NULL
+        AND revision.number > reviewed.number AND reviewed.number >= original.number
+        AND revision.id = (SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1)
+        AND accounts.stage = 'accounts' AND accounts.actor_id = run.accounts_reviewer_id
+        AND final.stage = 'final' AND final.actor_id = run.final_reviewer_id AND final.actor_id <> accounts.actor_id
+        AND retained.line->'employment_id' = to_jsonb(payout.employment_id)
+        AND replacement.line->'employment_id' = retained.line->'employment_id'
+        AND retained.line->>'pay_type' = 'consultant' AND retained.line->>'currency' = 'INR'
+        AND retained.line #> '{amounts,net_minor}' = to_jsonb(payout.amount_minor)
+        AND ((replacement.line - 'preparation') #- '{source_snapshot,captured_at}') =
+          ((retained.line - 'preparation') #- '{source_snapshot,captured_at}')
+        AND (COALESCE(replacement.line->'preparation', '{}'::jsonb) - 'billing_identity') =
+          (COALESCE(retained.line->'preparation', '{}'::jsonb) - 'billing_identity')
+      FOR UPDATE OF payout;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement approval requires the current successor revision and its assigned approvals';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_approval_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_approvals
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_approval();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_preparation()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      target_run_id bigint;
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay replacement preparations are immutable';
+      END IF;
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay replacement preparations in a read committed transaction';
+      END IF;
+
+      SELECT run.id INTO target_run_id
+      FROM public.payroll_razorpay_replacement_approvals approval
+      JOIN public.payroll_razorpay_return_reviews review ON review.id = approval.return_review_id
+      JOIN public.payroll_razorpay_payouts original ON original.id = review.payroll_razorpay_payout_id
+      JOIN public.payroll_runs run ON run.id = original.payroll_run_id AND run.company_id = original.company_id
+      WHERE approval.id = NEW.replacement_approval_id AND original.id = NEW.original_payout_id
+        AND approval.company_id = run.company_id AND review.company_id = run.company_id
+      FOR UPDATE OF run;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement preparation requires the current approval for its original payout';
+      END IF;
+
+      PERFORM original.id
+      FROM public.payroll_razorpay_replacement_approvals approval
+      JOIN public.payroll_razorpay_return_reviews review ON review.id = approval.return_review_id
+      JOIN public.payroll_razorpay_payouts original ON original.id = review.payroll_razorpay_payout_id
+      JOIN public.payroll_runs run ON run.id = original.payroll_run_id AND run.company_id = original.company_id
+      JOIN public.payroll_revisions revision ON revision.id = approval.payroll_revision_id AND revision.payroll_run_id = run.id
+      JOIN public.payroll_approvals accounts ON accounts.id = approval.accounts_approval_id AND accounts.payroll_revision_id = revision.id
+      JOIN public.payroll_approvals final ON final.id = approval.final_approval_id AND final.payroll_revision_id = revision.id
+      WHERE approval.id = NEW.replacement_approval_id AND original.id = NEW.original_payout_id
+        AND run.id = target_run_id AND approval.company_id = run.company_id AND review.company_id = run.company_id
+        AND run.currency = 'INR' AND original.released_at IS NULL AND original.payout_status = 'reversed'
+        AND original.amount_minor = review.amount_minor AND original.submitted_at IS NOT NULL
+        AND original.razorpay_payout_id ~ '^pout_[A-Za-z0-9]+$' AND original.validated_fund_account_id ~ '^fa_[A-Za-z0-9]+$'
+        AND original.source_context_digest ~ '^[a-f0-9]{64}$'
+        AND revision.id = (SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1)
+        AND accounts.stage = 'accounts' AND accounts.actor_id = run.accounts_reviewer_id
+        AND final.stage = 'final' AND final.actor_id = run.final_reviewer_id AND final.actor_id = NEW.prepared_by_id
+        AND final.actor_id <> accounts.actor_id
+      FOR UPDATE OF original;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement preparation requires the current approval for its original payout';
+      END IF;
+
+      UPDATE public.payroll_razorpay_payouts SET released_at = released_at WHERE id = NEW.original_payout_id;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_preparation_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_preparations
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_preparation();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.hold_prepared_razorpay_original_payout()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF OLD.released_at IS NULL AND NEW.released_at IS NOT NULL AND EXISTS (
+        SELECT 1 FROM public.payroll_razorpay_replacement_preparations WHERE original_payout_id = OLD.id
+      ) THEN
+        RAISE EXCEPTION 'The original Razorpay payout remains held while its replacement is prepared';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_original_hold_guard BEFORE UPDATE OF released_at ON payroll_razorpay_payouts
+    FOR EACH ROW EXECUTE FUNCTION public.hold_prepared_razorpay_original_payout();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_dispatch()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF TG_OP = 'INSERT' THEN
+        IF NEW.status <> 'submission_unknown' OR NOT EXISTS (
+          SELECT 1 FROM public.payroll_razorpay_replacement_preparations preparation
+          JOIN public.payroll_razorpay_payouts original ON original.id = preparation.original_payout_id
+          WHERE preparation.id = NEW.preparation_id AND preparation.prepared_by_id = NEW.claimed_by_id
+            AND original.released_at IS NULL AND original.payout_status = 'reversed'
+            AND original.amount_minor = NEW.amount_minor AND original.source_context_digest = NEW.source_context_digest
+            AND original.validated_fund_account_id = NEW.fund_account_id
+        ) THEN
+          RAISE EXCEPTION 'Razorpay replacement dispatch must claim its prepared payout';
+        END IF;
+        RETURN NEW;
+      END IF;
+      IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch claims are retained';
+      END IF;
+      IF OLD.status <> 'submission_unknown' OR NEW.status = 'submission_unknown' OR
+        to_jsonb(NEW) - ARRAY['status', 'provider_payout_id'] <> to_jsonb(OLD) - ARRAY['status', 'provider_payout_id'] THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch claims cannot be changed';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_dispatch_guard BEFORE INSERT OR DELETE ON payroll_razorpay_replacement_dispatches
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_dispatch();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_dispatch_status()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF to_jsonb(NEW) - ARRAY['status', 'provider_payout_id'] <> to_jsonb(OLD) - ARRAY['status', 'provider_payout_id']
+        OR (OLD.provider_payout_id IS NOT NULL AND NEW.provider_payout_id IS DISTINCT FROM OLD.provider_payout_id)
+      THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch claims cannot be changed';
+      END IF;
+      IF NOT (CASE OLD.status
+        WHEN 'submission_unknown' THEN NEW.status IN ('pending', 'queued', 'processing', 'processed', 'failed', 'rejected', 'reversed', 'cancelled')
+        WHEN 'pending' THEN NEW.status IN ('queued', 'processing', 'processed', 'failed', 'rejected', 'reversed', 'cancelled')
+        WHEN 'queued' THEN NEW.status IN ('processing', 'processed', 'failed', 'rejected', 'reversed', 'cancelled')
+        WHEN 'processing' THEN NEW.status IN ('processed', 'failed', 'reversed')
+        WHEN 'processed' THEN NEW.status = 'reversed'
+        WHEN 'failed' THEN NEW.status = 'reversed'
+        ELSE FALSE
+      END) THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch status cannot move backwards or contradict a terminal outcome';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_dispatch_status_guard BEFORE UPDATE ON payroll_razorpay_replacement_dispatches
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_dispatch_status();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.admit_razorpay_replacement_dispatch()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      target_original_id bigint;
+      target_run_id bigint;
+    BEGIN
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay replacement dispatches in a read committed transaction';
+      END IF;
+
+      SELECT original.id, original.payroll_run_id INTO target_original_id, target_run_id
+      FROM public.payroll_razorpay_replacement_preparations preparation
+      JOIN public.payroll_razorpay_payouts original ON original.id = preparation.original_payout_id
+      WHERE preparation.id = NEW.preparation_id;
+      IF NOT FOUND OR (NEW.original_payout_id IS NOT NULL AND NEW.original_payout_id <> target_original_id) THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch must claim its prepared original payout';
+      END IF;
+
+      PERFORM run.id FROM public.payroll_runs run
+      WHERE run.id = target_run_id AND run.final_reviewer_id = NEW.claimed_by_id
+      FOR UPDATE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch requires the assigned Owner';
+      END IF;
+
+      PERFORM original.id
+      FROM public.payroll_razorpay_payouts original
+      JOIN public.payroll_razorpay_replacement_preparations preparation ON preparation.original_payout_id = original.id
+      JOIN public.payroll_razorpay_replacement_approvals approval ON approval.id = preparation.replacement_approval_id
+      WHERE original.id = target_original_id AND preparation.id = NEW.preparation_id
+        AND approval.payroll_revision_id = (
+          SELECT id FROM public.payroll_revisions WHERE payroll_run_id = target_run_id ORDER BY number DESC LIMIT 1
+        )
+      FOR UPDATE OF original;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement dispatch requires a preparation for the current payroll revision';
+      END IF;
+
+      NEW.original_payout_id := target_original_id;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.require_unclaimed_razorpay_replacement()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM public.payroll_razorpay_replacement_dispatches WHERE original_payout_id = NEW.original_payout_id
+      ) THEN
+        RAISE EXCEPTION 'A Razorpay replacement dispatch is already recorded for this payout';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_dispatch_admission_guard BEFORE INSERT ON payroll_razorpay_replacement_dispatches
+    FOR EACH ROW EXECUTE FUNCTION public.admit_razorpay_replacement_dispatch();
+    CREATE TRIGGER razorpay_replacement_preparation_unclaimed_guard BEFORE INSERT ON payroll_razorpay_replacement_preparations
+    FOR EACH ROW EXECUTE FUNCTION public.require_unclaimed_razorpay_replacement();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_wire_admission()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      run_id bigint;
+    BEGIN
+      IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'Razorpay wire admission records cannot be changed';
+      END IF;
+      IF TG_OP = 'UPDATE' AND (
+        OLD.stopped_before_wire_at IS NOT NULL OR NEW.stopped_before_wire_at IS NULL
+        OR NEW.stopped_before_wire_at < OLD.admitted_at
+        OR to_jsonb(NEW) - 'stopped_before_wire_at' <> to_jsonb(OLD) - 'stopped_before_wire_at'
+      ) THEN
+        RAISE EXCEPTION 'Razorpay wire admission records cannot be changed';
+      END IF;
+      IF TG_OP = 'INSERT' AND NEW.stopped_before_wire_at IS NOT NULL THEN
+        RAISE EXCEPTION 'Razorpay wire admission must start active';
+      END IF;
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay wire admission in a read committed transaction';
+      END IF;
+      SELECT payout.payroll_run_id INTO run_id
+      FROM public.payroll_razorpay_replacement_dispatches dispatch
+      JOIN public.payroll_razorpay_payouts payout ON payout.id = dispatch.original_payout_id
+      WHERE dispatch.id = NEW.dispatch_id;
+      PERFORM id FROM public.payroll_runs WHERE id = run_id FOR UPDATE;
+
+      PERFORM dispatch.id
+      FROM public.payroll_razorpay_replacement_dispatches dispatch
+      JOIN public.payroll_razorpay_replacement_preparations preparation ON preparation.id = dispatch.preparation_id
+      JOIN public.payroll_razorpay_replacement_approvals original_approval ON original_approval.id = preparation.replacement_approval_id
+      JOIN public.payroll_razorpay_replacement_approvals latest_approval ON latest_approval.id = NEW.approval_id
+      JOIN public.payroll_runs run ON run.id = run_id
+      WHERE dispatch.id = NEW.dispatch_id AND dispatch.wire_admission_enabled AND dispatch.status = 'submission_unknown'
+        AND dispatch.provider_payout_id IS NULL
+        AND (
+          TG_OP = 'UPDATE' OR (
+            run.final_reviewer_id = dispatch.claimed_by_id AND latest_approval.company_id = run.company_id
+            AND latest_approval.return_review_id = original_approval.return_review_id AND NEW.admitted_at >= dispatch.claimed_at
+            AND latest_approval.payroll_revision_id = (
+              SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run_id ORDER BY number DESC LIMIT 1
+            )
+          )
+        )
+      FOR UPDATE OF dispatch;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay wire admission requires an unsent claim and current approval';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_wire_admission_guard BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_wire_admissions
+    FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_wire_admission();
+  SQL
+  execute <<~SQL
+    CREATE OR REPLACE FUNCTION public.protect_razorpay_replacement_credit_evidence()
+     RETURNS trigger
+     LANGUAGE plpgsql
+    AS $function$
+    DECLARE
+      target_run_id bigint;
+      target_original_id bigint;
+    BEGIN
+      IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'Razorpay replacement credit evidence is immutable';
+      END IF;
+      IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'Record Razorpay replacement credit evidence in a read committed transaction';
+      END IF;
+
+      SELECT original.payroll_run_id, original.id INTO target_run_id, target_original_id
+      FROM public.payroll_razorpay_replacement_dispatches dispatch
+      JOIN public.payroll_razorpay_payouts original ON original.id = dispatch.original_payout_id
+      WHERE dispatch.id = NEW.dispatch_id;
+
+      PERFORM id FROM public.payroll_runs WHERE id = target_run_id FOR UPDATE;
+      PERFORM id FROM public.payroll_razorpay_payouts WHERE id = target_original_id FOR UPDATE;
+
+      PERFORM dispatch.id
+      FROM public.payroll_razorpay_replacement_dispatches dispatch
+      JOIN public.payroll_razorpay_replacement_preparations preparation ON preparation.id = dispatch.preparation_id
+      JOIN public.payroll_razorpay_replacement_approvals prepared_approval ON prepared_approval.id = preparation.replacement_approval_id
+      JOIN public.payroll_razorpay_wire_admissions admission ON admission.id = NEW.wire_admission_id AND admission.dispatch_id = dispatch.id
+      JOIN public.payroll_razorpay_replacement_approvals approval ON approval.id = admission.approval_id
+      JOIN public.payroll_razorpay_return_reviews review ON review.id = approval.return_review_id
+      JOIN public.payroll_razorpay_payouts original ON original.id = dispatch.original_payout_id
+      JOIN public.payroll_india_credits credit ON credit.id = NEW.original_credit_id AND credit.payroll_razorpay_payout_id = original.id
+      JOIN public.payroll_runs run ON run.id = target_run_id
+      WHERE dispatch.id = NEW.dispatch_id AND dispatch.wire_admission_enabled AND dispatch.status = 'processed'
+        AND dispatch.provider_payout_id = NEW.provider_payout_id AND dispatch.amount_minor = NEW.amount_minor
+        AND dispatch.source_context_digest = original.source_context_digest
+        AND dispatch.fund_account_id = original.validated_fund_account_id
+        AND admission.stopped_before_wire_at IS NULL AND admission.admitted_at <= NEW.observed_at
+        AND preparation.original_payout_id = original.id AND original.id = target_original_id
+        AND original.payout_status = 'reversed' AND original.released_at IS NULL AND original.credit_settled_at IS NOT NULL
+        AND original.amount_minor = NEW.amount_minor AND credit.amount_minor = NEW.amount_minor AND credit.reference_digest <> NEW.reference_digest
+        AND review.payroll_razorpay_payout_id = original.id AND review.amount_minor = NEW.amount_minor
+        AND approval.return_review_id = prepared_approval.return_review_id
+        AND run.currency = 'INR' AND run.accounts_reviewer_id = NEW.actor_id
+        AND run.company_id = NEW.company_id AND original.company_id = NEW.company_id AND credit.company_id = NEW.company_id
+        AND approval.company_id = NEW.company_id AND review.company_id = NEW.company_id
+        AND NEW.capture_revision_id = (
+          SELECT id FROM public.payroll_revisions WHERE payroll_run_id = run.id ORDER BY number DESC LIMIT 1
+        )
+      FOR UPDATE OF dispatch, admission;
+
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Razorpay replacement credit evidence requires the admitted payout and its retained original credit';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$
+  SQL
+  execute <<~SQL
+    CREATE TRIGGER razorpay_replacement_credit_evidence_guard
+      BEFORE INSERT OR UPDATE OR DELETE ON payroll_razorpay_replacement_credit_evidence
+      FOR EACH ROW EXECUTE FUNCTION public.protect_razorpay_replacement_credit_evidence();
   SQL
   execute <<~SQL
     CREATE OR REPLACE FUNCTION public.validate_payroll_remittance_document()

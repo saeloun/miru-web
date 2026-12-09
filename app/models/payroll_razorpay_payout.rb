@@ -5,6 +5,7 @@ class PayrollRazorpayPayout < ApplicationRecord
   NAME_MATCHES = %w[pending matched review].freeze
   PAYOUT_STATUSES = %w[unsent queued pending processing processed failed rejected reversed cancelled].freeze
   NO_TRANSFER_STATUSES = %w[cancelled rejected].freeze
+  NOT_SENT_FAILURE = "razorpay_payout_not_sent"
   ACTIVE_STATUS_RANK = { "pending" => 0, "queued" => 1, "processing" => 2, "processed" => 3 }.freeze
 
   belongs_to :company
@@ -26,16 +27,17 @@ class PayrollRazorpayPayout < ApplicationRecord
   validates :name_match, inclusion: { in: NAME_MATCHES }
   validates :payout_status, inclusion: { in: PAYOUT_STATUSES }
   validates :idempotency_key, :bank_details_digest, :account_mask, presence: true
+  validate :valid_original_dispatch_transition
 
   scope :open, -> { where(released_at: nil) }
-  scope :bank_activity, -> {
+  scope :reservation_activity, -> {
     where.not(payout_status: %w[unsent] + NO_TRANSFER_STATUSES)
       .or(where(payout_status: "unsent").where.not(submitted_at: nil))
-      .or(where(payout_status: "unsent").where.not(dispatch_payload_digest: nil))
       .or(where.not(settled_at: nil))
       .or(where.not(credit_settled_at: nil))
       .or(where(id: PayrollIndiaCredit.where.not(payroll_razorpay_payout_id: nil).select(:payroll_razorpay_payout_id))).open
   }
+  scope :bank_activity, -> { reservation_activity.or(open.where(payout_status: "unsent").where.not(dispatch_payload_digest: nil)) }
   after_update_commit :enqueue_consultant_invoice,
     if: -> { saved_change_to_credit_settled_at? && credit_settled_at_before_last_save.nil? && credit_settled_at.present? }
 
@@ -91,11 +93,22 @@ class PayrollRazorpayPayout < ApplicationRecord
     payout_status == "unsent" && submitted_at.present?
   end
 
+  def pre_network_dispatch?
+    original_dispatch_phase == "pre_network_v1"
+  end
+
+  def original_dispatch_ready?
+    pre_network_dispatch? || (original_dispatch_phase == "network_possible_v1" &&
+      failure_code.in?([NOT_SENT_FAILURE, "razorpay_payout_authentication_declined"]) &&
+      submission_unknown? && razorpay_payout_id.nil?)
+  end
+
   def provider_transition_allowed?(next_status)
+    return false if pre_network_dispatch?
     return false unless PAYOUT_STATUSES.include?(next_status) && !next_status.in?(["unsent", payout_status])
     return false if payout_status.in?(%w[cancelled rejected reversed])
     return next_status == "reversed" if payout_status.in?(%w[failed processed])
-    return false if next_status == "rejected" && (payout_status == "processing" || transfer_evidence?)
+    return false if next_status.in?(%w[cancelled rejected]) && (payout_status == "processing" || transfer_evidence?)
 
     current_rank = ACTIVE_STATUS_RANK[payout_status]
     next_rank = ACTIVE_STATUS_RANK[next_status]
@@ -103,6 +116,16 @@ class PayrollRazorpayPayout < ApplicationRecord
   end
 
   private
+
+    def valid_original_dispatch_transition
+      return unless will_save_change_to_original_dispatch_phase?
+
+      previous = original_dispatch_phase_in_database
+      return if persisted? && (previous.nil? && pre_network_dispatch? ||
+        previous == "pre_network_v1" && original_dispatch_phase == "network_possible_v1")
+
+      errors.add(:original_dispatch_phase, "cannot be reset or skip network admission")
+    end
 
     def transfer_evidence?
       settled_at.present? || credit_settled_at.present? || (persisted? && PayrollIndiaCredit.exists?(payroll_razorpay_payout_id: id))

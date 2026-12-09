@@ -494,6 +494,16 @@ namespace :api, defaults: { format: "json" } do
         end
       end
       resources :razorpay_payouts, only: [:index], controller: "payroll_razorpay_payouts" do
+        post :return_review, to: "payroll_razorpay_recovery_documents#confirm_full_return"
+        get :replacement_approval, to: "payroll_razorpay_recovery_documents#replacement_approval"
+        post :replacement_approval, to: "payroll_razorpay_recovery_documents#authorize_replacement", as: :authorize_replacement
+        post :prepare_replacement, to: "payroll_razorpay_recovery_documents#prepare_replacement"
+        post :submit_replacement, to: "payroll_razorpay_recovery_documents#submit_replacement"
+        post :readback_replacement, to: "payroll_razorpay_recovery_documents#readback_replacement"
+        post :replacement_credit, to: "payroll_razorpay_recovery_documents#record_replacement_credit"
+        resources :recovery_documents, only: [:index, :create, :show], controller: "payroll_razorpay_recovery_documents" do
+          post :bank_return, on: :member, action: :record_bank_return
+        end
         collection do
           post :validate_account
         end
@@ -501,6 +511,7 @@ namespace :api, defaults: { format: "json" } do
           post :confirm_name
           post :submit
           post :refresh
+          post :match_payout
           post :record_credit
         end
       end

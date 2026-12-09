@@ -12,6 +12,7 @@ module PaymentProviders
   class RazorpayPayrollClient
     class Error < StandardError; end
     class NotSent < Error; end
+    class CredentialsMissing < NotSent; end
     class Rejected < Error; end
 
     ENDPOINT = URI("https://payroll.razorpay.com/api/contractorPayment")
@@ -50,16 +51,35 @@ module PaymentProviders
     private
 
       def post(subtype, data = nil)
-        raise NotSent, "RazorpayX Payroll API id and key are required" unless provider.payroll_api_configured?
+        raise CredentialsMissing, "RazorpayX Payroll API id and key are required" unless provider.payroll_api_configured?
 
         request = Net::HTTP::Post.new(ENDPOINT)
         request["Accept"] = "application/json"
         request["Content-Type"] = "application/json"
         request["User-Agent"] = "Miru"
         request.body = JSON.generate(payload(subtype, data))
-        interpret(http.request(request))
-      rescue Timeout::Error, IOError, SystemCallError, SocketError, OpenSSL::SSL::SSLError, JSON::GeneratorError
+        response = perform(request)
+        interpret(subtype, response)
+      rescue JSON::GeneratorError
+        raise NotSent, "RazorpayX Payroll request could not be prepared"
+      rescue Timeout::Error, IOError, SystemCallError, SocketError, OpenSSL::SSL::SSLError,
+        Net::HTTPBadResponse, Net::ProtocolError
         raise Error, "RazorpayX Payroll request could not be confirmed"
+      end
+
+      def perform(request)
+        connection = http
+        begin
+          connection.start
+        rescue Net::OpenTimeout, SocketError, Errno::ECONNREFUSED, Errno::EHOSTUNREACH,
+          Errno::ENETUNREACH, OpenSSL::SSL::SSLError
+          raise NotSent, "Could not connect to RazorpayX Payroll before sending the request"
+        end
+        begin
+          connection.request(request)
+        ensure
+          connection.finish if connection.started?
+        end
       end
 
       def payload(subtype, data)
@@ -70,7 +90,7 @@ module PaymentProviders
         body[:data] = data if data
         body
       rescue ArgumentError
-        raise NotSent, "RazorpayX Payroll API id and key are required"
+        raise CredentialsMissing, "RazorpayX Payroll API id and key are required"
       end
 
       def http
@@ -82,11 +102,11 @@ module PaymentProviders
         end
       end
 
-      def interpret(response)
+      def interpret(subtype, response)
         raise Error, "RazorpayX Payroll request could not be confirmed" if response.is_a?(Net::HTTPRedirection)
 
         body = JSON.parse(response.body.to_s)
-        return body if accepted?(response.code.to_i, body)
+        return body if accepted?(subtype, response.code.to_i, body)
 
         message = rejection_message(body)
         raise Rejected, message if (400..499).cover?(response.code.to_i) && ![408, 429].include?(response.code.to_i) && message
@@ -96,10 +116,15 @@ module PaymentProviders
         raise Error, "RazorpayX Payroll request could not be confirmed"
       end
 
-      def accepted?(status, body)
+      def accepted?(subtype, status, body)
         return false unless (200..299).cover?(status) && body.is_a?(Hash)
 
-        (body["status"] == "ok") || body["payments"].is_a?(Array) || body["paid"].is_a?(TrueClass) || body["paid"].is_a?(FalseClass)
+        case subtype
+        when "create", "delete" then body["status"] == "ok"
+        when "list-pending" then body["payments"].is_a?(Array)
+        when "get-status" then body["paid"].is_a?(TrueClass) || body["paid"].is_a?(FalseClass)
+        else false
+        end
       end
 
       def rejection_message(body)

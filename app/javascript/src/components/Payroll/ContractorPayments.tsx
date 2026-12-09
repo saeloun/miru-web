@@ -28,6 +28,8 @@ const messages: Record<string, string> = {
     "Contractor payments stay off until payroll writes are enabled for live mode.",
   razorpay_payroll_not_configured:
     "Save the RazorpayX Payroll API id and key in Payment settings.",
+  razorpay_payroll_not_sent:
+    "Miru could not reach RazorpayX Payroll before sending. Try creating the payment again.",
   consultant_required:
     "Choose a Miru consultant who already exists in RazorpayX Payroll.",
   contractor_email_missing: "This consultant needs an email address.",
@@ -127,12 +129,19 @@ const ContractorPaymentsPanel = ({ companyId }: { companyId: string }) => {
               NEFT.
             </p>
           </div>
-          <Badge variant="outline">
-            {data?.writes_enabled ? "Writes on · live" : "Writes off"}
-          </Badge>
+          {data && (
+            <Badge variant="outline">
+              {data.writes_enabled ? "Writes on · live" : "Writes off"}
+            </Badge>
+          )}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {!data && !loadError && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Loading contractor payments…
+          </p>
+        )}
         {loadError && (
           <p role="alert" className="text-sm text-destructive">
             {loadError}

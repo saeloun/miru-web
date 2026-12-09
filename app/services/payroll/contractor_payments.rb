@@ -86,7 +86,7 @@ module Payroll
 
       unknowns.each { |payment| adopt!(payment, pending.fetch("payments")) }
       pending_payments.each do |payment|
-        apply_status!(payment, client.payment_status(payment.provider_payment_id))
+        refresh_pending_payment!(payment)
       end
       review
     rescue PaymentProviders::RazorpayPayrollClient::Rejected => error
@@ -99,24 +99,47 @@ module Payroll
 
       attr_reader :company
 
+      def refresh_pending_payment!(payment)
+        apply_status!(payment, client.payment_status(payment.provider_payment_id))
+      rescue Blocked => error
+        payment.update!(failure_message: safe_failure(error.codes.join(", ")))
+      rescue PaymentProviders::RazorpayPayrollClient::Rejected => error
+        payment.update!(failure_message: safe_failure(error.message))
+      rescue PaymentProviders::RazorpayPayrollClient::Error
+        payment.update!(failure_message: "RazorpayX Payroll status could not be confirmed")
+      end
+
       def dispatch_create!(payment, actor, employment)
         body = client.create_payment(create_data(payment, actor, employment))
         provider_id = provider_payment_id(body["payment-id"])
         raise PaymentProviders::RazorpayPayrollClient::Error unless body.is_a?(Hash) && body["status"] == "ok" && provider_id
 
-        payment.update!(status: "pending", provider_payment_id: provider_id, failure_message: nil)
-        payment
+        mark_pending_if_unknown!(payment, provider_id)
       rescue PaymentProviders::RazorpayPayrollClient::Rejected => error
-        payment.update!(status: "rejected", failure_message: safe_failure(error.message))
-        blocked!(error.message)
-      rescue PaymentProviders::RazorpayPayrollClient::NotSent
-        payment.update!(status: "rejected", failure_message: "RazorpayX Payroll API credentials were missing")
-        blocked!("razorpay_payroll_not_configured")
+        reject_if_unknown!(payment, safe_failure(error.message), error.message)
+      rescue PaymentProviders::RazorpayPayrollClient::CredentialsMissing
+        reject_if_unknown!(payment, "RazorpayX Payroll API credentials were missing", "razorpay_payroll_not_configured")
+      rescue PaymentProviders::RazorpayPayrollClient::NotSent => error
+        reject_if_unknown!(payment, safe_failure(error.message), "razorpay_payroll_not_sent")
       rescue PaymentProviders::RazorpayPayrollClient::Error
         adopt_after_unknown!(payment)
-        raise OutcomeUnknown unless payment.status == "pending"
+        raise OutcomeUnknown unless payment.reload.status == "pending"
 
         payment
+      end
+
+      def mark_pending_if_unknown!(payment, provider_id)
+        payment.with_lock do
+          payment.update!(status: "pending", provider_payment_id: provider_id, failure_message: nil) if payment.status == "unknown"
+        end
+        payment
+      end
+
+      def reject_if_unknown!(payment, message, code)
+        payment.with_lock do
+          payment.update!(status: "rejected", failure_message: message) if payment.status == "unknown"
+        end
+        blocked!(code)
       end
 
       def adopt_after_unknown!(payment)
@@ -135,7 +158,7 @@ module Payroll
         provider_id = provider_payment_id(matches.first["id"])
         return unless provider_id
 
-        payment.update!(status: "pending", provider_payment_id: provider_id, failure_message: nil)
+        mark_pending_if_unknown!(payment, provider_id)
       end
 
       def matches_payment?(payment, item)
@@ -152,7 +175,10 @@ module Payroll
         paid = body["paid"] if body.is_a?(Hash)
         blocked!("payroll_response_invalid") unless paid == true || paid == false
         blocked!("payroll_amount_changed") unless same_money?(body["amount"], payment.amount_minor) && same_money?(body["tax"], payment.tax_minor)
-        return payment unless body["paid"] == true
+        unless body["paid"] == true
+          payment.update!(failure_message: nil) if payment.failure_message.present?
+          return payment
+        end
 
         payment.update!(status: "paid", paid_at: payment.paid_at || Time.current, failure_message: nil)
         payment
@@ -230,7 +256,7 @@ module Payroll
           "amount_minor" => payment.amount_minor, "tax_minor" => payment.tax_minor,
           "purpose" => payment.purpose, "execute_on" => payment.execute_on.iso8601,
           "remarks" => payment.remarks, "status" => payment.status,
-          "provider_payment_id" => payment.provider_payment_id, "failure_message" => payment.failure_message
+          "provider_payment_id" => payment.provider_payment_id&.to_s, "failure_message" => payment.failure_message
         }
       end
 

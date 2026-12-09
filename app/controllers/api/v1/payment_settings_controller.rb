@@ -55,14 +55,7 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
 
     outcome = current_company.with_lock("FOR NO KEY UPDATE") do
       @_razorpay_provider = current_company.payments_providers.find_or_initialize_by(name: PaymentsProvider::RAZORPAY_PROVIDER)
-      razorpay_provider.with_lock do
-        next :oauth_in_use if razorpay_provider.razorpay_oauth_in_use?
-
-        razorpay_provider.settings.delete("authentication_mode")
-        razorpay_provider.assign_attributes(razorpay_provider_attributes)
-        assign_razorpay_secrets_if_present
-        razorpay_provider.save ? :saved : :invalid
-      end
+      razorpay_provider.with_lock { save_razorpay_settings }
     end
 
     case outcome
@@ -70,6 +63,9 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
       render :index, locals: payment_settings_locals
     when :oauth_in_use
       render json: { errors: "Disconnect the Razorpay account connection before saving API keys" }, status: 409
+    when :payout_recovery_required
+      render json: { code: "razorpay_payout_recovery_required",
+                     errors: "Reconcile the outstanding salary payout before changing the RazorpayX funding account or mode" }, status: 422
     else
       render json: { errors: razorpay_provider.errors.to_hash(true) }, status: 422
     end
@@ -101,6 +97,33 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
   end
 
   private
+
+    def save_razorpay_settings
+      return :oauth_in_use if razorpay_provider.razorpay_oauth_in_use?
+
+      prior_source = PayrollRazorpayPayout.source_digest(razorpay_provider)
+      prior_payroll_api_id = razorpay_provider.payroll_api_id
+      razorpay_provider.settings.delete("authentication_mode")
+      razorpay_provider.assign_attributes(razorpay_provider_attributes)
+      return :payout_recovery_required if payout_source_needed_for_recovery?(prior_source) ||
+        payroll_account_needed_for_open_payments?(prior_payroll_api_id)
+
+      assign_razorpay_secrets_if_present
+      razorpay_provider.save ? :saved : :invalid
+    end
+
+    def payout_source_needed_for_recovery?(prior_source)
+      return false if prior_source.nil? || prior_source == PayrollRazorpayPayout.source_digest(razorpay_provider)
+
+      PayrollRazorpayPayout.open.where(company_id: current_company.id, source_context_digest: prior_source,
+        payout_status: "unsent", razorpay_payout_id: nil).where.not(submitted_at: nil).exists?
+    end
+
+    def payroll_account_needed_for_open_payments?(prior_payroll_api_id)
+      return false if prior_payroll_api_id.blank? || prior_payroll_api_id == razorpay_provider.payroll_api_id
+
+      PayrollContractorPayment.where(company_id: current_company.id, status: %w[unknown pending]).exists?
+    end
 
     def stripe_connected_account
       current_company.stripe_connected_account
@@ -182,28 +205,36 @@ class Api::V1::PaymentSettingsController < Api::V1::ApplicationController
     end
 
     def razorpay_provider_attributes
-      key_id = razorpay_params[:key_id].to_s.strip
+      key_id = razorpay_string(:key_id)
       secret = razorpay_params[:key_secret].to_s.strip
 
       attrs = {
         connected: key_id.present? && (secret.present? || razorpay_provider.key_secret.present?),
-        enabled: boolean_type.cast(razorpay_params[:enabled]),
+        enabled: razorpay_flag(:enabled),
         accepted_payment_methods: ["razorpay"],
-        enabled_on_invoices: boolean_type.cast(razorpay_params[:enabled_on_invoices]),
+        enabled_on_invoices: razorpay_flag(:enabled_on_invoices),
         key_id:,
-        linked_account_id: razorpay_params[:linked_account_id].to_s.strip,
-        platform_fee_percent: razorpay_params[:platform_fee_percent].to_s.strip,
-        route_transfers_enabled: boolean_type.cast(razorpay_params[:route_transfers_enabled]),
-        sms_notifications_enabled: razorpay_sms_notifications_allowed? && boolean_type.cast(razorpay_params[:sms_notifications_enabled]),
-        payouts_enabled: boolean_type.cast(razorpay_params[:payouts_enabled]),
-        payout_account_number: razorpay_params[:payout_account_number].to_s.strip,
-        payout_upi_id: razorpay_params[:payout_upi_id].to_s.strip,
-        payout_purpose: razorpay_params[:payout_purpose].to_s.strip,
-        payout_queue_if_low_balance: boolean_type.cast(razorpay_params[:payout_queue_if_low_balance])
+        linked_account_id: razorpay_string(:linked_account_id),
+        platform_fee_percent: razorpay_string(:platform_fee_percent),
+        route_transfers_enabled: razorpay_flag(:route_transfers_enabled),
+        sms_notifications_enabled: razorpay_sms_notifications_allowed? && razorpay_flag(:sms_notifications_enabled),
+        payouts_enabled: razorpay_flag(:payouts_enabled),
+        payout_account_number: razorpay_string(:payout_account_number),
+        payout_upi_id: razorpay_string(:payout_upi_id),
+        payout_purpose: razorpay_string(:payout_purpose),
+        payout_queue_if_low_balance: razorpay_flag(:payout_queue_if_low_balance)
       }
       attrs[:payroll_api_id] = razorpay_params[:payroll_api_id].to_s.strip.presence if razorpay_params.key?(:payroll_api_id)
 
       attrs
+    end
+
+    def razorpay_string(key)
+      razorpay_params.key?(key) ? razorpay_params[key].to_s.strip : razorpay_provider.public_send(key).to_s.strip
+    end
+
+    def razorpay_flag(key)
+      razorpay_params.key?(key) ? boolean_type.cast(razorpay_params[key]) : razorpay_provider.public_send("#{key}?")
     end
 
     def paypal_webhook_url

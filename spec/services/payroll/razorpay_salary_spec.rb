@@ -75,6 +75,21 @@ RSpec.describe Payroll::RazorpaySalary do
     end.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to include("razorpay_writes_disabled") }
   end
 
+  it "clears a proven unsent original claim and reuses the same payout reference" do
+    revision = approve_revision
+    allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+    payout = service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest)
+    arguments = { actor: owner, payout_id: payout.id, expected_digest: revision.digest }
+    allow(client).to receive(:create_bank_payout).and_raise(PaymentProviders::RazorpayClient::NotSent)
+
+    expect(service.submit!(**arguments)).to have_attributes(submitted_at: nil, razorpay_payout_id: nil, failure_code: "razorpay_payout_not_sent")
+
+    allow(client).to receive(:create_bank_payout).and_return(payout_response(payout))
+    expect(service.submit!(**arguments)).to have_attributes(razorpay_payout_id: "pout_synthetic", payout_status: "processing")
+    expect(client).to have_received(:create_bank_payout).with(hash_including(reference_id: payout.idempotency_key),
+      idempotency_key: payout.idempotency_key).twice
+  end
+
   it "leaves a bank validation pending when refresh returns a different validation ID" do
     revision = approve_revision
     allow(client).to receive(:validate_bank_account).and_return(validation(nil, status: "created"))
@@ -464,6 +479,70 @@ RSpec.describe Payroll::RazorpaySalary do
       end
       expect(payout.reload).to be_submission_unknown
       expect(payout).to have_attributes(razorpay_payout_id: nil, released_at: nil)
+    end
+  end
+
+  describe "matching a known provider payout to a claimed submission" do
+    let(:revision) { approve_revision }
+    let(:payout) { service.validate!(actor: owner, employment_id: employment.id, expected_digest: revision.digest) }
+    let(:known_id) { "pout_known" }
+    let(:debit_account) { provider.payout_account_number }
+    let(:readback) do
+      payout_response(payout, id: known_id).merge("entity" => "payout", "debit_account_number" => debit_account,
+        "status_details" => { "description" => "Synthetic private provider detail" })
+    end
+
+    before do
+      allow(client).to receive(:validate_bank_account).and_return(validation("Synthetic Consultant"))
+      payout.update!(submitted_at: 1.minute.ago, submitted_by: owner, dispatch_payload_digest: "d" * 64)
+    end
+
+    def match_known(actor: owner, id: known_id, digest: revision.digest)
+      service.match_payout!(actor:, payout_id: payout.id, provider_payout_id: id, expected_digest: digest)
+    end
+
+    it "binds an exact known payout by GET after the configured debit account changes and replays without another GET" do
+      original = payout.attributes
+      debit_account
+      provider.update!(settings: provider.settings.merge("payout_account_number" => "00000009876"), enabled: false)
+      allow(PaymentProviders::RazorpayClient).to receive(:new).and_call_original
+      request = stub_request(:get, "https://api.razorpay.com/v1/payouts/#{known_id}").to_return(
+        status: 200, body: readback.merge("status" => "failed").to_json, headers: { "Content-Type" => "application/json" }
+      )
+
+      expect(match_known).to eq(payout)
+      expect(payout.reload).to have_attributes(razorpay_payout_id: known_id, payout_status: "failed", failure_code: nil)
+      expect(payout.attributes.except("razorpay_payout_id", "payout_status", "updated_at")).to eq(original.except("razorpay_payout_id", "payout_status", "updated_at"))
+      expect(described_class.new(run).match_payout!(actor: owner, payout_id: payout.id, provider_payout_id: known_id,
+        expected_digest: revision.digest)).to eq(payout)
+      expect(request).to have_been_requested.once
+      expect(a_request(:post, "https://api.razorpay.com/v1/payouts")).not_to have_been_made
+      expect(PayrollRazorpayPayout.bank_activity).to exist(id: payout.id)
+    end
+
+    it "keeps the claim held for an incompatible response or a terminal no-transfer observation" do
+      original = payout.attributes
+      mismatches = [{ "id" => "pout_other" }, { "reference_id" => "different" }, { "amount" => payout.amount_minor + 1 },
+        { "currency" => "USD" }, { "entity" => nil }, { "mode" => nil }, { "purpose" => nil }, { "fund_account_id" => nil },
+        { "debit_account_number" => "00000009876" }, { "status" => "rejected" }, { "status" => "cancelled" }, { "status" => "unknown" }]
+      mismatches.each do |changes|
+        allow(client).to receive(:fetch_bank_payout).with(known_id).and_return(readback.merge(changes))
+        expect { match_known }.to raise_error(Payroll::MercuryPayment::Blocked) { |error| expect(error.codes).to eq(["payout_readback_unverified"]) }
+      end
+
+      expect(payout.reload.attributes).to eq(original)
+      expect(PayrollRazorpayPayout.bank_activity).to exist(id: payout.id)
+    end
+
+    it "rejects an unclaimed payout, invalid ID, stale revision or unauthorized actor before any lookup" do
+      expect(client).not_to receive(:fetch_bank_payout)
+      expect { match_known(id: "pout_known/other") }.to raise_error(Payroll::MercuryPayment::Blocked)
+      expect { match_known(digest: "f" * 64) }.to raise_error(Payroll::Workflow::Conflict, /Revision changed/)
+      expect { match_known(actor: accounts) }.to raise_error(Payroll::Workflow::NotAuthorized)
+
+      payout.update!(submitted_at: nil, submitted_by: nil)
+      expect { match_known }.to raise_error(Payroll::MercuryPayment::Blocked)
+      expect(payout.reload).to have_attributes(payout_status: "unsent", razorpay_payout_id: nil, submitted_at: nil)
     end
   end
 

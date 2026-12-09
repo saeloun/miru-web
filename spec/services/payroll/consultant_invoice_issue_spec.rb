@@ -376,6 +376,40 @@ RSpec.describe "Consultant paid invoice issuance" do
   context "RazorpayX funding" do
     let(:invoice_funding) { "india" }
 
+    it "keeps the original invoice and its settlement PDF when Accounts confirms the full return" do
+      fixture = Rails.root.join("spec/support/fixtures/pdf-file.pdf")
+      file = -> {
+        upload = Rack::Test::UploadedFile.new(fixture, "application/pdf")
+        ActionDispatch::Http::UploadedFile.new(tempfile: upload.tempfile, filename: "synthetic.pdf", type: "application/pdf")
+      }
+      prepare_consultant_invoice(facts: invoice_facts.merge("mode" => "existing", "timing" => "existing_invoice",
+        "original_date" => "2026-11-30"), original_pdf: file.call)
+      payout = razorpay_invoice_payout
+      invoice = issuer.issue!
+      original = invoice.attributes
+      paid_pdf = invoice.pdf_blob.download
+      payout.payroll_run.with_lock do
+        payout.lock!
+        payout.observe_provider_status!(external_id: payout.razorpay_payout_id, status: "reversed", failure_code: nil)
+      end
+
+      recovery = Payroll::RazorpayRecoveryEvidence.new(run)
+      statement = recovery.record!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest,
+        kind: "bank_statement", reference: "Synthetic statement", idempotency_key: "invoice-return-statement", file: file.call)
+      recovery.record_bank_return!(actor: accounts, payout_id: payout.id, document_id: statement.id, expected_digest: revision.digest,
+        amount: format("%.2f", payout.amount_minor.to_d / 100), returned_on: "2026-12-05", reference: "Synthetic verified bank return")
+      review = recovery.confirm_full_return!(actor: accounts, payout_id: payout.id, expected_digest: revision.digest, reason: "Verified original settlement return")
+
+      expect(review.details.fetch("invoice")).to include("id" => invoice.id, "pdf_blob_id" => invoice.pdf_blob_id, "original_blob_id" => invoice.original_blob_id)
+      successor = approve_revision(payload: revision.payroll_payload, parent: revision.digest)
+      replacement = recovery.bind_replacement_revision!(actor: owner, payout_id: payout.id, expected_digest: successor.digest)
+      expect(replacement).to have_attributes(return_review: review, payroll_revision: successor)
+      expect(PayrollConsultantInvoice.sole.attributes).to eq(original)
+      expect(invoice.original_blob.download).to eq(File.binread(fixture))
+      expect(invoice.pdf_blob.download).to eq(paid_pdf)
+      expect(Payroll::ConsultantInvoiceDelivery.credit_review?(invoice)).to be(true)
+    end
+
     it "requires full settled beneficiary credit and freezes only safe evidence" do
       preparation = prepare_consultant_invoice
       grant_invoice_consent

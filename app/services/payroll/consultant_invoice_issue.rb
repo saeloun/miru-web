@@ -30,10 +30,10 @@ class Payroll::ConsultantInvoiceIssue
 
   # Preparation may use historical approvals only for this exact credited source.
   # The caller holds run → source/instruction locks before the employment lock.
-  def credited_source_for_review?(revision:, line:, group:, legs:, handoff:, razorpay: nil, mercury_usd: nil)
+  def credited_source_for_review?(revision:, line:, **sources)
     return false unless self.class.revision_intact?(@run, revision)
 
-    settlement_facts!(line, group:, legs:, handoff:, razorpay:, mercury_usd:)
+    settlement_facts!(line, **sources)
     true
   rescue Blocked, KeyError, ActiveRecord::RecordNotFound
     false
@@ -158,7 +158,7 @@ class Payroll::ConsultantInvoiceIssue
       invoice
     end
 
-    def snapshot!(employment, preparation, group:, legs:, handoff:, razorpay: nil, mercury_usd: nil)
+    def snapshot!(employment, preparation, **sources)
       facts = reviewed_preparation_facts!(employment, preparation)
       revision = preparation.payroll_revision
       line = reviewed_line!(employment, revision, facts)
@@ -169,8 +169,8 @@ class Payroll::ConsultantInvoiceIssue
       end
       terms = employment.consultant_compensations.find(line.fetch("preparation").fetch("terms_id"))
       raise Blocked, "contracting_entity_changed" unless facts.dig("billed_entity", "name") == terms.legal_entity_name
-      open_legs = legs.select { |leg| leg.released_at.nil? }
-      settlements, source = settlement_facts!(line, group:, legs:, handoff:, razorpay:, mercury_usd:)
+      settlements, source = settlement_facts!(line, **sources)
+      open_legs = sources.fetch(:legs).select { |leg| leg.released_at.nil? }
       date = issue_date!(facts)
       facts.slice(*Payroll::ConsultantInvoicePreparation::FIELDS).merge(source).merge(
         "version" => 1, "status" => "Paid", "issued_on" => date.iso8601, "accounts_email" => facts.fetch("accounts_email"),
@@ -203,11 +203,16 @@ class Payroll::ConsultantInvoiceIssue
       line
     end
 
-    def settlement_facts!(line, group:, legs:, handoff:, razorpay: nil, mercury_usd: nil)
+    def settlement_facts!(line, group:, legs:, handoff:, razorpay: nil, mercury_usd: nil,
+      razorpay_payout: nil, mercury_usd_payout: nil, payout: nil)
+      razorpay ||= razorpay_payout
+      razorpay ||= payout if payout.is_a?(PayrollRazorpayPayout)
+      mercury_usd ||= mercury_usd_payout
+      mercury_usd ||= payout if payout.is_a?(PayrollMercuryUsdPayout)
       open_legs = legs.select { |leg| leg.released_at.nil? }
       mercury = group if open_legs.any?
-      ach_open = mercury_usd.present? && mercury_usd.released_at.nil?
-      raise Blocked, "ambiguous_settlement" if [mercury, handoff, razorpay, ach_open ? mercury_usd : nil].compact.size > 1
+      ach_open = mercury_usd if mercury_usd.present? && mercury_usd.released_at.nil?
+      raise Blocked, "ambiguous_settlement" if [mercury, handoff, razorpay, ach_open].compact.size > 1
       raise Blocked, "waiting_credit" if PayrollPtoRecovery.heads.exists?(payroll_run: @run, employment_id: @employment_id, kind: "returned_review")
       if handoff
         india_facts!(handoff, line)

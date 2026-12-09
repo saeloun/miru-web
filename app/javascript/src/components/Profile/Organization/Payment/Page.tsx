@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import type { AxiosError } from "axios";
 import {
   CreditCard,
   Warning as AlertCircle,
@@ -473,9 +474,20 @@ const OrganizationPaymentSettingsPage: React.FC = () => {
       }));
       toast.success(i18n.t("paymentSettingsPage.razorpaySaved"));
     } catch (error) {
-      if ((error as any)?.response?.status === 409) {
+      const response = (error as AxiosError<{ code?: string; errors?: string }>)
+        ?.response;
+      if (response?.status === 409) {
         setRazorpayApiKeysBlocked(true);
         razorpayProviderRef.current?.scrollIntoView({ behavior: "smooth" });
+
+        return;
+      }
+
+      if (
+        response?.data?.code === "razorpay_payout_recovery_required" &&
+        typeof response.data.errors === "string"
+      ) {
+        toast.error(response.data.errors);
 
         return;
       }
