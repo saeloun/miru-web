@@ -301,8 +301,7 @@ RSpec.describe "Employee records", type: :request do
     update_record({ bank_account_number: "000123456789", salary_amount: "123.45" }, bank_account_number_confirmation: "000123456789")
 
     expect(response).to have_http_status(:ok)
-    expect(span.to_hash.dig(:data, :params, "employee_record", "private_details"))
-      .to include("bank_account_number" => "000123456789", "salary_amount" => "123.45")
+    expect(span.to_hash.dig(:data, :params, "employee_record")).to eq("[FILTERED]")
     event = Sentry::TransactionEvent.new(transaction:, configuration: Sentry.configuration)
     event.spans = [span.to_hash]
     event = Sentry.configuration.before_send_transaction.call(event, {})
@@ -317,7 +316,7 @@ RSpec.describe "Employee records", type: :request do
     expect(response).to have_http_status(:bad_request)
     expect(Employment.find(employment.id).employee_record.private_details)
       .to include("bank_account_number" => "000123456789", "salary_amount" => "123.45")
-    expect(span.to_hash.dig(:data, :params, "account_number")).to eq("000987654321")
+    expect(span.to_hash.dig(:data, :params)).to include("account_number" => "[FILTERED]", "page" => "2")
     event.spans = [span.to_hash]
     event = Sentry.configuration.before_send_transaction.call(event, {})
     expect(event.spans.first.fetch(:data)).not_to have_key(:params)

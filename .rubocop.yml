@@ -25,7 +25,7 @@ AllCops:
     - "**/tmp/**/*"
     - "**/templates/**/*"
     - "**/vendor/**/*"
-    - "node_modules/**/*"
+    - "**/node_modules/**/*"
     - "bin/**/*"
     - "config/webpack/**/*"
     - "db/schema.rb"

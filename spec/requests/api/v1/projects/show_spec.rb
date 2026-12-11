@@ -29,9 +29,7 @@ RSpec.describe "Api::V1::Projects#show", type: :request do
           client: { name: project.client.name, id: project.client.id },
           members: project_members_snippet,
           overdue_and_outstanding_amounts: project.overdue_and_outstanding_amounts,
-          total_minutes_logged: (
-                              project_members_snippet.pluck(:minutes_logged)
-                            ).sum.to_i
+          total_minutes_logged: project_members_snippet.pluck(:minutes_logged).sum.to_i
         }
         expect(response).to have_http_status(:ok)
         expect(json_response["project_details"]).to eq(JSON.parse(project_details.to_json))
