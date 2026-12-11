@@ -156,7 +156,7 @@ class Api::V1::Users::SessionsController < Devise::SessionsController
     end
 
     def render_second_factor_challenge(user)
-      render json: second_factor_challenge_payload(user), status: 200
+      render json: second_factor_challenge_payload(user, app: params[:app]), status: 200
     end
 
     def render_sign_in_response_for_desktop(user)
@@ -178,20 +178,7 @@ class Api::V1::Users::SessionsController < Devise::SessionsController
     end
 
     def render_sign_in_response_for_cli(user)
-      cli_session, plain_token = CliSession.issue_for(user:, company: current_company)
-
-      render json: with_security_warning({
-        notice: I18n.t("devise.sessions.signed_in"),
-        user: safe_user_payload(user),
-        company: {
-          id: current_company.id,
-          name: current_company.name
-        },
-        cli_session: {
-          token: plain_token,
-          expires_at: cli_session.expires_at.iso8601
-        }
-      }), status: 200
+      render json: with_security_warning(cli_signed_in_payload(user, company: current_company)), status: 200
     end
 
     def set_pwned_password_warning(user)
@@ -215,11 +202,11 @@ class Api::V1::Users::SessionsController < Devise::SessionsController
     end
 
     def totp_login_required?(user)
-      user.totp_enabled? && params[:app].blank?
+      user.totp_enabled? && (params[:app].blank? || params[:app] == "miru-cli")
     end
 
     def totp_login_unsupported?(user)
-      user.totp_enabled? && params[:app].present?
+      user.totp_enabled? && params[:app].present? && params[:app] != "miru-cli"
     end
 
     def persist_requested_locale(user)

@@ -31,6 +31,13 @@ Hosted Miru:
 miru login --email user@example.com
 ```
 
+Login prompts for your password without echoing it. When an authenticator is enabled,
+enter a current six-digit authenticator code or an unused recovery code at the next
+hidden prompt. Passwords and verification codes are never accepted as command-line
+flags. For noninteractive use, provide the password and verification code on separate
+stdin lines through a trusted secret provider; missing verification input fails without
+saving a session. Passkey-required accounts must sign in through the web app.
+
 Local or self-hosted Miru:
 
 ```bash

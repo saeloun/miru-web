@@ -7,6 +7,17 @@ module AuthResponsePayload
       user.as_json(only: [:id, :email, :first_name, :last_name, :current_workspace_id, :locale])
     end
 
+    def cli_signed_in_payload(user, company:)
+      cli_session, plain_token = CliSession.issue_for(user:, company:)
+
+      {
+        notice: I18n.t("devise.sessions.signed_in"),
+        user: safe_user_payload(user),
+        company: { id: company.id, name: company.name },
+        cli_session: { token: plain_token, expires_at: cli_session.expires_at.iso8601 }
+      }
+    end
+
     def auth_user_payload(user, include_token: false, include_avatar: false, include_confirmed: false)
       payload = safe_user_payload(user)
       payload[:token] = user.token if include_token
