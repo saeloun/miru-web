@@ -266,6 +266,15 @@ The Blueprint provisions:
 
 After the stack is created, set your required app secrets and point your custom domain to the web service.
 
+## Deploy On Floo
+
+Miru can also run on [Floo](https://getfloo.com), a platform for building and running production web apps with your agent, with hosting and managed Postgres managed through MCP.
+
+- Deploy guide: [docs/contributing-guide/deployment/floo.md](docs/contributing-guide/deployment/floo.md)
+- Floo MCP docs: [getfloo.com/docs/guides/mcp](https://getfloo.com/docs/guides/mcp)
+
+The setup mirrors the Render Blueprint: a web service and a Solid Queue worker service built from the repo `Dockerfile`, a managed Postgres database, and the same environment variables. Redis is not bundled, so `REDIS_URL` points at an external Redis instance.
+
 ## Release Ownership
 
 - Release owner for Miru 3.0: `Vipul A M`
