@@ -80,18 +80,54 @@ RSpec.describe "Settings - Holidays", type: :system, js: true do
       end
 
       it "shows holiday list when holidays exist" do
+        company.update!(date_format: "MM-DD-YYYY")
+
         with_forgery_protection do
           visit "/settings/holidays"
 
           expect(page).to have_css("#react-root", wait: 10)
           expect(page).to have_content("Public Holidays", wait: 10)
           expect(page).to have_text("Independence Day", wait: 10)
+          expect(page).to have_css("tr", text: /07\.04\.#{Date.current.year}.*Independence Day/)
 
           # Switch to Year At A Glance tab to verify calendar rendering
           find("button", text: "Year At A Glance").click
           expect(page).to have_css("[data-testid='holidays-calendar']", wait: 10)
           expect(page).to have_css("[data-testid='holiday-calendar-day-#{Date.current.year}-07-04']", wait: 10)
           expect(page).to have_css("[data-testid='holiday-calendar-day-#{Date.current.year}-09-10']", wait: 10)
+        end
+      end
+
+      it "shows UK dates without moving holidays to a different day" do
+        company.update!(date_format: "MM-DD-YYYY")
+        user.update!(locale: "en-GB")
+
+        with_forgery_protection do
+          visit "/settings/holidays"
+
+          expect(page).to have_css("tr", text: /04\/07\/#{Date.current.year}.*Independence Day/)
+          find("button", text: "Optional Holidays").click
+          expect(page).to have_css("tr", text: /10\/09\/#{Date.current.year}.*Company Founder Day/)
+          find("button", text: "Year At A Glance").click
+          expect(page).to have_css("[data-testid='holiday-calendar-day-#{Date.current.year}-07-04']")
+          expect(page).to have_css("[data-testid='holiday-calendar-day-#{Date.current.year}-09-10']")
+        end
+      end
+
+      it "saves a date picked in UK display format as the same calendar day" do
+        company.update!(date_format: "MM-DD-YYYY")
+        user.update!(locale: "en-GB")
+
+        with_forgery_protection do
+          visit "/settings/holidays"
+
+          click_button "Edit"
+          find("input[value='04/07/#{Date.current.year}']").click
+          find(".react-datepicker__day--014:not(.react-datepicker__day--outside-month)").click
+          click_button "Save Changes"
+
+          expect(page).to have_css("tr", text: /14\/07\/#{Date.current.year}.*Independence Day/)
+          expect(national_holiday.reload.date).to eq(Date.new(Date.current.year, 7, 14))
         end
       end
     end

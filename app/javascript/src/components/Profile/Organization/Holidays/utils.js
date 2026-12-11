@@ -1,10 +1,15 @@
 import dayjs from "dayjs";
+import customParseFormat from "dayjs/plugin/customParseFormat";
 
 import {
   getSelectControlStyles,
   getSelectMenuStyles,
   selectPalette,
 } from "common/CustomReactSelectStyle/shared";
+
+dayjs.extend(customParseFormat);
+
+export const holidayDateValueFormat = "YYYY-MM-DD";
 
 export const customStyles = {
   control: (provided, state) =>
@@ -62,17 +67,32 @@ export const companyDateFormat = dateFormat => {
     case "YYYY-MM-DD":
       return "YYYY.MM.DD";
     case "MM-DD-YYYY":
-      return "MM.DD.YYYY";
     default:
-      return "DD.MM.YYYY";
+      return "MM.DD.YYYY";
   }
 };
 
-export const makePayload = (totalHolidayList, dateFormat) =>
-  totalHolidayList.map(holiday => ({
+export const holidayDisplayFormat = (locale, organizationFormat) =>
+  locale === "en-GB" ? "DD/MM/YYYY" : organizationFormat;
+
+export const normalizeHoliday = (
+  { iso_date: isoDate, date, ...holiday },
+  apiDateFormat
+) => {
+  const parsed = dayjs(
+    isoDate ?? date,
+    isoDate ? holidayDateValueFormat : apiDateFormat,
+    true
+  );
+
+  return {
     ...holiday,
-    date:
-      dateFormat == "DD.MM.YYYY"
-        ? holiday.date
-        : dayjs(holiday.date).format("DD.MM.YYYY"),
-  }));
+    date: parsed.isValid() ? parsed.format(holidayDateValueFormat) : "",
+  };
+};
+
+export const parseHolidayDate = date =>
+  dayjs(date, holidayDateValueFormat, true);
+
+export const formatHolidayDate = (date, format) =>
+  date ? parseHolidayDate(date).format(format) : "";
