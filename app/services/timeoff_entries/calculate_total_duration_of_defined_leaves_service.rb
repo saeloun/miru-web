@@ -126,7 +126,7 @@ module TimeoffEntries
         quarters = passed_year == current_year ?
           current_quarter - joining_date_quarter : QUARTERS_PER_YEAR - joining_date_quarter
 
-        first_quarter_allocation_value = first_quarter_allocation_value /= 2 if is_joining_date_after_mid_quarter
+        first_quarter_allocation_value /= 2 if is_joining_date_after_mid_quarter
 
         quarters <= 0 ? first_quarter_allocation_value : first_quarter_allocation_value + (allocation_value * quarters)
       elsif passed_year == current_year
@@ -145,7 +145,7 @@ module TimeoffEntries
         quarters = passed_year == current_year ?
           current_quarter - joining_date_quarter : QUARTERS_PER_YEAR - joining_date_quarter
 
-        first_quarter_allocation_value = first_quarter_allocation_value /= 2 if is_joining_date_after_mid_quarter
+        first_quarter_allocation_value /= 2 if is_joining_date_after_mid_quarter
 
         first_quarter = first_quarter_allocation_value * @working_days_per_week
 

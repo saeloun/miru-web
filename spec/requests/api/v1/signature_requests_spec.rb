@@ -329,7 +329,7 @@ RSpec.describe "Private uploaded signature requests", type: :request do
     expect(response).to have_http_status(:bad_request)
     expect(record.reload.current_revision_id).to eq(revision_id)
     expect(span.to_hash.dig(:data, :params, "title")).to eq("Synthetic flat signing title")
-    expect(span.to_hash.dig(:data, :params, "recipients").first).to include("email" => "private@example.test")
+    expect(span.to_hash.dig(:data, :params, "recipients").first).to include("name" => "Synthetic signer", "email" => "[FILTERED]")
     event = Sentry::TransactionEvent.new(transaction:, configuration: Sentry.configuration)
     event.spans = [span.to_hash]
     event = Sentry.configuration.before_send_transaction.call(event, {})
