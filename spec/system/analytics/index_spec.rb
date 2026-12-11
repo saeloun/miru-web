@@ -175,3 +175,39 @@ RSpec.describe "Analytics", type: :system, js: true do
     end
   end
 end
+
+RSpec.describe "Analytics non-Pro access", type: :system, js: true do
+  let!(:company) do
+    create(
+      :company,
+      base_currency: "USD",
+      billing_exempt: false,
+      name: "Free Corp",
+      plan_tier: "free",
+      subscription_status: nil,
+      trial_ends_at: nil,
+      trial_started_at: nil,
+      working_days: "5",
+      working_hours: "40"
+    )
+  end
+  let!(:employee) { create(:user, current_workspace: company) }
+
+  before do
+    create(:employment, company:, user: employee, joined_at: Date.new(2026, 1, 1), resigned_at: nil)
+    employee.add_role :employee, company
+    sign_in(employee)
+  end
+
+  it "shows a Pro upgrade notice instead of 404 for employees when the workspace lacks Pro" do
+    with_forgery_protection do
+      visit "/analytics"
+
+      expect(page).to have_current_path("/analytics", wait: 15)
+      expect(page).to have_content("Analytics is a Pro feature", wait: 15)
+      expect(page).to have_content("Pro subscription required", wait: 15)
+      expect(page).to have_button("Back to Time Tracking", wait: 15)
+      expect(page).to have_no_content("404")
+    end
+  end
+end
