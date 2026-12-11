@@ -59,7 +59,7 @@ RSpec.describe "Tax declarations", type: :request do
 
     expect(response).to have_http_status(:conflict)
     expect(TaxDeclaration.count).to eq(0)
-    expect(span.to_hash.dig(:data, :params)).to include("claimed_amount" => "456.78", "notes" => "Synthetic flat tax note")
+    expect(span.to_hash.dig(:data, :params)).to include("claimed_amount" => "456.78", "notes" => "[FILTERED]")
     event = Sentry::TransactionEvent.new(transaction:, configuration: Sentry.configuration)
     event.spans = [span.to_hash]
     event = Sentry.configuration.before_send_transaction.call(event, {})
