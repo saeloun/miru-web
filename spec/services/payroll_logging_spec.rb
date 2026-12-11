@@ -41,7 +41,7 @@ RSpec.describe "Payroll log privacy" do
   end
 
   it "redacts flat and nested salary and bank fields outside payroll envelopes" do
-    parameters = %w[salary salary_amount salary_details account_number bank_account_number]
+    parameters = %w[salary salary_amount salary_details account_number bank_account_number bank_account_number_confirmation]
       .index_with { sensitive_value }.merge("page" => "2")
     redacted = parameters.except("page").transform_values { "[FILTERED]" }.merge("page" => "2")
     filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
