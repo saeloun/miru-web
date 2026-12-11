@@ -40,15 +40,15 @@
     "@docusaurus/module-type-aliases": "3.10.2",
     "@docusaurus/tsconfig": "3.10.2",
     "@docusaurus/types": "3.10.2",
-    "@typescript-eslint/eslint-plugin": "^8.72.0",
-    "@typescript-eslint/parser": "^8.72.0",
+    "@typescript-eslint/eslint-plugin": "^8.75.0",
+    "@typescript-eslint/parser": "^8.75.0",
     "cspell": "^8.19.4",
     "eslint": "^8.57.1",
     "eslint-config-prettier": "^9.1.2",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^5.2.0",
     "minimatch": "11.0.10",
-    "prettier": "^3.9.10",
+    "prettier": "^3.10.2",
     "typescript": "^5.9.3"
   },
   "browserslist": {
@@ -69,7 +69,7 @@
       "follow-redirects": "1.16.2",
       "cross-spawn@^7": "7.1.1",
       "file-entry-cache@6.0.1>flat-cache": "5.0.0",
-      "@typescript-eslint/typescript-estree@8.72.0>minimatch": "11.0.10",
+      "@typescript-eslint/typescript-estree@8.75.0>minimatch": "11.0.10",
       "minimatch@11.0.10>@isaacs/nonrecursive-glob-match": "1.1.0",
       "joi@^17": "17.13.9",
       "postcss": ">=8.5.18 <9",
@@ -83,7 +83,8 @@
       "http-proxy-middleware@^2": "2.0.12",
       "terser@^5": "5.51.3",
       "ws@^7": "7.5.14",
-      "ws@^8": "8.23.0"
+      "ws@^8": "8.23.0",
+      "css-what": "8.1.0"
     },
     "patchedDependencies": {
       "brace-expansion@5.0.12": "patches/brace-expansion@5.0.12.patch",
