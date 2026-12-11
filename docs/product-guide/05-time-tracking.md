@@ -54,3 +54,7 @@ Here, you can easily track your total hours worked for the month.
 1. Adding time entries is similar to that of DAY view.
 
 If you are an admin, you can select to view time entries for team members using the dropdown.
+
+## Weekly Timesheet Reminders
+
+For details on who receives weekly missed-entry reminder emails, how the previous-week timezone window and employment boundaries work, and how weekly deduplication behaves, see [Weekly Timesheet Reminders](./06-weekly-timesheet-reminders).
