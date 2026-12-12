@@ -47,18 +47,6 @@ module Payroll
 
     private
 
-      def check_india_handoffs!(payload)
-        protected_reports = protected_india_handoffs.to_a
-        india_handoffs.find_each do |handoff|
-          line = payload["lines"].find { |entry| entry["employment_id"] == handoff.employment_id }
-          retained_report = protected_reports.find { |report| report.id == handoff.id }
-          next if line && (IndiaHandoff.line_digest(line) == handoff.line_digest ||
-            retained_report && protected_line_with_reports?(line, protected_reports) && protected_india_report?(retained_report, line))
-
-          raise Workflow::Conflict, "An India payroll handoff exists, so its approved report and claims must stay unchanged in this revision"
-        end
-      end
-
       def check_open_usd_payouts!(payload)
         open_usd_payouts.each do |payout|
           line = payload["lines"].find { |entry| entry["employment_id"] == payout.employment_id }
@@ -86,6 +74,18 @@ module Payroll
 
           name = payout.employment.user.full_name
           raise Workflow::Conflict, "A RazorpayX salary payout exists for #{name}, so their amounts and claims must stay unchanged in this revision"
+        end
+      end
+
+      def check_india_handoffs!(payload)
+        protected_reports = protected_india_handoffs.to_a
+        india_handoffs.find_each do |handoff|
+          line = payload["lines"].find { |entry| entry["employment_id"] == handoff.employment_id }
+          retained_report = protected_reports.find { |report| report.id == handoff.id }
+          next if line && (IndiaHandoff.line_digest(line) == handoff.line_digest ||
+            retained_report && protected_line_with_reports?(line, protected_reports) && protected_india_report?(retained_report, line))
+
+          raise Workflow::Conflict, "An India payroll handoff exists, so its approved report and claims must stay unchanged in this revision"
         end
       end
 

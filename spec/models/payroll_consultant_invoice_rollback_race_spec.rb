@@ -6,6 +6,7 @@ require Rails.root.join("db/migrate/20261111100000_create_payroll_consultant_inv
 require Rails.root.join("db/migrate/20261111110000_preserve_consultant_invoice_delivery_reviews")
 require Rails.root.join("db/migrate/20261203121000_link_consultant_invoices_to_mercury_usd_payouts")
 require Rails.root.join("db/migrate/20261203122000_require_one_consultant_invoice_settlement_with_ach")
+require Rails.root.join("db/migrate/20261209120000_unify_consultant_invoice_settlement_sources")
 
 RSpec.describe "Consultant invoice rollback versus committed evidence" do
   self.use_transactional_tests = false
@@ -31,6 +32,11 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
 
   after { restore_invoice_schema }
 
+  after(:context) do
+    @rewound_remittance_versions.reverse_each { |version| @migration_context.run(:up, version) }
+    PayrollRemittanceDocument.reset_column_information
+  end
+
   def restore_invoice_schema
     connection = ActiveRecord::Base.connection
     CreatePayrollConsultantInvoices.new.up unless connection.table_exists?(:payroll_invoice_preparations)
@@ -43,18 +49,20 @@ RSpec.describe "Consultant invoice rollback versus committed evidence" do
       @migration_context.schema_migration.create_version(version.to_s) unless @migration_context.get_all_versions.include?(version)
     end
     Array(@rewound_invoice_versions).reverse_each { |version| run_migration(:up, version) }
+    unify_invoice_settlement_check
     connection.schema_cache.clear!
     [PayrollInvoicePreparation, PayrollConsultantInvoice, PayrollConsultantInvoiceDelivery].each(&:reset_column_information)
   end
 
-  after(:context) do
-    @rewound_remittance_versions.reverse_each { |version| @migration_context.run(:up, version) }
-    PayrollRemittanceDocument.reset_column_information
+  # Idempotent. Leaves the validated four-way check named consultant_invoice_payment_source.
+  def unify_invoice_settlement_check
+    UnifyConsultantInvoiceSettlementSources.new.migrate(:up)
   end
 
   def run_migration(direction, version)
     travel_back { @migration_context.run(direction, version) }
   end
+
   def migrate_down(kind, mode)
     klass, version = kind == :preparation ? [CreatePayrollConsultantInvoices, CREATION_VERSION] : [PreserveConsultantInvoiceDeliveryReviews, REVIEW_VERSION]
     if mode == :direct

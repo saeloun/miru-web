@@ -28,10 +28,9 @@ class ConsultantCompensation < ApplicationRecord
     def no_bank_activity_for_month
       return unless effective_on && employment_id
 
-      # Serialize new terms with handoff creation under the same payroll run locks.
       month = effective_on.beginning_of_month
-      PayrollRun.where(company_id: employment.company_id).where("period >= ?", month)
-        .order(:id).lock.load
+      # Serialize new terms with handoff creation under the same payroll run locks.
+      PayrollRun.where(company_id: employment.company_id).where("period >= ?", month).order(:id).lock.load
       india_activity = PayrollIndiaHandoff.active.joins(:payroll_run).where(employment_id:)
         .where("payroll_runs.period >= ?", month).exists?
       razorpay_activity = PayrollRazorpayPayout.bank_activity.joins(:payroll_run).where(employment_id:)

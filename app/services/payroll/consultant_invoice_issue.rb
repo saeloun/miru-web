@@ -23,9 +23,9 @@ class Payroll::ConsultantInvoiceIssue
     group = PayrollPaymentGroup.where(scope).lock.first
     legs = group ? group.payroll_payment_instructions.order(:id).lock.to_a : []
     handoff = PayrollIndiaHandoff.active.where(scope).lock.first
-    razorpay_payout = PayrollRazorpayPayout.bank_activity.where(scope).lock.first
-    mercury_usd_payout = PayrollMercuryUsdPayout.open.where(scope).lock.first
-    { group:, legs:, handoff:, razorpay_payout:, mercury_usd_payout: }
+    razorpay = PayrollRazorpayPayout.bank_activity.where(scope).lock.first
+    mercury_usd = PayrollMercuryUsdPayout.open.where(scope).lock.first
+    { group:, legs:, handoff:, razorpay:, mercury_usd: }
   end
 
   # Preparation may use historical approvals only for this exact credited source.
@@ -203,22 +203,25 @@ class Payroll::ConsultantInvoiceIssue
       line
     end
 
-    def settlement_facts!(line, group:, legs:, handoff:, razorpay_payout: nil, mercury_usd_payout: nil, payout: nil)
-      razorpay_payout ||= payout if payout.is_a?(PayrollRazorpayPayout)
-      mercury_usd_payout ||= payout if payout.is_a?(PayrollMercuryUsdPayout)
+    def settlement_facts!(line, group:, legs:, handoff:, razorpay: nil, mercury_usd: nil,
+      razorpay_payout: nil, mercury_usd_payout: nil, payout: nil)
+      razorpay ||= razorpay_payout
+      razorpay ||= payout if payout.is_a?(PayrollRazorpayPayout)
+      mercury_usd ||= mercury_usd_payout
+      mercury_usd ||= payout if payout.is_a?(PayrollMercuryUsdPayout)
       open_legs = legs.select { |leg| leg.released_at.nil? }
       mercury = group if open_legs.any?
-      ach_open = mercury_usd_payout if mercury_usd_payout.present? && mercury_usd_payout.released_at.nil?
-      raise Blocked, "ambiguous_settlement" if [mercury, handoff, razorpay_payout, ach_open].compact.size > 1
+      ach_open = mercury_usd if mercury_usd.present? && mercury_usd.released_at.nil?
+      raise Blocked, "ambiguous_settlement" if [mercury, handoff, razorpay, ach_open].compact.size > 1
       raise Blocked, "waiting_credit" if PayrollPtoRecovery.heads.exists?(payroll_run: @run, employment_id: @employment_id, kind: "returned_review")
       if handoff
         india_facts!(handoff, line)
       elsif mercury
         mercury_facts!(mercury, open_legs, line)
-      elsif razorpay_payout
-        razorpay_facts!(razorpay_payout, line)
-      elsif mercury_usd_payout&.settled?
-        ach_facts!(mercury_usd_payout, line)
+      elsif razorpay
+        razorpay_facts!(razorpay, line)
+      elsif mercury_usd&.settled?
+        ach_facts!(mercury_usd, line)
       else
         raise Blocked, "waiting_credit"
       end

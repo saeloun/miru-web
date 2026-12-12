@@ -462,7 +462,7 @@ RSpec.describe "USD ACH invoice qualification" do
     payout.update!(submitted_by: owner, submitted_at: Time.current, provider_request_id: request_id,
       payout_status: "pending_approval", request_status: "pendingApproval")
     issuer = Payroll::ConsultantInvoiceIssue.new(run, employment_id: employment.id)
-    source = { revision:, line: revision.payroll_payload.fetch("lines").sole, payout:, group: nil, legs: [], handoff: nil }
+    source = { revision:, line: revision.payroll_payload.fetch("lines").sole, mercury_usd: payout, group: nil, legs: [], handoff: nil }
 
     expect(issuer.credited_source_for_review?(**source)).to be(false)
 
