@@ -1,0 +1,6 @@
+name = "miru-formal"
+version = "0.1.0"
+defaultTargets = ["LogTime"]
+
+[[lean_lib]]
+name = "LogTime"
