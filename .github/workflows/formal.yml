@@ -1,0 +1,55 @@
+name: Formal verification
+
+on:
+  push:
+    branches: [develop, main, stable-3-0, production]
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal.yml"
+      - "app/models/timesheet_entry.rb"
+      - "app/controllers/api/v1/timesheet_entry_controller.rb"
+      - "app/controllers/api/v1/cli/timesheet_entries_controller.rb"
+      - "app/controllers/api/v1/agent/timesheet_entries_controller.rb"
+      - "app/javascript/src/components/TimeTracking/EntryForm.tsx"
+  pull_request:
+    branches: [develop, main, production]
+    types: [labeled, opened, synchronize, reopened]
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal.yml"
+      - "app/models/timesheet_entry.rb"
+      - "app/controllers/api/v1/timesheet_entry_controller.rb"
+      - "app/controllers/api/v1/cli/timesheet_entries_controller.rb"
+      - "app/controllers/api/v1/agent/timesheet_entries_controller.rb"
+      - "app/javascript/src/components/TimeTracking/EntryForm.tsx"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  lean:
+    name: Lean proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Build and check proofs
+        uses: leanprover/lean-action@498ce7030982ff0e0cecd98a8f5a7c90615b4e41
+        with:
+          auto-config: "false"
+          build: "true"
+          test: "false"
+          lint: "false"
+          lake-package-directory: formal
+          build-args: "--wfail"
+          use-mathlib-cache: "false"
+          axiom-audit: "true"
+          axiom-audit-allow: "propext,Classical.choice,Quot.sound"
+          leanchecker: "true"
+          leanchecker-args: "LogTime"

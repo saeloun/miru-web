@@ -12,6 +12,10 @@ Time-entry create currently proves:
 - `blank_status_follows_project`
 - `save_entry_round_trip`
 
+`.github/workflows/formal.yml` reruns that check when `formal/`, the workflow,
+`app/models/timesheet_entry.rb`, the web, CLI, and agent create controllers, or
+`app/javascript/src/components/TimeTracking/EntryForm.tsx` change.
+
 ## Local check
 
 ```bash
