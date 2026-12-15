@@ -1,7 +1,16 @@
 # Formal verification
 
-Lean models of Miru invariants. Translation from Ruby or TypeScript into Lean is manual;
-`lake build` checks the Lean statements only.
+Lean models of Miru invariants. Translation from Ruby and TypeScript into Lean is manual.
+`lake build` checks the Lean statements only. It does not extract or run the app.
+
+This model covers bill status on create, including the Save Entry payload.
+It does not cover review status, duration, edits, a missing project, or other ways of creating an entry.
+
+Time-entry create currently proves:
+
+- `accepted_status_is_not_billed`
+- `blank_status_follows_project`
+- `save_entry_round_trip`
 
 ## Local check
 
